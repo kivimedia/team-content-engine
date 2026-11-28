@@ -1,4 +1,5 @@
-"""The ten visual hooks proved on the owner's own takes (T-25210, 25 and 26 Nov 2026).
+"""The visual hooks proved on the owner's own takes (T-25210, 25 and 26 Nov 2026: the first ten; T-26347,
+28 Nov 2026: window grows, from a reel he sent).
 
 A hook is in this list only after its proof clip rendered from one of his recorded
 takes and passed a frame check (timing, safe area, contrast). The ones still waiting
@@ -175,6 +176,18 @@ HOOKS: tuple[Hook, ...] = (
             "Stay still in one spot for the first two seconds.",
         ),
         script_need="a place, or a change of place, named in the first line",
+    ),
+    Hook(
+        "window-grow",
+        "Window grows to full screen",
+        "You start in a small rounded window on black under a two-line title, the window grows a step on each word and fills the screen as the title leaves.",
+        "Nothing special: say your first line straight to the lens, with a beat on each word.",
+        coach=(
+            "Stand at arm's length, centered, so your head sits in the middle of the frame.",
+            "Hands relaxed and low.",
+            "Say your first line straight to the lens, with a beat on each word; the window grows on every one.",
+        ),
+        script_need="a first line of six to ten words said with a beat on each, and a two-line title of a few words each for above the window",
     ),
 )
 
