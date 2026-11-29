@@ -635,7 +635,14 @@ async def list_library(
         u for u in uploads
         if u.archived_at is None and (filter_key == "all" or not is_published(u))
     ]
-    counts = library_counts(pool, pubs_by_upload)
+    # 30-Nov: a note he sent (waiting its turn or being carried out) or his notes being
+    # made into a new version: being edited until Jennifer is done with them.
+    working = {
+        u.id for u in pool
+        if open_by_upload.get(u.id, 0) > 0
+        or (u.id in made_by_upload and made_by_upload[u.id].state in SITTING_WORKING_STATES)
+    }
+    counts = library_counts(pool, pubs_by_upload, working)
     # 27-Sep: archived recordings live only under the Archived filter.
     if filter_key == "archived":
         uploads = [u for u in uploads if u.archived_at is not None]
@@ -656,7 +663,8 @@ async def list_library(
     uploads.sort(key=lambda u: (not _is_recent_take(u), not u.edited_path))
     items: list[dict[str, Any]] = []
     for upload in uploads:
-        if wanted and upload.status not in wanted:
+        # 30-Nov: "Being edited" also lists a video whose notes are being made, as its tile counts.
+        if wanted and upload.status not in wanted and not (filter_key == "editing" and upload.id in working):
             continue
         published = is_published(upload)
         if filter_key == "published" and not published:
@@ -759,22 +767,31 @@ def _with_send_back(
 
 
 # 18-Oct (T-13905): the three tiles over the Library's cards. The rules are the page's
-# countMatch, word for word: never an archived video; "editing" and "unedited" have no
-# edit yet, and are or are not being edited now; "unreviewed" has an edit and no post
-# out, scheduled or posting.
+# countMatch, word for word: never an archived video; "editing" is being edited right
+# now, with or without an edit already (30-Nov: a video turned to Creatorz, edited
+# again, or having his notes made sat under "unreviewed" while it was being made);
+# "unedited" has no edit and is not being edited; "unreviewed" has an edit, is not
+# being edited, and has no post out, scheduled or posting.
 COUNT_KINDS = ("editing", "unedited", "unreviewed")
 _REVIEWED = ("posted", "scheduled", "posting")
 
 
 def library_counts(
-    uploads: list[RecordingUpload], pubs_by_upload: dict[uuid.UUID, dict[str, VideoPublication]]
+    uploads: list[RecordingUpload],
+    pubs_by_upload: dict[uuid.UUID, dict[str, VideoPublication]],
+    working: set[uuid.UUID] | None = None,
 ) -> dict[str, int]:
+    """`working`: videos with a note sent and not yet done, or notes being made into a new
+    version. Both leave the status as it was until the render starts."""
     counts = dict.fromkeys(COUNT_KINDS, 0)
     for upload in uploads:
         if upload.archived_at is not None:
             continue
+        if upload.status in _LIVE_STATUSES or upload.id in (working or set()):
+            counts["editing"] += 1
+            continue
         if not upload.edited_path:
-            counts["editing" if upload.status in _LIVE_STATUSES else "unedited"] += 1
+            counts["unedited"] += 1
             continue
         posts = _publishing_json(pubs_by_upload.get(upload.id, {}))
         if not any(p["status"] in _REVIEWED for p in posts):

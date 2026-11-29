@@ -35,6 +35,7 @@ import pytest
 from tce.editorial import library
 from tce.editorial.common import ORIGIN_TECHNICAL_VALIDATION
 from tce.models.editorial import RecordingUpload, TopicCandidate, VideoPublication
+from tce.models.editorial_workspace import EditingRequest
 from tests.unit.test_workspace_press_in_place import (  # noqa: F401  (fixtures)
     DESKTOP,
     PHONE,
@@ -95,6 +96,7 @@ async def _seed(sm) -> None:
     """One video for each rule of the three counts, and for each way out of the pool."""
     rows: list = []
     pubs: list = []
+    requests: list = []
 
     def take(title, status, *, ws=WS, pub=None, **kw):
         cand = _candidate(ws, title, **{k: kw.pop(k) for k in ("origin",) if k in kw})
@@ -121,10 +123,22 @@ async def _seed(sm) -> None:
     take("Pipeline proof", "edited", edited=True, origin=ORIGIN_TECHNICAL_VALIDATION)  # out
     take("Receipt by hand", "uploaded", hand_published=True)                  # Everything only
     take("Someone else's", "rendering", ws=OTHER)                             # out: other workspace
+    # 30-Nov: an edited video being made again is being edited, not unreviewed.
+    take("Turned to Creatorz", "rendering", edited=True)                      # editing
+    take("Jennifer on a note", "edited", edited=True)                         # editing (below)
+    requests.append(EditingRequest(workspace_id=WS, upload_id=rows[-1].id, scope="whole",
+                                   request="Edit it again", state="in_progress"))
+    take("A note waiting its turn", "edited", edited=True)                    # editing (below)
+    requests.append(EditingRequest(workspace_id=WS, upload_id=rows[-1].id, scope="whole",
+                                   request="Cut the pause", state="open"))
+    take("A note Jennifer finished", "edited", edited=True)                   # unreviewed again
+    requests.append(EditingRequest(workspace_id=WS, upload_id=rows[-1].id, scope="whole",
+                                   request="Bigger captions", state="done"))
     async with sm() as s:
         s.add_all(rows)
         await s.flush()
         s.add_all(pubs)
+        s.add_all(requests)
         await s.commit()
 
 
@@ -133,7 +147,7 @@ def _page_counts(responses: dict) -> dict:
     which is this list for Still to do and Everything and a second read of Still to do
     for every other filter."""
     script = (
-        _js(r"^  var LIBRARY_LIVE = \[.*?\];") + "\n" + _fn("countMatch") + "\n"
+        _js(r"^  var LIBRARY_LIVE = \[.*?\];") + "\n" + _fn("beingEdited") + "\n" + _fn("countMatch") + "\n"
         "const r = JSON.parse(" + json.dumps(json.dumps(responses)) + ");"
         "const out = {};"
         "for (const f of Object.keys(r)) {"
@@ -155,10 +169,14 @@ async def test_the_counts_in_the_read_are_what_the_page_counted_from_a_second_re
     for f, body in responses.items():
         assert body["counts"] == page[f], f
     # Each rule is exercised: Still to do counts over what is still on his plate...
-    assert responses["todo"]["counts"] == {"editing": 2, "unedited": 2, "unreviewed": 2}
+    assert responses["todo"]["counts"] == {"editing": 5, "unedited": 2, "unreviewed": 3}
     # ...and Everything over its own list, as the page did (a take of a topic he
     # recorded a receipt for by hand is in Everything only).
-    assert responses["all"]["counts"] == {"editing": 2, "unedited": 3, "unreviewed": 2}
+    assert responses["all"]["counts"] == {"editing": 5, "unedited": 3, "unreviewed": 3}
+    # The Being edited chip lists what its tile counts.
+    editing = {i["title"] for i in responses["editing"]["items"]}
+    assert {"Turned to Creatorz", "Jennifer on a note", "A note waiting its turn"} <= editing
+    assert "A note Jennifer finished" not in editing
     for f in ("uploading", "editing", "needs_review", "ready", "published", "archived"):
         assert responses[f]["counts"] == responses["todo"]["counts"], f
 
@@ -174,7 +192,7 @@ async def test_an_empty_library_counts_nothing(editorial_sessionmaker):
 def test_the_page_uses_the_counts_and_reads_again_only_without_them():
     script = (
         _js(r"^  var LIBRARY_LIVE = \[.*?\];") + "\n" + _js(r"^  var COUNT_KINDS = \[.*?\];") + "\n"
-        + _fn("countMatch") + "\n" + _fn("libraryCounts", prefix="async ") + "\n"
+        + _fn("beingEdited") + "\n" + _fn("countMatch") + "\n" + _fn("libraryCounts", prefix="async ") + "\n"
         "const calls = [];"
         "async function api(p) { calls.push(p); return {items: [{has_edit: false, status: 'rendering'},"
         "  {has_edit: true, status: 'edited', publishing: []}]}; }"
