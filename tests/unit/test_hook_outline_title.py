@@ -6,7 +6,8 @@ where he covers the fill, with small one-word captions below. Word behind you ha
 layer on top, so this is its own entry. It needs no special performance, so its proof clip
 was rendered from his existing take 445b0c26 ("it's not done") and passed the frame check
 (fill partly behind him, outline on top over him and in the open, captions on their word,
-title above his eyes). It is therefore a proved hook: pickable, with its preview, not waiting.
+title above his eyes). Ziv, 29-Nov: it floated above his head, so it now sits mid-frame just
+under his chin like the reel (picture lifted, top line tucked behind his chin). It is therefore a proved hook: pickable, with its preview, not waiting.
 """
 
 from __future__ import annotations
@@ -27,7 +28,8 @@ def test_outline_title_has_its_preview_and_coach_lines():
     hook = catalog.BY_ID["outline-behind-title"]
     assert hook.preview.is_file() and hook.preview.stat().st_size > 50_000
     assert len(hook.coach) == 3
-    assert "only your head covers the title" in hook.coach[1]
+    assert "tucks behind your hand" in hook.coach[1]
+    assert "under your chin" in hook.what and "above your head" not in hook.record
     assert hook.script_need and "two-word title" in hook.script_need
     for text in (hook.name, hook.what, hook.record, hook.script_need, *hook.coach):
         assert "\u2014" not in text and "\u2013" not in text and "--" not in text
