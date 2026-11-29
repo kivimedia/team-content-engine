@@ -6,6 +6,10 @@ listed with its title, channel, views and a link. "Consider as a hook" puts it o
 the hook library's list of new hooks to prove: a hook joins the library only after
 its proof clip renders on one of his own takes, as the first ten did.
 
+Only videos in his field are listed (T-26418): each search leaves sport out and every
+video must pass in_field(), so a football clip that says "AI" or "coach" never shows
+under "in your field". Each one shows YouTube's stills and plays in place on a tap.
+
 What it does not do, said on the page too: TCE reads the title and the numbers, not
 the picture, so it does not claim which visual opening a video uses.
 
@@ -16,6 +20,7 @@ day's allowance.
 
 from __future__ import annotations
 
+import re
 import uuid
 from pathlib import Path
 from datetime import UTC, datetime, timedelta
@@ -25,14 +30,74 @@ import httpx
 import structlog
 
 from tce.hooks import library
-from tce.services.youtube_demand import DEFAULT_QUERIES, YT_BASE, YouTubeDemandService
+from tce.services.youtube_demand import YT_BASE, YouTubeDemandService
 from tce.settings import settings
 
 logger = structlog.get_logger()
 
 FRESH_FOR = timedelta(hours=20)
 SHOW = 12
-QUERIES = tuple(DEFAULT_QUERIES["coaching"])  # 100 quota units each: six a day of 10,000
+# T-26418: his field is coaches and owners of event businesses (entertainers, balloon
+# artists, party and wedding businesses) growing with AI. The old list was the six
+# coaching demand queries; with order=viewCount YouTube's loose match on "AI" and
+# "coach" let football win (Mbappe, a Vietnamese coach, Pittsburgh's head coach). Each
+# query now leaves sport out, and every video still has to pass in_field() below.
+_NOT_SPORT = " -football -soccer -nfl -nba -sports"
+QUERIES = (
+    "coaching business tips" + _NOT_SPORT,
+    "AI for coaches" + _NOT_SPORT,
+    "business owner tips" + _NOT_SPORT,
+    "event business owner" + _NOT_SPORT,
+    "party entertainer business" + _NOT_SPORT,
+    "balloon artist business" + _NOT_SPORT,
+)  # 100 quota units each: six a day of 10,000
+FIELD_VERSION = 2  # a saved list from before the field check is looked up again
+
+# Sports, gaming, music, film: never his field, whatever the title says.
+_OFF_CATEGORIES = {"1", "10", "17", "20"}
+_SPORT = re.compile(
+    r"\b(football|soccer|futbol|nfl|nba|mlb|nhl|fifa|ufc|wwe|world ?cup|premier league|la ?liga|champions league|"
+    r"basketball|baseball|hockey|cricket|rugby|tennis|golf|boxing|touchdown|quarterback|head coach|"
+    r"offensive coordinator|defensive coordinator|goalkeeper|striker|mbapp[eé]|messi|ronaldo|vini(cius)?|"
+    r"bongda|v-?league)\b",
+    re.I,
+)
+_FIELD = re.compile(
+    r"\b(coach(es|ing)? (business|clients?|program|offer)|business coach(es|ing)?|life coach(es|ing)?|"
+    r"coaching|coaches|entrepreneurs?|solopreneurs?|small business(es)?|business owners?|"
+    r"(my|your|our|a|the) business|clients?|customers?|marketing|sales|pricing|lead(s| generation)|"
+    r"events? (business|planner|planning|pro)|event decor|entertainers?|magicians?|balloon(s|ist|ists)?|"
+    r"party (business|entertainer|rental)|wedding (dj|business|planner)|\bdj business|face paint(er|ing)|"
+    r"side hustle|startup|founder)\b",
+    re.I,
+)
+
+
+def _foreign(title: str) -> bool:
+    """Mostly letters outside English's alphabet (the Vietnamese football title)."""
+    letters = [c for c in title if c.isalpha()]
+    if not letters:
+        return False
+    return sum(1 for c in letters if ord(c) > 0x7F) / len(letters) > 0.12
+
+
+def in_field(video: dict[str, Any]) -> bool:
+    """True only for a video that is plainly about his field: never sport, never a
+    title mostly in another alphabet, and naming the field in its title, tags or
+    description. A list labeled "in your field" shows nothing that fails this."""
+    title = str(video.get("title") or "")
+    language = str(video.get("language") or "").lower()
+    if language and not language.startswith("en"):
+        return False
+    if str(video.get("category_id") or "") in _OFF_CATEGORIES:
+        return False
+    tags = " ".join(str(t) for t in video.get("tags") or [])
+    text = " ".join([title, tags, str(video.get("description") or "")])
+    if _SPORT.search(text.replace("#", " ")):
+        return False
+    if _foreign(title):
+        return False
+    return bool(_FIELD.search(text.replace("#", " ")))
 
 
 def _now() -> datetime:
@@ -96,7 +161,7 @@ async def _search_shorts(key: str, query: str, days: int = 7) -> list[str]:
 async def look(ws: uuid.UUID, *, again: bool = False) -> dict[str, Any]:
     """This week's trending short videos, from the saved list when it is fresh."""
     saved = library.read_store(ws).get("trending") or {}
-    if saved.get("at") and not again:
+    if saved.get("at") and not again and saved.get("field") == FIELD_VERSION:
         try:
             if _now() - datetime.fromisoformat(saved["at"]) < FRESH_FOR:
                 return _page(ws, saved)
@@ -124,17 +189,22 @@ async def look(ws: uuid.UUID, *, again: bool = False) -> dict[str, Any]:
         state = "refused" if refused else ("quota" if failed else "none")
         return _page(ws, {"state": state, "videos": saved.get("videos") or [], "at": saved.get("at")})
     stats = await YouTubeDemandService(api_key=key).fetch_video_stats(list(found))
-    stats.sort(key=lambda v: v.get("views_per_hour", 0), reverse=True)
+    kept = [v for v in stats if in_field(v)]
+    logger.info("hooks.trending_field", found=len(stats), kept=len(kept))
+    stats = sorted(kept, key=lambda v: v.get("views_per_hour", 0), reverse=True)
+    if not stats:
+        return _page(ws, {"state": "none", "videos": [], "at": _now().isoformat(timespec="seconds")})
     videos = [
         {
             "video_id": v["video_id"], "title": v.get("title", ""), "channel": v.get("channel", ""),
             "url": f"https://www.youtube.com/shorts/{v['video_id']}", "views": v.get("views", 0),
             "views_per_hour": round(v.get("views_per_hour", 0)), "hours_old": v.get("hours_old"),
             "query": found.get(v["video_id"], ""),
+            "category_id": v.get("category_id", ""), "language": v.get("language", ""),
         }
         for v in stats[:SHOW]
     ]
-    fresh = {"state": "ok", "videos": videos, "at": _now().isoformat(timespec="seconds")}
+    fresh = {"state": "ok", "videos": videos, "at": _now().isoformat(timespec="seconds"), "field": FIELD_VERSION}
     await library.save_trending(ws, fresh)
     return _page(ws, fresh)
 
@@ -142,7 +212,13 @@ async def look(ws: uuid.UUID, *, again: bool = False) -> dict[str, Any]:
 def _page(ws: uuid.UUID, trending: dict[str, Any]) -> dict[str, Any]:
     proposals = library.read_store(ws).get("proposals") or []
     considered = {p.get("video_id") for p in proposals}
-    state = trending.get("state") or ("ok" if trending.get("videos") else "none")
+    # A list saved before the field check (or shown while YouTube refuses) is held to
+    # the same rule: never a football clip under "in your field".
+    shown = [v for v in trending.get("videos") or [] if _shown_in_field(v)]
+    trending = {**trending, "videos": shown}
+    state = trending.get("state") or ("ok" if shown else "none")
+    if state == "ok" and not shown:
+        state = "none"
     said = {
         "ok": f"{len(trending.get('videos') or [])} short videos in your field, most watched per hour this week.",
         "no_key": "TCE has no YouTube key yet, so it cannot look up trending videos.",
@@ -154,11 +230,32 @@ def _page(ws: uuid.UUID, trending: dict[str, Any]) -> dict[str, Any]:
         "state": state,
         "said": said,
         "at": trending.get("at"),
-        "videos": [{**v, "considered": v.get("video_id") in considered} for v in trending.get("videos") or []],
+        "videos": [
+            {
+                **v, "considered": v.get("video_id") in considered,
+                # T-26418, Ziv: "Show vidoes of those trending". The card plays YouTube's
+                # stills and opens the video in place, as the Trends page does.
+                "frames": [f"https://i.ytimg.com/vi/{v.get('video_id')}/hq{n}.jpg" for n in (1, 2, 3)],
+                "embed": f"https://www.youtube-nocookie.com/embed/{v.get('video_id')}?autoplay=1&playsinline=1&rel=0",
+            }
+            for v in shown
+        ],
         "proposals": proposals,
         "note": "TCE reads each video's title and numbers, not its picture, so it does not say which visual opening it uses. "
                 "Consider as a hook puts it on the list to prove on one of your takes.",
     }
+
+
+def _shown_in_field(video: dict[str, Any]) -> bool:
+    """A saved video passes when it is not plainly off the field. Old saves carry only
+    the title and channel, so the sport and alphabet checks apply, not the field words."""
+    title = str(video.get("title") or "")
+    if str(video.get("category_id") or "") in _OFF_CATEGORIES:
+        return False
+    language = str(video.get("language") or "").lower()
+    if language and not language.startswith("en"):
+        return False
+    return not _SPORT.search(title.replace("#", " ")) and not _foreign(title)
 
 
 async def consider(ws: uuid.UUID, video_id: str) -> dict[str, Any]:

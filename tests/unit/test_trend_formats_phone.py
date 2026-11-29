@@ -190,6 +190,30 @@ TREND_MEASURE = """
 }
 """
 
+# T-26418: every trend card, and the page's last button once scrolled to the bottom.
+EVERY_TREND = """
+() => {
+  const r = (el) => el.getBoundingClientRect();
+  const cards = [...document.querySelectorAll('[data-trend-card]')].map((card) => {
+    const a = card.querySelector('.trend-example figcaption a');
+    return {
+      id: card.dataset.trendCard, original: a ? a.href : null, newTab: a ? a.target : null,
+      play: !!card.querySelector('[data-trend-play]'),
+      decide: [...card.querySelectorAll('[data-trend-decide]')].map((b) => b.textContent),
+      inside: r(card).right <= innerWidth + 1 && r(card).left >= -1,
+    };
+  });
+  window.scrollTo(0, document.documentElement.scrollHeight);
+  const buttons = [...document.querySelectorAll('#view button, #view summary')].filter((b) => r(b).width);
+  const last = buttons[buttons.length - 1];
+  const nav = document.getElementById('bottomNav');
+  const lb = r(last);
+  const hit = document.elementFromPoint(lb.left + lb.width / 2, lb.top + lb.height / 2);
+  return { cards, lastClear: !!last && lb.bottom <= r(nav).top && !!hit && last.contains(hit),
+           last: last ? last.textContent.trim() : null };
+}
+"""
+
 # A tiny picture and a stand-in player, so the test never reaches YouTube itself.
 PIXEL = bytes.fromhex(
     "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
@@ -241,9 +265,18 @@ def test_trends_page_real_example_then_a_yes_goes_on_big_ideas(studio, tmp_path,
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(f"{studio['base']}/trends")
             page.wait_for_selector("[data-trend-card]")
-            page.wait_for_function("[...document.querySelectorAll('.trend-play img')]"
+            # the first card's stills; the cards further down load theirs when scrolled to (lazy)
+            page.wait_for_function("[...document.querySelectorAll('[data-trend-card] .trend-play')[0].querySelectorAll('img')]"
                                    ".every((i) => i.complete && i.naturalWidth > 0)", timeout=10000)
             page.wait_for_timeout(400)
+            every = page.evaluate(EVERY_TREND)
+            assert [c["id"] for c in every["cards"]] == [f.id for f in formats.FORMATS], every
+            for c, fmt in zip(every["cards"], formats.FORMATS):
+                assert c["original"] == fmt.real[0].url and c["newTab"] == "_blank" and c["play"], c
+                assert c["decide"] == ["I want this one", "Not for me"] and c["inside"], c
+            assert every["lastClear"], every  # T-26416: the last button sits fully above the bottom menu
+            page.evaluate("window.scrollTo(0, 0)")
+            page.wait_for_timeout(200)
             m = page.evaluate(TREND_MEASURE)
             page.screenshot(path=str(out / f"trends-new-{name}.png"))
             assert m["frames"] == 3 and m["framesLoaded"], m

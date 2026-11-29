@@ -40,7 +40,7 @@ def _youtube(monkeypatch, key="k", fail=False, files=""):
     async def stats(self, ids):
         calls["ids"] = sorted(ids)
         rows = {"v1": 10, "v2": 900, "v3": 50}
-        return [{"video_id": i, "title": f"Title {i}", "channel": "C", "views": rows[i] * 10,
+        return [{"video_id": i, "title": f"Title {i} for coaches", "channel": "C", "views": rows[i] * 10,
                  "views_per_hour": rows[i], "hours_old": 10} for i in ids]
 
     monkeypatch.setattr(trending, "_search_shorts", search)

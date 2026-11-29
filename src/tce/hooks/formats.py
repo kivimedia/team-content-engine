@@ -156,7 +156,381 @@ GOOD_BETTER_BEST = Format(
     ),
 )
 
-FORMATS: tuple[Format, ...] = (GOOD_BETTER_BEST,)
+# T-26418 (29-Nov-2026, Ziv: "Need more trends on trends page. It has one"). Each
+# example below was found on YouTube, checked through YouTube's own oEmbed (it exists
+# and may be embedded) and looked at frame by frame (its hq1, hq2 and hq3 stills)
+# before it went in. The "watch" sentence says what those frames show.
+
+BOOK_ALPHABET = Format(
+    id="book-alphabet",
+    name="A book for every letter",
+    what="Someone calls out the letters one by one and you answer each with a book you have read that starts "
+         "with it, holding it up or saying it fast: A, then B, then C.",
+    why="Viewers play along in their heads and wait for the hard letters, so they stay to the end. It shows "
+        "what you have read without saying you are well read, and every book is a reason to comment.",
+    example_query="book for every letter of the alphabet",
+    song="No song needed. A light beat under it helps the pace, never over your words.",
+    edit="The edit puts each letter and the book's title on screen as you say it.",
+    real=(
+        Example(
+            "CbLcktSjfNE", "@LillianGraceReads", "Seeing if I have a book for all the letters of the alphabet!",
+            "She holds up one book at a time, each starting with the next letter, so the list moves fast.",
+        ),
+        Example(
+            "37-6cjXVS8Q", "@Oreabook", "Book Title Alphabet Challenge",
+            "The challenge's name stays on screen while a hand shows one book after another, letter by letter.",
+        ),
+        Example(
+            "mV_z49wS-OI", "@walangmagawasijerms", "Doing the alphabet book challenge",
+            "A reader pulls books off a shelf one by one, a business book among them.",
+        ),
+    ),
+    steps=(
+        Step(
+            "open", "The challenge",
+            "One line that sets the game: a book for every letter, and which kind of books (for example, books "
+            "that changed how I run my business).",
+            (
+                "Stand by your shelf or a pile of your books, at arm's length, centered.",
+                "Look straight into the lens.",
+                "Say the challenge in one breath.",
+            ),
+            screen="Your words as captions.",
+        ),
+        Step(
+            "first", "The first letters",
+            "Letter, then the book, then three or four words on why, for the first few letters. Use only books "
+            "named in the topic or script; where none are named, write the letter with a blank for you to fill.",
+            (
+                "Hold each book up to the lens as you name it, then put it down.",
+                "Keep the pace quick: one breath for each letter.",
+                "Eyes back on the lens between books.",
+            ),
+            screen="The letter and the book's title, one at a time.",
+        ),
+        Step(
+            "middle", "The middle letters",
+            "Same pace for the next letters. One of them gets a little more: the book you would give a client.",
+            (
+                "Lean in a little for the one that matters most.",
+                "Hold it up a beat longer than the others.",
+                "Then back to the quick pace.",
+            ),
+            screen="The letter and the book's title, one at a time.",
+            lean=True,
+        ),
+        Step(
+            "last", "The last letter",
+            "The last letter you get to, and the book you would read again first.",
+            (
+                "Slow down for the last one.",
+                "Hold the book next to your face, looking into the lens.",
+                "Say why in one line.",
+            ),
+            screen="The letter and the book's title.",
+        ),
+        Step(
+            "close", "The close",
+            "One line asking which letter they would have answered differently. Then stop.",
+            (
+                "Put the book down.",
+                "Hands low.",
+                "Say it in one line and stop; no goodbye.",
+            ),
+            screen="Your words as captions.",
+        ),
+    ),
+)
+
+EXPECTATION_REALITY = Format(
+    id="expectation-reality",
+    name="What they think vs the reality",
+    what="Two short shots side by side in time: what people think your work looks like, then what it really "
+         "looks like, with the words EXPECTATION and REALITY on screen.",
+    why="Everyone who does your kind of work nods along, and everyone else learns something true about it. "
+        "It is often funny, and the reality shot is real proof of the work behind the result.",
+    example_query="what people think I do vs what I actually do",
+    song="A song helps here but is not needed. A trending song is only used after its rights are checked.",
+    edit="The edit puts EXPECTATION on the first shot and REALITY, in your color, on the second, as you say them.",
+    real=(
+        Example(
+            "3blmCBFsF_c", "@DreaLinasworld", "The Reality of Running a Balloon Decor Business",
+            "A balloon decorator answers \"when somebody says they need balloons\" from the back of a packed van.",
+        ),
+        Example(
+            "iwY-yhwr-DM", "@MountainValleyPainting", "What People Think Painting Company Owners Do vs What We Actually Do",
+            "A company owner fans out cash for what people think, then shops for supplies and works the phone.",
+        ),
+        Example(
+            "9ZTzTVmr6kI", "@anuswethaachuthan3945", "What people think a business owner does vs. what we ACTUALLY do",
+            "A business owner sits calmly at a desk, then is on the factory floor with a tool in her hand.",
+        ),
+    ),
+    steps=(
+        Step(
+            "open", "The question",
+            "One line naming your work: what people think running it looks like.",
+            (
+                "Look into the lens with a small smile; you know the answer.",
+                "Centered, at arm's length.",
+                "Say it in one breath.",
+            ),
+            screen="Your words as captions.",
+        ),
+        Step(
+            "expectation", "Expectation",
+            "What people picture: the nice part, a little too nice. Start the line with the word expectation.",
+            (
+                "Film this where it looks calm and tidy.",
+                "Sit back, relaxed, like it is easy.",
+                "One short line.",
+            ),
+            screen="EXPECTATION in big letters on the word.",
+            word="expectation",
+        ),
+        Step(
+            "reality", "Reality",
+            "What it really takes, said honestly and with a smile. Start the line with the word reality.",
+            (
+                "Film this in the middle of real work: the van, the set-up, the late-night prep.",
+                "Lean in toward the lens.",
+                "One short line, then show the work for a beat.",
+            ),
+            screen="REALITY in your color on the word.",
+            word="reality", lean=True,
+        ),
+        Step(
+            "close", "The close",
+            "One line on why you still love it, or what the client gets because of it. Then stop.",
+            (
+                "Back to the lens.",
+                "Hands down.",
+                "Say it in one line and stop; no goodbye.",
+            ),
+            screen="Your words as captions.",
+        ),
+    ),
+)
+
+DAY_IN_THE_LIFE = Format(
+    id="day-in-the-life",
+    name="A day in my life",
+    what="One working day in quick clips, each with its time on screen: the morning, getting there, the job "
+         "itself, and the end of the day.",
+    why="People love seeing a real day behind a job they only see the end of. The times on screen make it "
+        "move fast, and the job itself is the proof of what you do.",
+    example_query="day in the life of a party entertainer",
+    song="A light song under it helps. A trending song is only used after its rights are checked.",
+    edit="The edit puts the time you say at the start of each clip on screen, with your words as captions.",
+    real=(
+        Example(
+            "wcPGsZjfMow", "@princessjess1198", "Party Princess Day in My Life!!",
+            "A party performer's day in clips with the time on each: getting to the studio, a stop for snacks, the party.",
+        ),
+        Example(
+            "PJkkTsoEjHQ", "@DecorbyJess", "Day in the life of a balloon artist",
+            "A balloon artist loads a van, sets up a balloon wall, and says on screen: 4 events, 3 cities, 6 and a half hours.",
+        ),
+        Example(
+            "-Ntx0JVjUn0", "@MagicalKatrina", "My life as a kid's party magician",
+            "A magician walks to the party in costume, then performs for a circle of children.",
+        ),
+    ),
+    steps=(
+        Step(
+            "open", "The morning",
+            "The time, then one line on what today is (for example: 7 am, three parties today).",
+            (
+                "Hold the phone at arm's length, a little above your eyes.",
+                "Film it where your day really starts.",
+                "Say the time first, then the line.",
+            ),
+            screen="The time, then your words as captions.",
+        ),
+        Step(
+            "prep", "Getting ready",
+            "The time, then one line on the part nobody sees: packing, loading, driving.",
+            (
+                "Film your hands doing the work, then turn the lens to you for the line.",
+                "Keep it to a few seconds.",
+                "Say the time first.",
+            ),
+            screen="The time, then your words as captions.",
+        ),
+        Step(
+            "job", "The job itself",
+            "The time, then one line at the best moment of the job (only what really happened that day).",
+            (
+                "Film the moment the client or the children react.",
+                "Never film a child's face without the parents' yes.",
+                "Your line can be said over the shot afterwards.",
+            ),
+            screen="The time, then your words as captions.",
+            lean=True,
+        ),
+        Step(
+            "close", "The end of the day",
+            "The time, then one line on how the day went. Then stop.",
+            (
+                "Back on yourself, tired and happy is fine.",
+                "Look into the lens.",
+                "Say it in one line and stop; no goodbye.",
+            ),
+            screen="The time, then your words as captions.",
+        ),
+    ),
+)
+
+WHAT_IT_COSTS = Format(
+    id="what-it-costs",
+    name="What it really costs",
+    what="You show one finished job and break its price down item by item, with each price on screen as you "
+         "point at it.",
+    why="People wonder what things cost and rarely get a straight answer, so they watch to the end and save "
+        "it. It answers the price question before a client asks, and shows why the work is worth it.",
+    example_query="how much does it cost balloon decor breakdown",
+    song="No song needed. Your voice and the prices carry it.",
+    edit="The edit puts each item's price on screen next to it as you say it, and the total at the end.",
+    real=(
+        Example(
+            "Rf4GaqxFvTE", "@TurquoiseSkyEvents", "Pricing Balloon Decor: How I Set My Rates",
+            "A finished set-up with a price label on each piece: the balloons, the backdrop, the sign, the delivery.",
+        ),
+        Example(
+            "CEkHWuzswVA", "@bashifyeventco", "Let's talk about how much a custom balloon backdrop costs",
+            "He talks to the camera in front of pictures of the finished backdrops he is pricing.",
+        ),
+    ),
+    steps=(
+        Step(
+            "open", "The question",
+            "One line: how much a job like this costs. Show the finished job.",
+            (
+                "Stand beside the finished job, the whole thing in the frame.",
+                "Look into the lens.",
+                "Say the question in one breath.",
+            ),
+            screen="Your words as captions.",
+        ),
+        Step(
+            "items", "Item by item",
+            "Each part and what it costs, one short line each. Only prices that are in the topic or script; "
+            "where none are given, write the item with a blank price for you to fill.",
+            (
+                "Point at or walk to each part as you name it.",
+                "One breath for each item.",
+                "Keep the camera still; you move, it does not.",
+            ),
+            screen="Each price next to its item.",
+        ),
+        Step(
+            "total", "The total",
+            "The total, and the one thing in it people forget (set-up time, travel, the hours before).",
+            (
+                "Back beside the whole job.",
+                "Lean in a little for the total.",
+                "Say it plainly; no apology for the price.",
+            ),
+            screen="The total in your color.",
+            lean=True,
+        ),
+        Step(
+            "close", "The close",
+            "One line on what the client gets for it. Then stop.",
+            (
+                "Look into the lens.",
+                "Hands down.",
+                "Say it in one line and stop; no goodbye.",
+            ),
+            screen="Your words as captions.",
+        ),
+    ),
+)
+
+NEVER_AGAIN = Format(
+    id="never-again",
+    name="Things I would never do again",
+    what="Straight to camera, three things you stopped doing in your business, counted one, two, three, each "
+         "said in one line with the lesson.",
+    why="A lesson that cost someone money is worth a viewer's minute, and people stay to hear all three. It "
+        "makes you the experienced one without bragging.",
+    example_query="things I would never do again as a business owner",
+    song="No song needed. The numbers on screen carry it.",
+    edit="The edit puts ONE, TWO and THREE in big letters on the words as you say them, THREE in your color.",
+    real=(
+        Example(
+            "FDDl85zYRCA", "@jeredwilliams", "Things i will never do as a business owner",
+            "A business owner says each rule in one line, with the rule on screen: never name your business after your name.",
+        ),
+        Example(
+            "kZJwT3LZ-Rg", "@sarahohappy", "5 things I will never do again as a business owner",
+            "She sits at a microphone and counts them off, the title on screen from the first second.",
+        ),
+        Example(
+            "-OtdR8nYDjw", "@matt_goes", "5 things I'd NEVER do again building an online business",
+            "A business mentor talks to the camera with the list's title on screen the whole time.",
+        ),
+    ),
+    steps=(
+        Step(
+            "open", "The promise",
+            "One line: three things you would never do again in your work. Do not say the first one yet.",
+            (
+                "Sit or stand at arm's length, centered.",
+                "Look straight into the lens.",
+                "Say it in one breath.",
+            ),
+            screen="Your words as captions.",
+        ),
+        Step(
+            "one", "One",
+            "The first thing you stopped, and what it cost you, in one line. Start the line with the word one.",
+            (
+                "Hold up one finger as you say one.",
+                "Eyes on the lens.",
+                "One short line, then a beat of pause.",
+            ),
+            screen="ONE in big letters on the word.",
+            word="one", fingers=1,
+        ),
+        Step(
+            "two", "Two",
+            "The second thing, and what you do instead. Start the line with the word two.",
+            (
+                "Two fingers up as you say two.",
+                "Lean in a little.",
+                "One short line, then a beat of pause.",
+            ),
+            screen="TWO in big letters on the word.",
+            word="two", fingers=2, lean=True,
+        ),
+        Step(
+            "three", "Three",
+            "The one that mattered most, and the lesson. Start the line with the word three.",
+            (
+                "Slow down: this is the one they waited for.",
+                "Three fingers up as you say three.",
+                "Say the lesson in one line.",
+            ),
+            screen="THREE in your color on the word.",
+            word="three", fingers=3, lean=True,
+        ),
+        Step(
+            "close", "The close",
+            "One line asking which one they still do. Then stop.",
+            (
+                "Back to where you started.",
+                "Hands down.",
+                "Say it in one line and stop; no goodbye.",
+            ),
+            screen="Your words as captions.",
+        ),
+    ),
+)
+
+FORMATS: tuple[Format, ...] = (
+    GOOD_BETTER_BEST, BOOK_ALPHABET, EXPECTATION_REALITY, DAY_IN_THE_LIFE, WHAT_IT_COSTS, NEVER_AGAIN,
+)
 BY_ID: dict[str, Format] = {f.id: f for f in FORMATS}
 
 _INK = "#16324f"

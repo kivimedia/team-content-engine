@@ -1295,12 +1295,25 @@
     return html + "</div></section>";
   }
 
+  /* T-26418, Ziv: "Show vidoes of those trending". Each trending video shows YouTube's
+     own stills in turn, the same as a trend card, and plays in place on a tap. */
+  function hookTrendPlayHtml(v) {
+    if (!v.embed || !(v.frames || []).length) return "";
+    var html = '<button type="button" class="trend-play hook-trend-play" data-hook-trend-play="' + esc(v.video_id)
+         + '" aria-label="Play ' + esc(v.title || "the video") + (v.channel ? " by " + esc(v.channel) : "") + '">';
+    (v.frames || []).forEach(function (src, i) {
+      html += '<img src="' + esc(src) + '" alt="" loading="lazy" style="--i:' + i + '">';
+    });
+    return html + '<span class="trend-play-badge" aria-hidden="true">&#9654; Play</span></button>';
+  }
+
   function trendingHtml(t) {
     var html = '<p class="hook-trending-said" id="hookTrendingSaid">' + esc(t.said) + "</p>";
     if (t.videos && t.videos.length) {
       html += '<ol class="hook-trending-list">';
       t.videos.forEach(function (v) {
         html += '<li class="hook-trend" data-trend="' + esc(v.video_id) + '">'
+             + hookTrendPlayHtml(v)
              + '<a href="' + esc(v.url) + '" target="_blank" rel="noopener">' + esc(v.title || "Untitled") + "</a>"
              + '<span class="hook-trend-meta">' + esc(v.channel) + ", " + esc(Number(v.views).toLocaleString("en-US"))
              + " views, " + esc(Number(v.views_per_hour).toLocaleString("en-US")) + " an hour</span>"
@@ -1483,9 +1496,21 @@
   }
 
   document.addEventListener("click", function (event) {
-    var target = event.target.closest("[data-hook-fav],[data-hook-pick],[data-hook-unpick],[data-hook-accent],[data-hook-trending],[data-hook-consider]");
+    var target = event.target.closest("[data-hook-fav],[data-hook-pick],[data-hook-unpick],[data-hook-accent],[data-hook-trending],[data-hook-consider],[data-hook-trend-play]");
     if (!target || state.route !== "hooks") return;
     var d = target.dataset;
+    if (d.hookTrendPlay !== undefined) {
+      var li = target.closest(".hook-trend");
+      var link = li && li.querySelector("a");
+      var frame = document.createElement("iframe");
+      frame.className = "trend-video hook-trend-video";
+      frame.src = "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(d.hookTrendPlay) + "?autoplay=1&playsinline=1&rel=0";
+      frame.title = link ? link.textContent : "Trending video";
+      frame.setAttribute("allow", "autoplay; encrypted-media; picture-in-picture; fullscreen");
+      frame.setAttribute("allowfullscreen", "");
+      target.replaceWith(frame);
+      return;
+    }
     if (d.hookTrending !== undefined) {
       trendingAction("/hooks/trending" + (d.hookTrending === "again" ? "?again=1" : ""), "GET",
                      "Looking up this week's trending short videos on YouTube");

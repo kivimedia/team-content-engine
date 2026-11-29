@@ -708,6 +708,15 @@ input,textarea,select { font-size:max(16px,1rem); }
 .hook-trend a { color: var(--ink); font-weight: 700; overflow-wrap: anywhere; }
 .hook-trend-meta, .hook-trend-on { color: var(--body); font-size: 1rem; }
 .hook-trend-on { font-weight: 700; }
+/* T-26418: the trending video itself, a small tile beside its title and numbers; a tap
+   plays it in place across the row, at the Trends page's size. */
+.hook-trend:has(.trend-play), .hook-trend:has(.trend-video) { grid-template-columns: 96px minmax(0, 1fr);
+  column-gap: 12px; align-items: start; }
+.hook-trend:has(.trend-play) > :not(.trend-play), .hook-trend:has(.trend-video) > :not(.trend-video) { grid-column: 2; }
+.hook-trend .trend-play { grid-column: 1; grid-row: 1 / span 3; width: 96px; margin: 0; }
+.hook-trend .trend-play-badge { bottom: 6px; padding: 3px 10px; }
+.hook-trend .trend-video { grid-column: 1 / -1; grid-row: 1; width: 100%; max-width: 250px; margin: 0 0 4px; }
+.hook-trend:has(.trend-video) > :not(.trend-video) { grid-column: 1 / -1; }
 .hook-proposals-title { margin: 12px 0 6px; font-size: 1.05rem; }
 .hook-proposals { margin: 0; padding-inline-start: 20px; font-size: 1rem; line-height: 1.45; color: var(--ink); }
 /* T-25711: his color for the edit */

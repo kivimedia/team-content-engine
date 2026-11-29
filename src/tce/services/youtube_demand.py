@@ -171,6 +171,12 @@ class YouTubeDemandService:
                     "views_per_hour": round(views_per_hour, 2),
                     "engagement_per_hour": round(engagement_per_hour, 2),
                     "demand_raw": round(demand_raw, 2),
+                    # T-26418: what the trending list needs to tell his field from a
+                    # football clip that happens to say "AI" or "coach".
+                    "category_id": str(snippet.get("categoryId") or ""),
+                    "tags": [str(t) for t in (snippet.get("tags") or [])][:30],
+                    "description": str(snippet.get("description") or "")[:600],
+                    "language": str(snippet.get("defaultAudioLanguage") or snippet.get("defaultLanguage") or ""),
                 }
             )
         return out
