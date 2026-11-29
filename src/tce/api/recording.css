@@ -322,9 +322,14 @@ dialog h2 { font-family: Georgia, serif; margin-top: 0; }
 }
 .bottom-nav a .glyph { font-size: 1.15rem; line-height: 1; }
 .bottom-nav a[aria-current="page"] { color: var(--white); background: #1c3050; }
-/* The queue scrolls normally, so it reserves the nav's height rather than
-   letting the last idea sit underneath it. */
-body:not(.in-studio) .queue-view { padding-bottom: calc(68px + env(safe-area-inset-bottom) + 24px); }
+/* Every screen under the nav reserves its height, not only the queue (T-26416,
+   29-Nov: "Ask for more openings" on the opening chooser sat behind the bar, because
+   only the queue had this room). The room is the bar's MEASURED height, set by the
+   small script at the end of recording.html, so a label that wraps to two lines grows
+   the room with it; the old 68px stays as the floor if the script never ran. */
+body:not(.in-studio) main { padding-bottom: max(calc(68px + env(safe-area-inset-bottom) + 24px), calc(var(--bar-room-bottom, 0px) + 24px)); }
+body:not(.in-studio) .queue-view { padding-bottom: 0; }
+html { scroll-padding-bottom: calc(var(--bar-room-bottom, 0px) + 12px); }
 body.in-studio .bottom-nav { display: none; }
 
 /* A closed <details> must actually be closed.
