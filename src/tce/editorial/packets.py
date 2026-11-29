@@ -33,6 +33,8 @@ from tce.editorial.common import (
     replay_request,
 )
 from tce.editorial.safety import scan_public_text
+from tce.editorial.spoken_hooks import CRITIC_RULE as SPOKEN_HOOKS_CRITIC_RULE
+from tce.editorial.spoken_hooks import prompt_rule as spoken_hooks_rule
 from tce.editorial.voice import HOOK_RULE, first_banned
 from tce.llm import LLMRequest, LLMUnavailable
 from tce.models.editorial import EvidenceSource, RecordingPacket, TopicCandidate
@@ -103,6 +105,7 @@ rules: they give the idea and stop. No long dashes.
 - interviewer_prompt: one question an interviewer could ask so Ziv answers in his own words.
 """
     + HOOK_RULE
+    + spoken_hooks_rule()
     + """
 - beats: one beat for each walking bullet. Use stable phrase IDs p001, p002 and so on and map
   every beat to an ordered inclusive phrase range.
@@ -1091,7 +1094,8 @@ VOICE_PASS_PROMPT_VERSION = "recording_voice.v1"
 # Same bar the Facebook and LinkedIn critic uses.
 VOICE_PASS_MARK = 7
 
-VOICE_PASS_SYSTEM = """\
+VOICE_PASS_SYSTEM = (
+    """\
 You are the Voice Critic for Ziv Raviv's recording scripts. You judge the OPENINGS
 of a script that is already written, against his documented voice, and you replace
 them when they fail.
@@ -1112,9 +1116,12 @@ return exactly three replacement openings, each:
 - naming the belief it contradicts,
 - citing only the evidence moment ids given to you, copied verbatim,
 - with a payoff_phrase_id that exists in the script,
-- with the first one being the strongest.
+- with the first one being the strongest."""
+    + SPOKEN_HOOKS_CRITIC_RULE
+    + """
 
 Return only JSON matching the schema."""
+)
 
 VOICE_PASS_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -1199,7 +1206,8 @@ MORE_HOOKS_PROMPT_VERSION = "recording_hooks.v1"
 # a person who wants more usually wants a different angle, not a longer list.
 MAX_HOOK_OPTIONS = 9
 
-MORE_HOOKS_SYSTEM = """\
+MORE_HOOKS_SYSTEM = (
+    """\
 You write alternative openings for a video Ziv is about to record.
 
 The script, the lesson and the evidence are fixed. Only the first spoken line
@@ -1212,9 +1220,12 @@ changes, and the rest of the script must still follow from it.
 - Cite only the evidence moment ids given to you, copied verbatim.
 - Be different from the openings that already exist: a new angle, a different
   entry point, not a rewording. Say in the rationale what is different about it.
-- No hype, no promise the evidence does not support, no long dashes.
+- No hype, no promise the evidence does not support, no long dashes."""
+    + spoken_hooks_rule()
+    + """
 
 Return only JSON matching the schema."""
+)
 
 MORE_HOOKS_SCHEMA: dict[str, Any] = {
     "type": "object",
