@@ -171,6 +171,11 @@ class YouTubeDemandService:
                     "views_per_hour": round(views_per_hour, 2),
                     "engagement_per_hour": round(engagement_per_hour, 2),
                     "demand_raw": round(demand_raw, 2),
+                    # T-26419: what a video is about, for the trending list's field check.
+                    "category_id": str(snippet.get("categoryId") or ""),
+                    "language": str(snippet.get("defaultAudioLanguage") or snippet.get("defaultLanguage") or ""),
+                    "tags": [str(t) for t in (snippet.get("tags") or [])[:20]],
+                    "description": str(snippet.get("description") or "")[:500],
                 }
             )
         return out

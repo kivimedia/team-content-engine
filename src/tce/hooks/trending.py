@@ -9,6 +9,14 @@ its proof clip renders on one of his own takes, as the first ten did.
 What it does not do, said on the page too: TCE reads the title and the numbers, not
 the picture, so it does not claim which visual opening a video uses.
 
+T-26419 (Ziv, 29-Nov-2026, "Show vidoes of those trending"): each video carries
+YouTube's three stills and a privacy embed, so the page plays it in place. And the
+list keeps to his field. Asked with order=viewCount, YouTube dropped relevance and
+returned the most watched shorts matching any one word: "AI for coaches" brought 9
+sports clips out of 12 ("coach" is a sports coach too, "ai" is Italian and
+Vietnamese). Now the search asks for relevance, with sports words excluded, and
+the views-per-hour ranking runs only over the videos that pass in_field().
+
 Without a YouTube key (TCE's settings, or one of the key files its settings name)
 it says so and looks up nothing. A key YouTube turns down is said as that, not as the
 day's allowance.
@@ -16,6 +24,7 @@ day's allowance.
 
 from __future__ import annotations
 
+import re
 import uuid
 from pathlib import Path
 from datetime import UTC, datetime, timedelta
@@ -33,6 +42,57 @@ logger = structlog.get_logger()
 FRESH_FOR = timedelta(hours=20)
 SHOW = 12
 QUERIES = tuple(DEFAULT_QUERIES["coaching"])  # 100 quota units each: six a day of 10,000
+# A saved list from before the field check (T-26419) is looked up again, not shown.
+LIST_VERSION = 2
+# YouTube's search NOT operator: the sports clips the word "coach" pulls in.
+NOT_SPORTS = " -football -soccer -nfl -nba -sports"
+PER_QUERY = 25  # same 100 units as 10; the field check needs room to drop some
+
+# A sports clip, whatever it was found by. Word matches, case-insensitive.
+_SPORTS = re.compile(
+    r"(?<![\w-])(?:sports?|football|soccer|f[uú]tbol|calcio|b[oó]ng\s*[dđ][aá]|bongda\w*|nfl|nba|mlb|nhl|ncaa|ufc|mma|"
+    r"fifa|uefa|basketball|baseball|hockey|rugby|cricket|tennis|golf\w*|boxing|wrestling|athletes?|olympics?|"
+    r"quarterback|touchdowns?|playoffs?|super\s*bowl|world\s*cup|worldcup|premier\s+league|champions\s+league|"
+    r"la\s+liga|serie\s+a|bundesliga|head\s+coach|locker\s+room|striker|midfielder|goalkeeper|workouts?|gym|squats?|"
+    r"steelers|packers|chiefs|cowboys|patriots|49ers|ravens|bengals|broncos|raiders|chargers|vikings|seahawks|"
+    r"buccaneers|texans|colts|jaguars|commanders|celtics|lakers|knicks|mavericks|nuggets|sixers|76ers|raptors|"
+    r"clippers|timberwolves|liverpool|arsenal|chelsea|barcelona|bar[cç]a|real\s+madrid|juventus|bayern|psg|"
+    r"lazio|man\s+utd|manchester\s+(?:united|city)|tottenham|mbapp[eé]|messi|ronaldo|haaland|lebron|aaron\s+rodgers)"
+    r"(?![\w-])",
+    re.IGNORECASE,
+)
+# His field: AI for coaches and business owners. A video counts when it says so.
+_FIELD = re.compile(
+    r"(?<![\w-])(?:business(?:es)?|entrepreneurs?|solopreneurs?|founders?|startups?|mvp|saas|clients?|customers?|"
+    r"sales|marketing|marketers?|courses?|course\s+creators?|agency|agencies|automat(?:e|es|ed|ion|ions|ing)|"
+    r"workflows?|chatgpt|gpt|openai|claude|gemini|copilot|n8n|zapier|prompts?|ai\s+agents?|income|revenue|"
+    r"funnels?|offers?|leads?|creators?|for\s+coaches|coaching\s+(?:business|app|clients|program|practice|assistant)|"
+    r"ai[-\s]+(?:coach(?:es|ing)?|powered|tools?|assistants?)|websites?|linkedin|instagram|social\s+media|get\s+paid)"
+    r"(?![\w-])",
+    re.IGNORECASE,
+)
+
+
+def in_field(video: dict[str, Any]) -> bool:
+    """True when a found video is about his field and not a sports clip or another language."""
+    if str(video.get("category_id") or "") == "17":  # YouTube's own Sports category
+        return False
+    language = str(video.get("language") or "").lower()
+    if language and not language.startswith("en"):
+        return False
+    text = " ".join([str(video.get("title") or ""), str(video.get("description") or ""),
+                     " ".join(str(t) for t in video.get("tags") or [])])
+    if _SPORTS.search(text):
+        return False
+    return bool(_FIELD.search(text))
+
+
+def watchable(video_id: str) -> dict[str, Any]:
+    """YouTube's stills from the start, middle and end, and the privacy embed that plays it in place."""
+    return {
+        "frames": [f"https://i.ytimg.com/vi/{video_id}/hq{n}.jpg" for n in (1, 2, 3)],
+        "embed": f"https://www.youtube-nocookie.com/embed/{video_id}?autoplay=1&playsinline=1&rel=0",
+    }
 
 
 def _now() -> datetime:
@@ -80,11 +140,12 @@ def _reason(exc: Exception) -> str:
         return ""
 
 
-async def _search_shorts(key: str, query: str, days: int = 7) -> list[str]:
+async def _search_shorts(key: str, query: str, days: int = 7, *, order: str = "viewCount",
+                         limit: int = 10) -> list[str]:
     params = {
-        "part": "snippet", "type": "video", "videoDuration": "short", "order": "viewCount",
+        "part": "snippet", "type": "video", "videoDuration": "short", "order": order,
         "publishedAfter": (_now() - timedelta(days=days)).isoformat(timespec="seconds"),
-        "q": query, "maxResults": 10, "relevanceLanguage": "en", "key": key,
+        "q": query, "maxResults": limit, "relevanceLanguage": "en", "key": key,
     }
     async with httpx.AsyncClient(timeout=15) as client:
         resp = await client.get(f"{YT_BASE}/search", params=params)
@@ -96,7 +157,7 @@ async def _search_shorts(key: str, query: str, days: int = 7) -> list[str]:
 async def look(ws: uuid.UUID, *, again: bool = False) -> dict[str, Any]:
     """This week's trending short videos, from the saved list when it is fresh."""
     saved = library.read_store(ws).get("trending") or {}
-    if saved.get("at") and not again:
+    if saved.get("at") and not again and saved.get("v") == LIST_VERSION:
         try:
             if _now() - datetime.fromisoformat(saved["at"]) < FRESH_FOR:
                 return _page(ws, saved)
@@ -110,7 +171,7 @@ async def look(ws: uuid.UUID, *, again: bool = False) -> dict[str, Any]:
     refused = 0
     for query in QUERIES:
         try:
-            for vid in await _search_shorts(key, query):
+            for vid in await _search_shorts(key, query + NOT_SPORTS, order="relevance", limit=PER_QUERY):
                 found.setdefault(vid, query)
         except Exception as exc:  # the rest of the queries still count
             failed += 1
@@ -124,6 +185,7 @@ async def look(ws: uuid.UUID, *, again: bool = False) -> dict[str, Any]:
         state = "refused" if refused else ("quota" if failed else "none")
         return _page(ws, {"state": state, "videos": saved.get("videos") or [], "at": saved.get("at")})
     stats = await YouTubeDemandService(api_key=key).fetch_video_stats(list(found))
+    stats = [v for v in stats if in_field(v)]
     stats.sort(key=lambda v: v.get("views_per_hour", 0), reverse=True)
     videos = [
         {
@@ -134,7 +196,8 @@ async def look(ws: uuid.UUID, *, again: bool = False) -> dict[str, Any]:
         }
         for v in stats[:SHOW]
     ]
-    fresh = {"state": "ok", "videos": videos, "at": _now().isoformat(timespec="seconds")}
+    fresh = {"state": "ok" if videos else "none", "videos": videos, "at": _now().isoformat(timespec="seconds"),
+             "v": LIST_VERSION}
     await library.save_trending(ws, fresh)
     return _page(ws, fresh)
 
@@ -142,7 +205,12 @@ async def look(ws: uuid.UUID, *, again: bool = False) -> dict[str, Any]:
 def _page(ws: uuid.UUID, trending: dict[str, Any]) -> dict[str, Any]:
     proposals = library.read_store(ws).get("proposals") or []
     considered = {p.get("video_id") for p in proposals}
-    state = trending.get("state") or ("ok" if trending.get("videos") else "none")
+    # A list saved before the field check is checked by its titles when it is all there is.
+    shown = [v for v in trending.get("videos") or [] if trending.get("v") == LIST_VERSION or in_field(v)]
+    trending = {**trending, "videos": shown}
+    state = trending.get("state") or ("ok" if shown else "none")
+    if state == "ok" and not shown:
+        state = "none"
     said = {
         "ok": f"{len(trending.get('videos') or [])} short videos in your field, most watched per hour this week.",
         "no_key": "TCE has no YouTube key yet, so it cannot look up trending videos.",
@@ -154,9 +222,11 @@ def _page(ws: uuid.UUID, trending: dict[str, Any]) -> dict[str, Any]:
         "state": state,
         "said": said,
         "at": trending.get("at"),
-        "videos": [{**v, "considered": v.get("video_id") in considered} for v in trending.get("videos") or []],
+        "videos": [{**v, **watchable(str(v.get("video_id") or "")), "considered": v.get("video_id") in considered}
+                   for v in trending.get("videos") or []],
         "proposals": proposals,
-        "note": "TCE reads each video's title and numbers, not its picture, so it does not say which visual opening it uses. "
+        "note": "Sports clips and videos in other languages are left out. "
+                "TCE reads each video's title and numbers, not its picture, so it does not say which visual opening it uses. "
                 "Consider as a hook puts it on the list to prove on one of your takes.",
     }
 

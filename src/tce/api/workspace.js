@@ -1300,14 +1300,29 @@
     if (t.videos && t.videos.length) {
       html += '<ol class="hook-trending-list">';
       t.videos.forEach(function (v) {
-        html += '<li class="hook-trend" data-trend="' + esc(v.video_id) + '">'
-             + '<a href="' + esc(v.url) + '" target="_blank" rel="noopener">' + esc(v.title || "Untitled") + "</a>"
+        // T-26419: the video itself, the same way the Trends tab plays one: its stills
+        // move until he taps, then it plays right here, with a link to the original.
+        var clip = "";
+        if (v.embed && v.frames && v.frames.length) {
+          clip = '<button type="button" class="trend-play hook-trend-play" data-hook-trend-play="' + esc(v.video_id)
+               + '" data-embed="' + esc(v.embed) + '" aria-label="Play the video: ' + esc(v.title || "Untitled")
+               + " by " + esc(v.channel) + '">';
+          v.frames.forEach(function (src, i) {
+            clip += '<img src="' + esc(src) + '" alt="" loading="lazy" style="--i:' + i + '">';
+          });
+          clip += '<span class="trend-play-badge" aria-hidden="true">&#9654; Play</span></button>';
+        }
+        html += '<li class="hook-trend' + (clip ? " has-clip" : "") + '" data-trend="' + esc(v.video_id) + '">'
+             + (clip ? '<div class="hook-trend-clip">' + clip + "</div>" : "")
+             + '<div class="hook-trend-text">'
+             + '<a class="hook-trend-title" href="' + esc(v.url) + '" target="_blank" rel="noopener">' + esc(v.title || "Untitled") + "</a>"
              + '<span class="hook-trend-meta">' + esc(v.channel) + ", " + esc(Number(v.views).toLocaleString("en-US"))
              + " views, " + esc(Number(v.views_per_hour).toLocaleString("en-US")) + " an hour</span>"
+             + '<a class="hook-trend-original" href="' + esc(v.url) + '" target="_blank" rel="noopener">Open the original video</a>'
              + (v.considered
                ? '<span class="hook-trend-on">On the list to prove</span>'
                : '<button type="button" class="btn quiet" data-hook-consider="' + esc(v.video_id) + '">Consider as a hook</button>')
-             + "</li>";
+             + "</div></li>";
       });
       html += "</ol>";
       html += '<p class="hook-trending-note">' + esc(t.note) + "</p>";
@@ -1483,9 +1498,22 @@
   }
 
   document.addEventListener("click", function (event) {
-    var target = event.target.closest("[data-hook-fav],[data-hook-pick],[data-hook-unpick],[data-hook-accent],[data-hook-trending],[data-hook-consider]");
+    var target = event.target.closest("[data-hook-fav],[data-hook-pick],[data-hook-unpick],[data-hook-accent],[data-hook-trending],[data-hook-consider],[data-hook-trend-play]");
     if (!target || state.route !== "hooks") return;
     var d = target.dataset;
+    if (d.hookTrendPlay !== undefined) {
+      // T-26419: the stills become the real video in place, playing, with YouTube's own controls.
+      var frame = document.createElement("iframe");
+      frame.className = "trend-video hook-trend-video";
+      frame.src = d.embed;
+      frame.title = (target.getAttribute("aria-label") || "Trending video").replace(/^Play the video: /, "");
+      frame.setAttribute("allow", "autoplay; encrypted-media; picture-in-picture; fullscreen");
+      frame.setAttribute("allowfullscreen", "");
+      var row = target.closest(".hook-trend");
+      if (row) row.classList.add("is-playing");  // the player gets the row's whole width to watch in
+      target.replaceWith(frame);
+      return;
+    }
     if (d.hookTrending !== undefined) {
       trendingAction("/hooks/trending" + (d.hookTrending === "again" ? "?again=1" : ""), "GET",
                      "Looking up this week's trending short videos on YouTube");

@@ -708,6 +708,19 @@ input,textarea,select { font-size:max(16px,1rem); }
 .hook-trend a { color: var(--ink); font-weight: 700; overflow-wrap: anywhere; }
 .hook-trend-meta, .hook-trend-on { color: var(--body); font-size: 1rem; }
 .hook-trend-on { font-weight: 700; }
+/* T-26419: each trending video plays on the page. Its still beside the words, phone and desktop. */
+.hook-trending-list:has(.has-clip) { list-style: none; padding-inline-start: 0; gap: 16px; }
+.hook-trend.has-clip { grid-template-columns: 112px minmax(0, 1fr); gap: 12px; align-items: start; justify-items: stretch; }
+.hook-trend.has-clip + .hook-trend.has-clip { padding-block-start: 16px; border-block-start: 1px solid var(--line); }
+.hook-trend-clip { min-width: 0; }
+.hook-trend-clip .trend-play, .hook-trend-clip .trend-video { max-width: none; margin: 0; }
+.hook-trend-clip .trend-play-badge { bottom: 8px; padding: 4px 10px; }
+.hook-trend-text { display: grid; gap: 6px; justify-items: start; min-width: 0; }
+.hook-trend .hook-trend-original { color: var(--lake); font-weight: 700; font-size: 1rem; }
+@media (min-width: 720px) { .hook-trend.has-clip { grid-template-columns: 160px minmax(0, 1fr); gap: 16px; } }
+/* Once tapped, the player sits above the words at a size worth watching. */
+.hook-trend.has-clip.is-playing { grid-template-columns: minmax(0, 1fr); }
+.hook-trend.is-playing .hook-trend-video { width: 100%; max-width: 300px; margin: 0 auto; }
 .hook-proposals-title { margin: 12px 0 6px; font-size: 1.05rem; }
 .hook-proposals { margin: 0; padding-inline-start: 20px; font-size: 1rem; line-height: 1.45; color: var(--ink); }
 /* T-25711: his color for the edit */

@@ -31,16 +31,17 @@ def _youtube(monkeypatch, key="k", fail=False, files=""):
     monkeypatch.setattr(settings, "youtube_key_files", files)
     calls = {"search": 0}
 
-    async def search(k, query):
+    async def search(k, query, *a, **kw):
         calls["search"] += 1
+        calls.setdefault("asked", []).append((query, kw))
         if fail:
             raise RuntimeError("403")
-        return ["v1", "v2"] if query == trending.QUERIES[0] else ["v2", "v3"]
+        return ["v1", "v2"] if query.startswith(trending.QUERIES[0]) else ["v2", "v3"]
 
     async def stats(self, ids):
         calls["ids"] = sorted(ids)
         rows = {"v1": 10, "v2": 900, "v3": 50}
-        return [{"video_id": i, "title": f"Title {i}", "channel": "C", "views": rows[i] * 10,
+        return [{"video_id": i, "title": f"AI for your coaching business {i}", "channel": "C", "views": rows[i] * 10,
                  "views_per_hour": rows[i], "hours_old": 10} for i in ids]
 
     monkeypatch.setattr(trending, "_search_shorts", search)
@@ -117,7 +118,7 @@ def test_key_from_the_first_file_that_holds_one(monkeypatch, store, tmp_path):
     seen = []
     calls = _youtube(monkeypatch, key="", files=f"{missing}, {empty},{karaoke}")
 
-    async def search(k, query):
+    async def search(k, query, *a, **kw):
         seen.append(k)
         return ["v1"]
 
@@ -158,7 +159,7 @@ def _http_error(reason):
 def test_a_key_youtube_turns_down_is_not_called_quota(monkeypatch, store):
     calls = _youtube(monkeypatch)
 
-    async def refuse(k, query):
+    async def refuse(k, query, *a, **kw):
         calls["search"] += 1
         raise _http_error("keyInvalid")
 
@@ -171,10 +172,94 @@ def test_a_key_youtube_turns_down_is_not_called_quota(monkeypatch, store):
 def test_quota_reason_is_still_quota(monkeypatch, store):
     calls = _youtube(monkeypatch)
 
-    async def spent(k, query):
+    async def spent(k, query, *a, **kw):
         calls["search"] += 1
         raise _http_error("quotaExceeded")
 
     monkeypatch.setattr(trending, "_search_shorts", spent)
     page = run(trending.look(WS, again=True))
     assert page["state"] == "quota" and calls["search"] == len(trending.QUERIES)
+
+
+# T-26419 (Ziv, 29-Nov-2026): "Show vidoes of those trending", from a list where 9 of 12 were
+# sports clips. The 12 real titles YouTube returned that morning (from YouTube's own oEmbed).
+TODAY_29_NOV = [
+    ("QbeOoBHj5FQ", "Mbapp\u00e9 vs Vini in training \U0001f440\u203c\ufe0f#ai #mbappe #football #worldcup #shorts", False),
+    ("7mgHHfH-6Co", "Ai m\u1edbi l\u00e0 HLV out tr\u00ecnh nh\u1ea5t l\u1ecbch s\u1eed b\u00f3ng \u0111\u00e1 VI\u1ec6T NAM! #bongda #bongdavietnam #vleague", False),
+    ("g-zEDr93EUI", "McCarthy Takes Over \u2014 Pittsburgh's New Head Coach Is in the Building", False),
+    ("6kceiWlVf_k", "Gli chiedono di tornare a fare l'allenatore come ai vecchi tempi. Lui accetta, tira un pallone e si", False),
+    ("aqn6u3Yem0U", "AI Is Getting WAY Too Real!! \U0001f602\U0001f480 (Aaron Rodgers & Mike McCarthy)", False),
+    ("uxL5FgaajgY", "The Kansas City Chiefs just delivered such an incredible performance that their coach happy", False),
+    ("E1Vb0wnThJA", "\"LIVERPOOL DON'T NEED TRAINING ANYMORE\u2026 BUT UNITED NEED A NEW COACH! \U0001f480\U0001f62d\"", False),
+    ("BuQ6YqI3SX4", "Claude Just Killed Sales Coaches", True),
+    ("kW4j-GuPxgc", "Comment \"setup\" to get what you want", False),
+    ("PSE9F7u_GDk", "Roma e Lazio: due squadre costruite attorno ai loro allenatori #shorts", False),
+    ("HieBWEk5QU0", "Joe Mazzulla Uses Claude AI To Help Him Coach The Boston Celtics", False),
+    ("92WXZi_ooo8", "How fast can AI build an MVP? Patricia #ai #podcast #business #patricia", True),
+]
+
+
+@pytest.mark.parametrize("video_id,title,kept", TODAY_29_NOV)
+def test_the_29_nov_sports_clips_leave_the_list(video_id, title, kept):
+    assert trending.in_field({"video_id": video_id, "title": title}) is kept
+
+
+def test_field_check_reads_category_language_tags_and_description():
+    ok = {"title": "My morning routine", "description": "How I run my coaching business with Claude"}
+    assert trending.in_field(ok)
+    assert not trending.in_field({**ok, "category_id": "17"})  # YouTube's Sports category
+    assert not trending.in_field({**ok, "language": "it"})
+    assert trending.in_field({**ok, "language": "en-US"})
+    assert not trending.in_field({**ok, "tags": ["nfl", "highlights"]})
+    assert trending.in_field({"title": "Day 3", "tags": ["solopreneur"]})
+    assert not trending.in_field({"title": "AI Is Getting WAY Too Real"})  # AI alone is not his field
+
+
+def test_lookup_asks_relevance_keeps_to_the_field_and_plays_in_place(monkeypatch, store):
+    calls = _youtube(monkeypatch)
+
+    async def stats(self, ids):
+        return [
+            {"video_id": "v1", "title": "Liverpool new coach #football", "channel": "VAR AI", "views": 9_000_000,
+             "views_per_hour": 90_000, "hours_old": 100},
+            {"video_id": "v2", "title": "Claude built my lead quiz", "channel": "C", "views": 900,
+             "views_per_hour": 9, "hours_old": 100},
+            {"video_id": "v3", "title": "Five habits", "channel": "C", "views": 90_000, "views_per_hour": 900,
+             "hours_old": 100, "category_id": "17", "description": "for coaches"},
+        ]
+
+    monkeypatch.setattr(trending.YouTubeDemandService, "fetch_video_stats", stats)
+    page = run(trending.look(WS))
+    assert [v["video_id"] for v in page["videos"]] == ["v2"]
+    assert page["said"].startswith("1 short videos in your field")
+    query, kw = calls["asked"][0]
+    assert kw["order"] == "relevance" and "-football" in query and query.startswith(trending.QUERIES[0])
+    v = page["videos"][0]
+    assert v["frames"] == [f"https://i.ytimg.com/vi/v2/hq{n}.jpg" for n in (1, 2, 3)]
+    assert v["embed"].startswith("https://www.youtube-nocookie.com/embed/v2?") and "playsinline=1" in v["embed"]
+    assert "Sports clips" in page["note"]
+
+
+def test_a_list_saved_before_the_field_check_is_looked_up_again(monkeypatch, store):
+    calls = _youtube(monkeypatch)
+    old = {"state": "ok", "at": trending._now().isoformat(timespec="seconds"), "videos": [
+        {"video_id": vid, "title": title, "channel": "C", "views": 1, "views_per_hour": 1,
+         "url": f"https://www.youtube.com/shorts/{vid}"} for vid, title, _ in TODAY_29_NOV]}
+    run(library.save_trending(WS, old))
+    page = run(trending.look(WS))
+    assert calls["search"] == len(trending.QUERIES)  # not shown as fresh
+    assert page["state"] == "ok" and all(v["title"].startswith("AI for your coaching business") for v in page["videos"])
+    # When YouTube refuses, the old list is all there is: only its titles in his field show.
+    run(library.save_trending(WS, old))
+    _youtube(monkeypatch, fail=True)
+    page = run(trending.look(WS))
+    assert [v["video_id"] for v in page["videos"]] == ["BuQ6YqI3SX4", "92WXZi_ooo8"]
+    assert all(v["embed"] for v in page["videos"])
+
+
+def test_page_plays_a_trending_video_in_place():
+    js = (Path(__file__).resolve().parents[2] / "src/tce/api/workspace.js").read_text(encoding="utf-8")
+    css = (Path(__file__).resolve().parents[2] / "src/tce/api/workspace.css").read_text(encoding="utf-8")
+    assert 'data-hook-trend-play="' in js and "data-embed=" in js and "Open the original video" in js
+    assert "[data-hook-trend-play]" in js and 'frame.className = "trend-video hook-trend-video"' in js
+    assert ".hook-trend.has-clip" in css
