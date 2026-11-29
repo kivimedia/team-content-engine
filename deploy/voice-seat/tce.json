@@ -45,6 +45,7 @@
       "model": "claude-sonnet-5-5"
     },
     "video": {
+      "model": "claude-sonnet-5-5",
       "speaker": "marin"
     }
   },
