@@ -1,5 +1,5 @@
 """The visual hooks proved on the owner's own takes (T-25210, 25 and 26 Nov 2026: the first ten; T-26347,
-28 Nov 2026: window grows, from a reel he sent).
+28 Nov 2026: window grows, from a reel he sent; 29 Nov 2026: outline title behind you, from another reel).
 
 A hook is in this list only after its proof clip rendered from one of his recorded
 takes and passed a frame check (timing, safe area, contrast). The ones still waiting
@@ -188,6 +188,18 @@ HOOKS: tuple[Hook, ...] = (
             "Say your first line straight to the lens, with a beat on each word; the window grows on every one.",
         ),
         script_need="a first line of six to ten words said with a beat on each, and a two-line title of a few words each for above the window",
+    ),
+    Hook(
+        "outline-behind-title",
+        "Outline title behind you",
+        "A big two-word title sits behind you in yellow with a pink outline copy on top, so it still reads where your head covers it; small captions follow your words.",
+        "Nothing special: say your first line straight to the lens, with a little room above your head.",
+        coach=(
+            "Stand at arm's length, centered, with a little room above your head.",
+            "Hands low, so only your head covers the title.",
+            "Say your first line straight to the lens; the small captions follow each word.",
+        ),
+        script_need="a two-word title of short words for behind his head, and a first line of eight to twelve words for the small captions",
     ),
 )
 

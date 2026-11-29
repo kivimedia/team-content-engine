@@ -133,7 +133,7 @@ def test_every_hook_has_its_example_on_the_left_and_it_moves_on_a_phone(studio, 
         page.wait_for_timeout(1500)
         m = page.evaluate(MEASURE)
         page.screenshot(path=str(out / "hook-clips-moving-390.png"))
-        assert len(m["clips"]) == 11, m
+        assert len(m["clips"]) == 12, m
         assert all(c["left"] and c["loop"] and c["muted"] for c in m["clips"]), m
         shown = [c for c in m["clips"] if c["onScreen"]]
         assert shown, m

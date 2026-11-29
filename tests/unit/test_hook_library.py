@@ -46,8 +46,8 @@ def run(coro):
 
 
 def test_ten_proved_hooks_each_with_its_preview_clip():
-    assert len(catalog.HOOKS) == 11
-    assert len({h.id for h in catalog.HOOKS}) == 11
+    assert len(catalog.HOOKS) == 12
+    assert len({h.id for h in catalog.HOOKS}) == 12
     for hook in catalog.HOOKS:
         assert hook.preview.is_file(), hook.id
         assert hook.preview.stat().st_size > 50_000, hook.id
@@ -149,7 +149,7 @@ def _client(monkeypatch, store, scoped=False):
 def test_api_library_pick_favorite_and_preview(monkeypatch, store):
     client = _client(monkeypatch, store)
     got = client.get("/api/v1/hooks")
-    assert got.status_code == 200 and len(got.json()["hooks"]) == 11
+    assert got.status_code == 200 and len(got.json()["hooks"]) == 12
     assert got.json()["hooks"][0]["preview_url"] == "hooks/word-behind/preview"
     picked = client.post("/api/v1/hooks/big-number/pick", json={})
     assert picked.status_code == 200 and picked.json()["picked"] == 1

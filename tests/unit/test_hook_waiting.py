@@ -31,7 +31,7 @@ def test_a_waiting_hook_cannot_be_picked_or_starred():
     for hook in catalog.WAITING:
         assert hook.id not in catalog.BY_ID, hook.id
         assert hook not in catalog.HOOKS, hook.id
-    assert len(catalog.HOOKS) == 11
+    assert len(catalog.HOOKS) == 12
 
 
 def test_each_waiting_hook_has_coach_lines_script_need_and_what_it_needs():
@@ -58,7 +58,7 @@ def test_picking_a_waiting_hook_is_refused(store):  # noqa: F811
 def test_the_week_payload_lists_them_after_the_proved_ones(store):  # noqa: F811
     data = run(library.library(WS, WEEK, LINEUP, lambda i: f"hooks/{i}/preview"))
     assert [w["id"] for w in data["waiting"]] == list(FROM_THE_REEL + FIRST_ROUND)
-    assert data["proved"] == 11 and len(data["hooks"]) == 11
+    assert data["proved"] == 12 and len(data["hooks"]) == 12
     assert all(w["waiting_for"] and len(w["coach"]) == 3 for w in data["waiting"])
 
 
