@@ -192,11 +192,11 @@ HOOKS: tuple[Hook, ...] = (
     Hook(
         "outline-behind-title",
         "Outline title behind you",
-        "A big two-word title sits behind you in yellow with a pink outline copy on top, so it still reads where your head covers it; small captions follow your words.",
-        "Nothing special: say your first line straight to the lens, with a little room above your head.",
+        "A big two-word title sits mid-frame just under your chin, yellow behind you with a pink outline copy on top, so it still reads where your chin covers it; small captions follow your words.",
+        "Nothing special: say your first line straight to the lens, your chin a little above the middle of the frame.",
         coach=(
-            "Stand at arm's length, centered, with a little room above your head.",
-            "Hands low, so only your head covers the title.",
+            "Stand at arm's length, centered, your chin a little above the middle of the frame.",
+            "Raise one hand to chest height in front of the title, so it tucks behind your hand like the reel.",
             "Say your first line straight to the lens; the small captions follow each word.",
         ),
         script_need="a two-word title of short words for behind his head, and a first line of eight to twelve words for the small captions",
