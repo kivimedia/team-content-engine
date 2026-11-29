@@ -42,8 +42,10 @@ body {
   background: var(--paper);
   /* The bottom nav is fixed, so the page owns the space under the last card.
      Padding here rather than a spacer div keeps scroll restoration honest. */
-  padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 18px);
+  padding-bottom: max(calc(var(--nav-h) + env(safe-area-inset-bottom) + 18px), calc(var(--bar-room-bottom, 0px) + 18px));
 }
+/* T-26416: keyboard focus and scrollIntoView stop short of the bars too. */
+html { scroll-padding-bottom: calc(var(--bar-room-bottom, 0px) + 12px); }
 
 button, input, textarea, select { font: inherit; color: var(--ink); }
 button { cursor: pointer; }
@@ -355,7 +357,8 @@ main { width: min(100%, 860px); margin: 0 auto; }
    wider half and sits left, under the thumb. */
 .action-bar {
   position: fixed; left: 0; right: 0; z-index: 25;
-  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom));
+  /* T-26416: sits on the nav's measured top, so a taller nav never hides it. */
+  bottom: var(--nav-room, calc(var(--nav-h) + env(safe-area-inset-bottom)));
   display: flex; gap: 0;
   border-top: 2px solid var(--ink);
   box-shadow: 0 -4px 14px rgba(16, 33, 59, .18);
@@ -398,7 +401,7 @@ main { width: min(100%, 860px); margin: 0 auto; }
 .voice-meta { display: block; color: var(--helper); font-size: .84rem; font-weight: 700; }
 .voice-state { font-weight: 700; color: var(--helper); }
 .voice-btn { flex: 0 0 auto; min-height: 44px; min-width: 76px; }
-body.has-talk { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 74px); }
+body.has-talk { padding-bottom: max(calc(var(--nav-h) + env(safe-area-inset-bottom) + 74px), calc(var(--bar-room-bottom, 0px) + 18px)); }
 
 /* The conversation is a full-height sheet with one obvious close. It never
    closes on an outside tap: there is a half-typed instruction inside it. */
@@ -506,7 +509,7 @@ body.notes-open { overflow: hidden; }
 
 .toast {
   position: fixed; left: 50%; transform: translateX(-50%); z-index: 60;
-  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 76px);
+  bottom: max(calc(var(--nav-h) + env(safe-area-inset-bottom) + 76px), calc(var(--bar-room-bottom, 0px) + 8px));
   max-width: min(92vw, 520px); padding: 12px 16px;
   /* 23-Nov: the width its sentence needs, up to the max, wrapping inside it. Shrink to
      fit alone stopped at the half of the screen right of left: 50%, so a long sentence
