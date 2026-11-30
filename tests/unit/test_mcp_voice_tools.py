@@ -3490,10 +3490,10 @@ def test_the_installer_syncs_tools_and_contexts_and_keeps_what_only_the_box_has(
         "added ['video']" in proc.stdout
         and "kept as they are on this box ['legacy']" in proc.stdout
     )
-    # 3-Oct: the repo seat also has tce_video_check and tce_video_rules (Jennifer's check
-    # and her rules), since 15-Oct tce_video_plan and since 18-Oct tce_video_settle_hold; the box seat this test builds
-    # carries every tool but the video five (so 22 of 27).
-    assert "tools 22 -> 27" in proc.stdout
+    before_count = len(box["seats"][1]["allowedTools"])
+    after_count = len(tce["allowedTools"])
+    assert after_count - before_count == len(VIDEO_TOOLS)
+    assert f"tools {before_count} -> {after_count}" in proc.stdout
 
     # Run again on what it wrote: nothing to do, and nothing written.
     again, second = _install(tmp_path, after, name="second.json")
