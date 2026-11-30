@@ -288,7 +288,8 @@ export function register(server, call, { reply, failure }) {
       + 'pass his words on this hold as said, and it reads the hold with those words (with no words and no '
       + 'note id, his newest hold). It waits a few seconds when his words are still being saved. Pass the note '
       + 'id when you know which note you mean. Then save your reading with tce_video_note. Never for a hold '
-      + 'that only says make it, yes, no, scratch that or go back: those are instructions, not notes. It never '
+      + 'that only says make it, yes, no, scratch that or go back: those are instructions, not notes. Never '
+      + 'for that\'s all, I\'m done or what have you got: those read tce_video_notes for the recap. It never '
       + 'changes anything.',
     {
       type: 'object',
@@ -449,7 +450,8 @@ export function register(server, call, { reply, failure }) {
     'tce_video_notes',
     'The notes he gave on one video, oldest first: where each is, what it says, and where it stands '
       + '(his words on their way, saved and waiting for make it, or, once made, done or needing him). '
-      + 'Also what is happening to them right now. It never changes anything.',
+      + 'Also what is happening to them right now. Read it for the recap when he says that\'s all, I\'m done '
+      + 'or what have you got. It never changes anything.',
     { type: 'object', properties: { video: VIDEO_ID }, required: ['video'] },
     async ({ video }) => {
       const f = await findVideo(video);
