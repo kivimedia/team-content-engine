@@ -171,7 +171,7 @@ TREND_MEASURE = """
     original: original ? original.href : null, originalNewTab: original ? original.target : null,
     by: (card.querySelector('.trend-example-by') || {}).textContent || '',
     decideButtons: [...card.querySelectorAll('[data-trend-decide]')].map((b) => b.textContent),
-    textareas: document.querySelectorAll('#view textarea, #view select').length,
+    textareas: card.querySelectorAll('textarea, select').length,
     ideas: [...document.querySelectorAll('.big-ideas-list strong')].map((e) => e.textContent),
     wanted: card.classList.contains('is-wanted'),
     smallest: Math.min(...texty.map((e) => parseFloat(getComputedStyle(e).fontSize))),
@@ -247,7 +247,7 @@ def test_trends_page_real_example_then_a_yes_goes_on_big_ideas(studio, tmp_path,
     monkeypatch.setattr(hooks_router, "_lineup", fake_lineup)
     monkeypatch.setattr(hooks_router.format_script, "fill", fake_fill)
 
-    async def fake_think(_sm, _ws, format_id):
+    async def fake_think(_sm, _ws, format_id, generation=None):
         picked.append("idea:" + format_id)
 
     monkeypatch.setattr(hooks_router.trend_idea, "think", fake_think)
@@ -283,6 +283,10 @@ def test_trends_page_real_example_then_a_yes_goes_on_big_ideas(studio, tmp_path,
             assert m["original"] == real.url and m["originalNewTab"] == "_blank" and real.channel in m["by"], m
             assert m["decideButtons"] == ["I want this one", "Not for me"] and m["textareas"] == 0, m
             assert m["ideas"] == [] and not m["wanted"] and m["yesOnFirstScreen"], m
+            research_toggle = page.get_by_role("button", name="Research trends")
+            research_toggle.click()
+            page.get_by_role("button", name="Find recent YouTube videos").wait_for()
+            research_toggle.click()
             assert not m["overflowX"] and m["cardInside"] and not m["overlaps"], m
             assert m["smallest"] >= 15 and m["lowestButton"] >= 44, m
             labels = [n[1:] for n in m["nav"]]  # each label starts with its one-character icon

@@ -302,6 +302,8 @@
     { name: "talk",     pattern: /^\/library\/([0-9a-f-]{36})\/talk\/?$/, title: "Library" }
   ];
 
+  ROUTES.push({ name: "make", pattern: /^\/make\/?$/, title: "Make one video" });
+
   function parse() {
     var path = window.location.pathname;
     if (prefix && path.indexOf(prefix) === 0) path = path.slice(prefix.length) || "/";
@@ -397,6 +399,7 @@
   function creatorHome() {
     return '<div class="page creator-home" id="creatorHome"><section class="creator-desk" aria-labelledby="createTitle">'
       + '<h1 id="createTitle">Record a video</h1>'
+      + '<a class="btn primary hooks-entry make-entry" href="make" data-go="/make">Make one video</a>'
       + '<div id="creatorScript">' + working("Finding your next script") + '</div>'
       + '<a class="creator-solo" href="' + prefix + '/record/solo">Record without a script</a></section>'
       + '<a class="creator-book" href="' + prefix + '/book"><span class="book-mark" aria-hidden="true">&#128214;</span>'
@@ -504,6 +507,7 @@
     var counts = data.attention || {};
     if (!owner) {
       await refreshTodayDetails(shell, data, false);
+      if (window.TCE_STUDIO_PILOT && shell.isConnected) shell.insertAdjacentHTML("afterbegin", '<a class="btn primary make-entry" href="make" data-go="/make">Make one video</a>');
       if (shell.isConnected) status(counts.waiting + " " + plural(counts.waiting, "idea") + " waiting");
       return;
     }
@@ -926,7 +930,7 @@
       : primary.length + " of " + usual + " " + plural(usual, "video") + " planned.";
     html += '<p class="lede">' + lede + (data.mix ? " " + esc(data.mix) + "." : "")
          + ' <a href="settings" data-go="/settings">Change how many a week</a></p></div>';
-    if (!window.TCE_SCOPED) html += '<div id="weekHooks" class="week-hooks hooks-entry"></div>';
+    if (!window.TCE_SCOPED || window.TCE_STUDIO_PILOT) html += '<div id="weekHooks" class="week-hooks hooks-entry"></div>';
 
     if (!primary.length && !reserve.length) {
       html += '<div class="empty"><strong>Nothing chosen yet</strong>'
@@ -1077,11 +1081,13 @@
     var html = '<div class="page">';
     html += '<div class="page-head"><p class="kicker">Week of ' + esc(data.week_start) + "</p>";
     html += "<h1>Hooks</h1>";
-    html += '<p class="lede">' + data.proved + " visual openings, each proved on one of your own takes. "
-         + "Pick the ones you want this week and TCE puts each on the video it fits. "
+    html += '<p class="lede">' + data.proved + " visual openings with filming instructions. "
+         + "Choose an opening, then see how it looks on your video. "
          + '<a href="week" data-go="/week">Back to this week</a></p></div>';
     html += '<p class="hooks-tally" id="hooksTally">' + esc(hookTally(data)) + "</p>";
-    html += hookStyle(data.style);
+    var nextVideo = (data.videos || [])[0];
+    var best = data.hooks.find(function (h) { return h.pick && nextVideo && h.pick.candidate_id === nextVideo.candidate_id; }) || data.hooks.find(function (h) { return h.id === 'whip-in'; });
+    if (best) html += '<section class="studio-next"><h2>' + esc(nextVideo ? nextVideo.title : 'Make your first video') + '</h2><p>' + esc(nextVideo ? best.name + '. ' + best.record : 'Start from a recording or one sentence about your topic.') + '</p><a class="btn primary" href="make" data-go="/make?hook=' + encodeURIComponent(best.id) + (nextVideo ? '&amp;candidate=' + encodeURIComponent(nextVideo.candidate_id) : '') + '">Try this opening</a></section>';
     if (!data.videos.length) {
       html += '<div class="empty"><strong>No videos this week yet</strong>'
             + "You can star hooks now. Picking one needs a topic in this week first.</div>";
@@ -1095,6 +1101,7 @@
     html += '<div class="hook-grid">';
     data.hooks.forEach(function (hook) { html += hookCard(hook, data); });
     html += "</div>";
+    html += '<details class="studio-settings"><summary>Video color</summary>' + hookStyle(data.style) + '</details>';
     html += hookWaiting(data.waiting || []);
     // T-25711: the trending video studio, looked up only when he asks (YouTube's daily allowance).
     html += '<section class="card hook-trending" aria-labelledby="hookTrendingTitle">'
@@ -1107,6 +1114,7 @@
     state.painted = "hooks";
     status(hookTally(data));
     startHookClips();
+    refreshStudioWriting('hooks', data);
   }
 
   /* T-26074 (Ziv, 27-Nov-2026): "The trending studio, its goal is to help me understand
@@ -1137,19 +1145,22 @@
     var list = data.formats || [];
     var ideas = data.big_ideas || [];
     var html = '<div class="page">';
-    html += '<div class="page-head"><h1>Trends</h1>';
-    html += '<p class="lede">Watch a real example, then say yes or no. A yes goes on your big ideas list.</p></div>';
+    html += '<div class="page-head"><div class="studio-trends-head"><h1>Trends</h1><button type="button" class="btn" data-research-toggle aria-controls="trendResearch" aria-expanded="false">Research trends</button></div>';
+    html += '<p class="lede">Watch a reusable format, then choose one to plan your video.</p></div><section id="trendResearch" class="studio-research" data-studio-research hidden></section>';
     html += '<section class="card big-ideas" aria-labelledby="bigIdeasTitle"><h2 id="bigIdeasTitle">Your big ideas</h2>';
     if (ideas.length) {
       html += '<ul class="big-ideas-list">';
       ideas.forEach(function (item) {
         var idea = item.idea || {};
         var line = item.idea_state === "ready"
-          ? "TCE's idea: " + idea.topic + ". It brings it to you on your next TCE talk."
-          : item.idea_state === "failed" ? "TCE could not work out an idea yet. It tries again when you talk."
+          ? String(idea.topic || '')
+          : item.idea_state === "failed" ? "The idea could not be prepared. You can retry with the same sources."
           : "TCE is working out how you would do it, from your pillars and recent topics.";
         html += '<li data-big-idea="' + esc(item.trend_id) + '" data-idea-state="' + esc(item.idea_state) + '"><strong>'
-             + esc(item.trend) + "</strong> <span>" + esc(line) + "</span></li>";
+             + esc(item.trend) + "</strong> <span>" + esc(line) + "</span>";
+        if (item.idea_state === 'ready' || item.production) html += '<a class="btn primary" href="make?format=' + encodeURIComponent(item.trend_id) + '">' + (item.production ? 'Continue my video' : 'Make this video') + '</a>';
+        if (item.idea_state === 'failed') html += '<button class="btn" data-studio-retry="' + esc(item.trend_id) + '">Retry idea</button>';
+        html += '</li>';
       });
       html += "</ul>";
     } else {
@@ -1161,8 +1172,44 @@
     html += "</div>";
     $("view").innerHTML = html;
     state.painted = "trends";
+    var research = document.querySelector('[data-studio-research]');
+    var toggle = document.querySelector('[data-research-toggle]');
+    toggle.onclick = function () {
+      research.hidden = !research.hidden;
+      toggle.setAttribute('aria-expanded', String(!research.hidden));
+      if (!research.hidden && !research.hasChildNodes() && window.TCEStudioResearch) {
+        window.TCEStudioResearch(research, { api: api, esc: esc, go: go, status: status, formats: list });
+      }
+    };
+    refreshStudioWriting('trends', data);
     status(ideas.length ? ideas.length + " " + plural(ideas.length, "trend") + " on your big ideas list" : "Trends");
   }
+
+  var studioPoll = null;
+  function refreshStudioWriting(route, data) {
+    clearTimeout(studioPoll);
+    var waiting = route === 'hooks' ? (data.hooks || []).some(function (h) { return h.pick && h.pick.script && h.pick.script.state === 'writing'; }) : (data.big_ideas || []).some(function (i) { return i.idea_state === 'writing'; });
+    if (!waiting) return;
+    studioPoll = setTimeout(async function check() {
+      if (state.route !== route) return;
+      if (document.hidden || document.querySelector('[data-studio-research]:not([hidden])') || document.activeElement.matches('input,select,textarea') || document.querySelector('details[open] :focus')) { studioPoll = setTimeout(check, 3500); return; }
+      try {
+        var fresh = await api('/hooks', { retry: false });
+        if (state.route !== route) return;
+        var a = route === 'hooks' ? data.hooks : data.big_ideas;
+        var b = route === 'hooks' ? fresh.hooks : fresh.big_ideas;
+        if (JSON.stringify(a) === JSON.stringify(b)) { studioPoll = setTimeout(check, 3500); return; }
+        if (route === 'hooks') paintHooks(fresh); else paintTrends(fresh);
+      } catch (_) { if (state.route === route) studioPoll = setTimeout(check, 6000); }
+    }, 3500);
+  }
+
+  document.addEventListener('click', async function (event) {
+    var b = event.target.closest('[data-studio-retry]'); if (!b || b.disabled) return;
+    b.disabled = true; status('Preparing your saved idea again');
+    try { await api('/hooks/formats/' + encodeURIComponent(b.dataset.studioRetry) + '/research/retry', {method:'POST',body:{}}); if(state.route === 'trends') await renderTrends(); }
+    catch (e) { b.disabled = false; toast(e.message, true); }
+  });
 
   function formatDrawing(fmt, step) {
     return apiV1 + "/hooks/formats/" + encodeURIComponent(fmt.id) + "/drawing/" + encodeURIComponent(step.id) + ".svg";
@@ -1402,7 +1449,7 @@
         if (entry.isIntersecting) { video.dataset.offscreen = ""; playHookClip(video); }
         else if (!video.paused) { video.dataset.offscreen = "1"; video.pause(); }
       });
-    }, { threshold: 0.2 });
+    }, { threshold: 0 });
     clips.forEach(function (video) { hookClipWatch.observe(video); });
   }
 
@@ -1442,7 +1489,7 @@
     // frame while it waits (a dark box read as nothing there), and startHookClips() plays it
     // as it scrolls into view; a phone that refuses gets a Play badge, not a still.
     html += '<div class="hook-clip" data-hook-clip="' + id + '">'
-         + '<video class="hook-preview" src="' + esc(apiV1 + "/" + hook.preview_url) + '#t=0.6"'
+         + '<video class="hook-preview" src="' + esc(apiV1 + "/" + (window.TCE_SCOPED ? "hooks/" + encodeURIComponent(hook.id) + "/demo" : hook.preview_url)) + '#t=0.6"'
          + ' muted loop playsinline autoplay preload="auto" aria-label="Moving example of '
          + esc(hook.name) + '"></video>'
          + '<span class="hook-clip-play" aria-hidden="true">&#9654; Play</span></div>';
@@ -1453,6 +1500,7 @@
          + (hook.favorite ? "&#9733;" : "&#9734;") + "</button></div>";
     html += '<p class="hook-what">' + esc(hook.what) + "</p>";
     html += '<p class="hook-record"><strong>On camera: </strong>' + esc(hook.record) + "</p>";
+    html += '<a class="btn" href="make?hook=' + encodeURIComponent(id) + (hook.pick && hook.pick.candidate_id ? '&amp;candidate=' + encodeURIComponent(hook.pick.candidate_id) : '') + '">' + (hook.pick ? 'Open my video' : 'Try on my clip') + '</a>';
     if (hook.pick) {
       html += '<p class="hook-placed"><span class="tag is-ready">This week</span> '
            + (hook.pick.title ? "On “" + esc(hook.pick.title) + "”. " : "")
@@ -1618,7 +1666,7 @@
 
   function paintRoomHook(candidateId, data) {
     var box = $("roomHook");
-    if (!box || window.TCE_SCOPED) return;
+    if (!box || (window.TCE_SCOPED && !window.TCE_STUDIO_PILOT)) return;
     var read = data ? Promise.resolve(data) : api("/hooks", { retry: false });
     read.then(function (lib) {
       if (!box.isConnected) return;
@@ -5483,6 +5531,7 @@
       if (route.name === "today") await renderToday();
       else if (route.name === "topics") await renderTopics();
       else if (route.name === "week") await renderWeek();
+      else if (route.name === "make") await window.TCEStudio.make($("view"), { api: api, go: go, esc: esc, status: status, prefix: prefix });
       else if (route.name === "hooks") await renderHooks();
       else if (route.name === "trends") await renderTrends();
       else if (route.name === "library") await renderLibrary();

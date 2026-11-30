@@ -109,7 +109,7 @@ def test_an_old_football_list_shown_while_youtube_refuses_drops_the_football(mon
     _youtube(monkeypatch, [], fail=True)
     run(library.save_trending(WS, {"state": "ok", "videos": HIS_SCREENSHOT + FIELD[:2], "at": "2026-11-20T00:00:00+00:00"}))
     page = run(trending.look(WS))
-    assert page["state"] == "quota"
+    assert page["state"] == "unavailable"
     assert [v["video_id"] for v in page["videos"]] == ["k1", "k2"]
 
 

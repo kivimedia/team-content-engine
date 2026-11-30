@@ -58,6 +58,7 @@ def _stub(monkeypatch, more_status="ok", choose_status="ok"):
 
     async def more(_sm, ws, packet_id, *, wanted, visual_hook):
         calls["more"] = (packet_id, wanted, visual_hook.id)
+        calls["writing_instruction"] = visual_hook.script_need
         if more_status != "ok":
             return PacketOutcome(status=more_status, detail="the writer is busy")
         return PacketOutcome(status="ok", packet={"id": "p2", "hook_options": [
@@ -83,6 +84,15 @@ def test_fit_writes_the_opening_and_rewrites_the_script(monkeypatch, store):
     assert saved["state"] == "fitted" and saved["opening"] == "Eighty percent of my clients rebook."
     page = run(library.library(WS, WEEK, LINEUP, lambda i: i))
     assert next(h for h in page["hooks"] if h["id"] == "big-number")["pick"]["script"]["state"] == "fitted"
+
+
+def test_chosen_spoken_shape_and_viewer_question_reach_script_writer(monkeypatch,store):
+    calls, packet = _stub(monkeypatch)
+    run(library.pick(WS,WEEK,"comment-answer",LINEUP,CID,{"spoken_hook":"direct-answer","comment":"Can the guests hear?"}))
+    result = run(script_fit.fit_script(None,WS,WEEK,CID,"comment-answer"))
+    assert result["state"]=="fitted"
+    assert "Direct answer" in calls["writing_instruction"]
+    assert "Can the guests hear?" in calls["writing_instruction"]
 
 
 def test_a_take_in_progress_keeps_the_opening_and_says_so(monkeypatch, store):
@@ -134,7 +144,9 @@ def test_picking_starts_the_fit(monkeypatch, store):
     app.include_router(hooks_router.router, prefix="/api/v1")
     app.dependency_overrides[require_private_workspace] = lambda: WS
     app.dependency_overrides[get_editorial_sessionmaker] = lambda: None
-    got = TestClient(app).post("/api/v1/hooks/big-number/pick", json={})
+    client = TestClient(app)
+    got = client.post("/api/v1/hooks/big-number/pick", json={})
+    assert client.post("/api/v1/hooks/big-number/pick", json={}).status_code == 200
     assert got.status_code == 200
     pick = next(h for h in got.json()["hooks"] if h["id"] == "big-number")["pick"]
     assert pick["script"]["state"] == "writing"

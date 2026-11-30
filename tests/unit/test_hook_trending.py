@@ -34,7 +34,7 @@ def _youtube(monkeypatch, key="k", fail=False, files=""):
     async def search(k, query):
         calls["search"] += 1
         if fail:
-            raise RuntimeError("403")
+            raise _http_error("quotaExceeded")
         return ["v1", "v2"] if query == trending.QUERIES[0] else ["v2", "v3"]
 
     async def stats(self, ids):
@@ -98,6 +98,8 @@ def test_api_and_page(monkeypatch, store):
     monkeypatch.setattr(hooks_router, "scoped_editor_workspace", lambda key: None)
     app = FastAPI()
     app.include_router(hooks_router.router, prefix="/api/v1")
+    monkeypatch.setattr(settings, "owner_workspace_ids", str(WS))
+    app.dependency_overrides[hooks_router.get_editorial_sessionmaker] = lambda: None
     app.dependency_overrides[require_private_workspace] = lambda: WS
     client = TestClient(app)
     got = client.get("/api/v1/hooks/trending")

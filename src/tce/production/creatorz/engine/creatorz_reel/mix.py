@@ -22,6 +22,7 @@ def run(plan):
     work = plan['work']
     ev = json.load(open(os.path.join(work, 'events.json'), encoding='utf8'))
     dur = json.load(open(os.path.join(work, 'edit.json'), encoding='utf8'))['duration']
+    hands_first = (ev.get("studio_opening") or {}).get("id") == "hands-sound-first" and ev["studio_opening"]["state"] == "applied"
     names = sorted({n for _, n, _ in ev['sfx']})
     for n in names:
         if not os.path.exists(os.path.join(SFX_DIR, f'{n}.mp3')):
@@ -39,7 +40,8 @@ def run(plan):
     if bed:
         parts.append(f"[1:a]aresample=48000,atrim=0:{dur},asetpts=PTS-STARTPTS,volume={plan.get('bed_gain_db', -15)}dB,"
                      f"afade=t=out:st={max(0.0, dur - 0.15):.2f}:d=0.15[bedraw]")
-        parts.append('[bedraw][vkey]sidechaincompress=threshold=0.03:ratio=6:attack=15:release=250[bed]')
+        quiet_intro = ",volume=0:enable='lt(t,1.25)'" if hands_first else ""
+        parts.append('[bedraw][vkey]sidechaincompress=threshold=0.03:ratio=6:attack=15:release=250'+quiet_intro+'[bed]')
         mixin.append('[bed]')
     else:
         parts.append('[vkey]anullsink')

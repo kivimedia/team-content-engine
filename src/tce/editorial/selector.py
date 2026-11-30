@@ -1339,6 +1339,20 @@ def enforce_candidates(
     return accepted, rejected
 
 
+def creator_selected_draft(
+    ws: uuid.UUID, candidate_id: uuid.UUID, title: str, idea: str,
+    provenance: dict[str, Any], citations: list[dict[str, Any]],
+) -> TopicCandidate:
+    """An explicit creator production decision, never an automatic topic recommendation."""
+    return TopicCandidate(
+        id=candidate_id, workspace_id=ws, week_start=lineup.week_start_for(None),
+        title=title[:300], lesson=idea, audience="both", public_angle=idea, reasons_to_care=[],
+        moment_ids=[], gates={"_studio_draft": provenance}, citations_private=citations,
+        status="selected", origin=ORIGIN_OWNER_OVERRIDE, freshness_role="evergreen",
+        editor_notes="Created when the creator chose Make this video.",
+    )
+
+
 async def save_reviewed_news_candidate(
     db: AsyncSession,
     ws: uuid.UUID,

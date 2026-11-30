@@ -50,6 +50,9 @@ def studio(monkeypatch, tmp_path):
     app.include_router(editorial_router.router, prefix="/api/v1")
     app.include_router(content_runs_router.router, prefix="/api/v1")
     app.include_router(hooks_router.router, prefix="/api/v1")
+    from tce.api.routers import studio_preview, studio_research
+    app.include_router(studio_preview.router, prefix="/api/v1")
+    app.include_router(studio_research.router, prefix="/api/v1")
     app.dependency_overrides[editorial_router.get_editorial_sessionmaker] = lambda: sessionmaker
 
     async def _db():

@@ -65,6 +65,8 @@ class Format:
     edit: str
     steps: tuple[Step, ...] = field(default_factory=tuple)
     real: tuple[Example, ...] = field(default_factory=tuple)  # hand-picked, first one plays on the card
+    asset_mode: str = "native"
+    source_credit: str = ""
 
     @property
     def beats(self) -> tuple[Step, ...]:
@@ -528,8 +530,180 @@ NEVER_AGAIN = Format(
     ),
 )
 
+SEARCH_DEMO = Format(
+    id="search-demo",
+    name="Answer a search with a demo",
+    what="Start with a question people ask, show the exact action, and show the result in the same frame.",
+    why="The viewer can try the answer immediately and check it against a visible result.",
+    example_query="how to fold a fitted sheet",
+    song="Your recorded voice carries the demonstration.",
+    edit="QUESTION, TRY and RESULT land on your spoken cues.",
+    steps=(
+        Step("open", "The search", "Say the actual question; begin with Question.",
+             ("Keep the result in reach.", "Look into the lens."),
+             screen="QUESTION on your spoken cue.", word="question"),
+        Step("method", "The demonstration", "Begin with Try and demonstrate the one action in close-up.",
+             ("Point the phone at your hands.", "Leave the important motion in frame."),
+             screen="TRY on your spoken cue.", word="try"),
+        Step("close", "The answer", "Begin with Result and show the finished example.",
+             ("Match the opening camera angle.", "Hold the result still long enough to see."),
+             screen="RESULT on your spoken cue.", word="result"),
+    ),
+    real=(
+        Example("VSF8gdFNDZ4", "@AbbyOrganizes", "How to fold a fitted sheet",
+                "Watch the full sheet turn into a manageable fold in her hands."),
+        Example("TvxWYKBNmCg", "@RealSimple", "How to fold a fitted sheet",
+                "The presenter brings the corners together and finishes at the table."),
+    ),
+)
+
+
+COMMENT_TEST = Format(
+    id="comment-test",
+    name="Test a viewer's comment",
+    what="Read one real suggestion, try it on camera, and show the outcome.",
+    why="The audience sees their question shape the video and can judge the test for themselves.",
+    example_query="trying your weird food combinations",
+    song="Keep your voice and the sound of the test.",
+    edit="COMMENT, TEST and VERDICT appear on cue.",
+    steps=(
+        Step("open", "The viewer's words", "Begin with Comment, read the question, and omit private details.",
+             ("Crop identifying details out of a screenshot.", "Hold the camera still for the question."),
+             screen="COMMENT on your spoken cue.", word="comment"),
+        Step("test", "The trial", "Begin with Test and do what the viewer suggested.",
+             ("Set the camera where the full action is visible.", "Keep the starting condition on screen."),
+             screen="TEST on your spoken cue.", word="test"),
+        Step("close", "The verdict", "Begin with Verdict and say what happened in this attempt.",
+             ("Show the outcome beside the starting point.", "Invite one follow-up question."),
+             screen="VERDICT on your spoken cue.", word="verdict"),
+    ),
+    real=(
+        Example("lx8Bb-LmFSI", "@AuthenticTeeCeeVault", "Trying your weird food combinations",
+                "The creator tries the audience's ingredient combination and reacts on camera."),
+        Example("GC775BkS528", "@youtubecreators", "How to reply to comments with a Short",
+                "The presenter shows how a real comment becomes the starting point for a Short."),
+    ),
+)
+
+
+PROGRESS_SERIES = Format(
+    id="progress-series",
+    name="Follow a progress challenge",
+    what="Return to the same challenge on camera and show one measurable change per episode.",
+    why="A repeatable angle and visible attempt make the next update worth returning for.",
+    example_query="day seven handstand challenge progress",
+    song="Use consistent room sound so each episode feels connected.",
+    edit="DAY, PROGRESS and NEXT mark the checkpoint, result and next attempt.",
+    steps=(
+        Step("open", "The episode", "Begin with Day, its actual number, and the specific challenge.",
+             ("Reuse your earlier camera position.", "Show your real starting point."),
+             screen="DAY on your spoken cue.", word="day"),
+        Step("update", "Today's attempt", "Begin with Progress and demonstrate the attempt under the same conditions.",
+             ("Keep the measuring tool in frame.", "Use the same scale as last time."),
+             screen="PROGRESS on your spoken cue.", word="progress"),
+        Step("close", "The next checkpoint", "Begin with Next and say exactly what you will try on the next shoot.",
+             ("Hold the final position.", "Say when you plan to check in again."),
+             screen="NEXT on your spoken cue.", word="next"),
+    ),
+    real=(
+        Example("bZWq9WeR_Ko", "@PureGrindsMachine", "Day 1 of my handstand challenge",
+                "The creator states the daily practice time before demonstrating the first exercises."),
+        Example("hqYwY2di4zI", "@denyfly", "Handstand day 7",
+                "The day number gives this repeated handstand attempt a place in the series."),
+    ),
+)
+
+
+SOURCED_REACTION = Format(
+    id="sourced-reaction",
+    name="React with a source on screen",
+    what="Show one claim you can attribute, explain what you see, and demonstrate your own conclusion.",
+    why="A viewer sees the source and can distinguish what it shows from your interpretation.",
+    example_query="green screen reaction creator clip",
+    song="Record your own voice. Use platform audio only in its native editor.",
+    edit="SOURCE and TAKE label the commentary. A selected creator-owned picture can be inserted at the source cue. Finish a platform-only remix in its native editor.",
+    steps=(
+        Step("open", "The source", "Begin with Source and name the creator or publication and the specific claim.",
+             ("Record yourself beside space for the source.", "Use your own image or one cleared for reuse."),
+             screen="SOURCE on your spoken cue.", word="source"),
+        Step("response", "Your reading", "Begin with Take and explain the part you can verify.",
+             ("Point to the detail you are discussing.", "Keep the explanation in your own words."),
+             screen="TAKE on your spoken cue.", word="take"),
+        Step("close", "The takeaway", "Say what the viewer should check next.",
+             ("Show your own example.", "Keep the source credit legible."),
+             screen="Your words as captions."),
+    ),
+    real=(
+        Example("zE1Yn-INYxQ", "@RajshreesGlowGiggles", "Reacting to a prank clip",
+                "The creator's reaction shares the vertical frame with the source clip."),
+        Example("3DJVPVSuHZ0", "@LittleDreamWorldssrc", "Green screen reaction",
+                "Follow the original scene and the reaction text over it."),
+    ),
+)
+
+
+BEAT_MONTAGE = Format(
+    id="beat-montage",
+    name="Build a beat-timed montage",
+    what="Capture three distinct views of one transformation and cut between them on a repeating beat.",
+    why="The repeated rhythm makes each visual change easy to anticipate.",
+    example_query="beat sync photo montage transitions",
+    song="TCE adds its own timed ticks. Add platform-licensed music in that platform's editor.",
+    edit="Timed transitions and original ticks mark the beat grid in the edit.",
+    steps=(
+        Step("open", "The starting shot", "Show the starting state and say Before.",
+             ("Hold the subject still.", "Record a little lead-in."),
+             screen="BEFORE on your spoken cue.", word="before"),
+        Step("process", "The change", "Say Change and show the action from a different angle.",
+             ("Fill the frame with the moving detail.", "Let each shot last several beats."),
+             screen="CHANGE on your spoken cue.", word="change"),
+        Step("close", "The reveal", "Say After, then hold the final result.",
+             ("Match the first framing.", "Leave enough time for the final beat."),
+             screen="AFTER on your spoken cue.", word="after"),
+    ),
+    real=(
+        Example("Ys9CynNXMHM", "@HazratUllah-e1e", "Beat sync reel edit",
+                "Watch the portrait and angle change over the series of cuts."),
+        Example("0EqN9GY-HrE", "@VishuDixit-y7q", "Beat sync image edit",
+                "The portraits change style and setting from one beat to the next."),
+    ),
+)
+
+
+BLIND_COMPARISON = Format(
+    id="blind-comparison",
+    name="Run a blind A/B comparison",
+    what="Hide the labels, judge two options against one criterion, then reveal which was which.",
+    why="The viewer can make a prediction before seeing the same evidence you used.",
+    example_query="blind taste test french fries",
+    song="Keep the test sounds and your reaction. No music is needed.",
+    edit="A and B mark each option. REVEAL introduces the result after both have been tried.",
+    steps=(
+        Step("open", "Set the test", "State the single criterion without naming a brand.",
+             ("Hide both labels.", "Show that the test conditions match."),
+             screen="Your words as captions."),
+        Step("a", "First sample", "Begin with A and describe the first sample.",
+             ("Hold up a plain A label.", "Keep it in the same light as the second sample."),
+             screen="A on your spoken cue.", word="a"),
+        Step("b", "Second sample", "Begin with B and describe the other sample.",
+             ("Show its plain B label.", "Repeat exactly the same test."),
+             screen="B on your spoken cue.", word="b"),
+        Step("close", "The reveal", "Begin with Reveal, name the options and show the winner by your criterion.",
+             ("Turn both labels toward the camera.", "Give the viewer time to check them."),
+             screen="REVEAL on your spoken cue.", word="reveal"),
+    ),
+    real=(
+        Example("kNg_GnqnsE0", "@maxklymenko", "Blind taste test: Pepsi vs Coca-Cola",
+                "Two soda samples set up a choice before the brand is revealed."),
+        Example("Ee81uYNvdkg", "@LiveTheDash", "Blind taste test: French fries",
+                "A blindfold hides the sample's identity while the taster makes her guess."),
+    ),
+)
+
+
 FORMATS: tuple[Format, ...] = (
     GOOD_BETTER_BEST, BOOK_ALPHABET, EXPECTATION_REALITY, DAY_IN_THE_LIFE, WHAT_IT_COSTS, NEVER_AGAIN,
+    SEARCH_DEMO, COMMENT_TEST, PROGRESS_SERIES, SOURCED_REACTION, BEAT_MONTAGE, BLIND_COMPARISON,
 )
 BY_ID: dict[str, Format] = {f.id: f for f in FORMATS}
 

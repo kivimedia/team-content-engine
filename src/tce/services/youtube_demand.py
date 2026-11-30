@@ -60,7 +60,8 @@ DEFAULT_QUERIES: dict[str, list[str]] = {
 class YouTubeDemandService:
     """Fetches recent niche videos and ranks by view velocity."""
 
-    def __init__(self, api_key: str | None = None) -> None:
+    def __init__(self, api_key: str | None = None, *, raise_on_error: bool = False) -> None:
+        self.raise_on_error = raise_on_error
         self.api_key = api_key or settings.youtube_api_key
 
     async def search_videos(
@@ -128,7 +129,9 @@ class YouTubeDemandService:
                     resp.raise_for_status()
                     data = resp.json()
             except Exception:
-                logger.exception("youtube.videos_error")
+                if self.raise_on_error:
+                    raise
+                logger.warning("youtube.videos_error")
                 continue
             results.extend(self._parse_videos(data))
         return results

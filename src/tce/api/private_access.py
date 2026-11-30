@@ -178,7 +178,7 @@ def refuse_lane_workspace(ws: uuid.UUID | None, what: str, what_he: str | None =
 # paths, plus the workspace's own sub-pages below.
 SCOPED_PAGE_PATHS = frozenset({
     "/", "/record", "/today", "/topics", "/week", "/library", "/settings",
-    "/workspace.css", "/workspace.js", "/workspace-sw.js", "/workspace.webmanifest",
+    "/workspace.css", "/workspace.js", "/creator-studio.js", "/creator-studio.css", "/creator-research.js", "/workspace-sw.js", "/workspace.webmanifest",
     "/workspace-icon-192.png", "/workspace-icon-512.png",
     "/talk-voice.js", "/talk-voice.css", "/recording.css", "/recording.js", "/recording-resume.js",
     "/i18n-he.js", "/i18n-he.css", "/take-reward.js",
@@ -189,7 +189,15 @@ SCOPED_PAGE_PREFIXES = ("/topics/", "/scripts/", "/library/")
 SCOPED_API_PREFIXES = ("/api/v1/production/", "/api/v1/editorial/", "/api/v1/content-runs")
 
 
-def scoped_path_allowed(path: str) -> bool:
+def studio_pilot(workspace_id: uuid.UUID | None) -> bool:
+    if workspace_id is None:
+        return False
+    return str(workspace_id) in {entry.strip().lower() for entry in settings.studio_pilot_workspaces.split(",")}
+
+
+def scoped_path_allowed(path: str, workspace_id: uuid.UUID | None = None) -> bool:
+    if path in {"/make", "/hooks", "/trends", "/api/v1/hooks"} or path.startswith("/api/v1/hooks/"):
+        return studio_pilot(workspace_id)
     if path in SCOPED_PAGE_PATHS or path.startswith(SCOPED_PAGE_PREFIXES):
         return True
     return path.startswith(SCOPED_API_PREFIXES)
@@ -230,7 +238,7 @@ class ScopedEditorGuard:
         ws = scoped_editor_workspace(key)
         if ws is None:
             return await self.app(scope, receive, send)
-        if not scoped_path_allowed(scope.get("path") or ""):
+        if not scoped_path_allowed(scope.get("path") or "", ws):
             return await _deny(send, "Not available for this login")
         if given_ws is not None:
             try:

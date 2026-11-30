@@ -163,6 +163,8 @@ class Settings(BaseSettings):
     # Private evidence / editorial / production routes (see api/private_access.py)
     private_access_key: SecretStr = SecretStr("")
     editor_default_workspace_id: str = ""
+    # The seeded, fictional demo creator pilots the studios before clients opt in.
+    studio_pilot_workspaces: str = "6e9faea3-412b-4839-90e7-77b67f654808"
     # A client's own login (comma list of <editor key>:<workspace uuid>). The proxy
     # injects that key for that client's Basic Auth user; the key is bound to its
     # one workspace and fenced off every other route (api/private_access.py).

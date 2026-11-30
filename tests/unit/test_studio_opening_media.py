@@ -1,0 +1,318 @@
+"""Decode every production opening from an MP4 made with synthetic footage."""
+
+import math
+import shutil
+import subprocess
+
+import pytest
+from PIL import Image, ImageChops, ImageDraw, ImageStat
+
+from tce.hooks import catalog, edit_open
+from tce.production.creatorz.engine.creatorz_reel.opening import OpeningRenderer
+
+SIZE = (180, 320)
+WORDS = [
+    {"text": text, "s": 0.15 + 0.22 * i, "e": 0.35 + 0.22 * i}
+    for i, text in enumerate("Eighty percent of our guests return for this result".split())
+]
+SHOTS = [
+    {
+        "pick": 0,
+        "out_in": 0.0,
+        "out_out": 3.7,
+        "text": " ".join(w["text"] for w in WORDS),
+        "owords": WORDS,
+    },
+    {
+        "pick": 1,
+        "out_in": 3.7,
+        "out_out": 7.2,
+        "text": "It worked",
+        "owords": [{"text": "worked", "s": 4.2, "e": 4.7}],
+    },
+]
+INPUTS = {
+    "result_s": 4.0,
+    "a_s": 1.0,
+    "b_s": 4.6,
+    "winner": "B",
+    "action_s": 0.0,
+    "original_action_audio": True,
+    "mistake_s": 0.2,
+    "correction_s": 4.5,
+    "challenge_start_s": 0.0,
+    "challenge_end_s": 2.3,
+    "comment": "How did you fix the queue?",
+}
+
+
+def frame_at(t):
+    w, h = SIZE
+    frame = Image.new("RGB", SIZE, (25 + int(t * 35) % 140, 44, 110))
+    d = ImageDraw.Draw(frame)
+    for x in range(-20, w + 20, 20):
+        d.rectangle(
+            (x + int(t * 6) % 10, 0, x + int(t * 6) % 10 + 9, h),
+            fill=(41, 59 + int(t * 23) % 133, 162),
+        )
+    d.ellipse((w * 0.32, h * 0.24, w * 0.70, h * 0.50), fill="#d3a27e")
+    d.rectangle((w * 0.33, h * 0.52, w * 0.69, h * 0.91), fill="#176a65")
+    d.ellipse((int(t * 37) % w - 7, h * 0.60, int(t * 37) % w + 6, h * 0.65), fill="yellow")
+    return frame
+
+
+def mask_at(t):
+    mask = Image.new("L", SIZE)
+    d = ImageDraw.Draw(mask)
+    d.ellipse((58, 77, 126, 160), fill=255)
+    d.rectangle((59, 166, 124, 291), fill=255)
+    return mask
+
+
+@pytest.mark.parametrize("hook", catalog.HOOKS, ids=lambda h: h.id)
+def test_opening_survives_mp4_encode_and_decode(hook, tmp_path):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("ffmpeg unavailable")
+    config = edit_open.recipe(hook, SHOTS, [{"id": "proof"}], INPUTS)
+    assert config["state"] == "ready", config
+    picture = Image.new("RGB", (170, 90), "#c33629")
+    compositor = OpeningRenderer(config, SIZE, frame_at, mask_at, {"proof": picture})
+    frames = [compositor.draw(frame_at(i / 10), i / 10).convert("RGB") for i in range(26)]
+    assert compositor.receipt()["state"] == "applied" and compositor.receipt()["frames"] > 0
+    target = tmp_path / (hook.id + ".mp4")
+    cmd = [
+        ffmpeg,
+        "-v",
+        "error",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-s",
+        "180x320",
+        "-r",
+        "10",
+        "-i",
+        "-",
+        "-threads",
+        "1",
+        "-c:v",
+        "libx264",
+        "-crf",
+        "17",
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "+faststart",
+        str(target),
+    ]
+    subprocess.run(
+        cmd,
+        input=b"".join(f.tobytes() for f in frames),
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
+    data = subprocess.run(
+        [
+            ffmpeg,
+            "-v",
+            "error",
+            "-i",
+            str(target),
+            "-threads",
+            "1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-",
+        ],
+        check=True,
+        capture_output=True,
+        timeout=30,
+    ).stdout
+    size = math.prod(SIZE) * 3
+    assert len(data) == size * len(frames)
+    deltas = []
+    for i, frame in enumerate(frames):
+        decoded = Image.frombytes("RGB", SIZE, data[i * size : (i + 1) * size])
+        expected = ImageStat.Stat(ImageChops.difference(decoded, frame)).mean
+        assert sum(expected) / 3 < 12
+        baseline = ImageStat.Stat(ImageChops.difference(frame_at(i / 10), decoded)).mean
+        deltas.append(sum(baseline) / 3)
+    assert max(deltas) > 4, (hook.id, max(deltas))
+
+
+def test_missing_assets_and_mask_are_actionable():
+    missing = edit_open.recipe(catalog.BY_ID["proof-pop"], SHOTS, [])
+    assert missing["state"] == "needs_input" and "picture" in missing["reason"]
+    amb = edit_open.recipe(catalog.BY_ID["proof-pop"], SHOTS, [{"id": "a"}, {"id": "b"}])
+    assert amb["state"] == "needs_input"
+    selected = edit_open.recipe(
+        catalog.BY_ID["proof-pop"], SHOTS, [{"id": "a"}, {"id": "b"}], {"proof_picture": "b"}
+    )
+    assert selected["picture"] == "b"
+    config = edit_open.recipe(catalog.BY_ID["word-behind"], SHOTS)
+    compositor = OpeningRenderer(config, SIZE, frame_at, lambda t: None, {})
+    compositor.draw(frame_at(0.2), 0.2)
+    assert compositor.receipt()["state"] == "needs_input"
+
+
+def test_silent_montage_export_keeps_music_and_draws_the_selected_hook(tmp_path):
+    import asyncio
+    import json
+    from tce.hooks import montage
+    from tce.production.creatorz import reels
+    from tce.production.creatorz.engine.creatorz_reel.opening import overlay_encoded
+
+    ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        pytest.skip("ffmpeg and ffprobe are required")
+    src, out = tmp_path / "camera.mp4", tmp_path / "cut.mp4"
+    subprocess.run(
+        [
+            ffmpeg,
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=180x320:rate=30",
+            "-t",
+            "6",
+            "-threads",
+            "1",
+            "-c:v",
+            "libx264",
+            str(src),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    keep = montage.spans([], 6)
+    asyncio.run(montage.render(src, out, keep))
+
+    def read_audio():
+        return subprocess.run(
+            [
+                ffmpeg,
+                "-v",
+                "error",
+                "-i",
+                str(out),
+                "-map",
+                "0:a:0",
+                "-c:a",
+                "copy",
+                "-f",
+                "adts",
+                "-",
+            ],
+            capture_output=True,
+            check=True,
+        ).stdout
+
+    def frame():
+        return subprocess.run(
+            [
+                ffmpeg,
+                "-v",
+                "error",
+                "-ss",
+                "0.7",
+                "-i",
+                str(out),
+                "-frames:v",
+                "1",
+                "-threads",
+                "1",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgb24",
+                "-",
+            ],
+            capture_output=True,
+            check=True,
+        ).stdout
+
+    audio, before = read_audio(), frame()
+    selection = edit_open.recipe(
+        catalog.BY_ID["comment-answer"],
+        reels.shots_for(keep, []),
+        [],
+        {"comment": "Why this setup?"},
+    )
+    receipt = overlay_encoded(out, SIZE, selection, {})
+    assert receipt["state"] == "applied" and receipt["frames"] > 0
+    assert audio and audio == read_audio()
+    decoded = Image.frombytes("RGB", SIZE, frame())
+    before_img = Image.frombytes("RGB", SIZE, before)
+    assert sum(ImageStat.Stat(ImageChops.difference(decoded, before_img)).mean) > 10
+    probe = subprocess.run(
+        [ffprobe, "-v", "error", "-show_streams", "-of", "json", str(out)],
+        capture_output=True,
+        check=True,
+    )
+    assert {s["codec_name"] for s in json.loads(probe.stdout)["streams"]} == {"h264", "aac"}
+
+
+@pytest.mark.parametrize("audio", [False, True])
+def test_edit_original_footage_keeps_optional_source_audio(tmp_path, audio):
+    import asyncio
+    from tce.hooks import original_footage
+
+    ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        pytest.skip("ffmpeg and ffprobe are required")
+    source, out = tmp_path / "source.mp4", tmp_path / "edit.mp4"
+    inputs = ["-f", "lavfi", "-i", "sine=frequency=230"] if audio else []
+    subprocess.run(
+        [
+            ffmpeg,
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=180x320:rate=30",
+            *inputs,
+            "-t",
+            "2",
+            "-threads",
+            "1",
+            "-c:v",
+            "libx264",
+            str(source),
+        ],
+        capture_output=True,
+        check=True,
+    )
+    asyncio.run(original_footage.render(source, out, [[0.1, 0.7], [1.0, 1.8]], audio))
+    codecs = (
+        subprocess.check_output(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type",
+                "-of",
+                "csv=p=0",
+                str(out),
+            ]
+        )
+        .decode()
+        .split()
+    )
+    assert "video" in codecs and ("audio" in codecs) == audio
+
+
+def test_proof_and_person_share_the_encoded_frame():
+    config = edit_open.recipe(catalog.BY_ID["proof-pop"], SHOTS, [{"id": "proof"}])
+    r = OpeningRenderer(config, SIZE, frame_at, mask_at, {"proof": Image.new("RGB", SIZE, "red")})
+    image = r.draw(frame_at(0.8), 0.8).convert("RGB")
+    assert image.getpixel((90, 235)) == (255, 0, 0)
+    assert image.getpixel((90, 75)) != (255, 0, 0)

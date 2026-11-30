@@ -1,0 +1,94 @@
+"""Private research and performance feedback for Hook Studio and Trend Studio."""
+
+import uuid
+from datetime import date
+from typing import Any, Literal
+
+from fastapi import APIRouter, BackgroundTasks, Depends
+from pydantic import BaseModel, Field
+
+from tce.api.routers.editorial import get_editorial_sessionmaker
+from tce.api.routers.hooks import _http, require_owner
+from tce.hooks import format_library, library, studio_outcomes, studio_research, trend_idea
+
+router = APIRouter(prefix="/hooks", tags=["hooks"])
+
+
+class Source(BaseModel):
+    url: str = Field(min_length=10, max_length=1500)
+    title: str = Field(min_length=1, max_length=200)
+    observation: str = Field(min_length=1, max_length=600)
+    region: str = Field(min_length=1, max_length=80)
+    platform: Literal["youtube", "instagram", "tiktok", "facebook", "linkedin", "other"]
+    kind: Literal["trend", "evergreen", "audience_question"]
+    observed_on: date
+    expires_on: date | None = None
+
+
+class Result(BaseModel):
+    upload_id: uuid.UUID
+    render_ref: str = Field(min_length=1, max_length=40)
+    platform: Literal["youtube", "instagram", "tiktok", "facebook", "linkedin"]
+    post_url: str = Field(min_length=10, max_length=1500)
+    published_on: date
+    observed_on: date
+    metric: str = Field(min_length=1, max_length=80)
+    value: float = Field(ge=0, allow_inf_nan=False)
+    exposures: int | None = Field(default=None, gt=0)
+    organic: bool = True
+
+
+class Retry(BaseModel):
+    source_ids: list[str] | None = Field(default=None, max_length=10)
+
+
+@router.get("/research")
+async def research_page(
+    ws: uuid.UUID = Depends(require_owner), sm: Any = Depends(get_editorial_sessionmaker)
+):
+    return await studio_outcomes.page(sm, ws)
+
+
+@router.post("/research/sources")
+async def import_source(body: Source, ws: uuid.UUID = Depends(require_owner)):
+    try:
+        return await studio_research.import_signal(ws, body.model_dump())
+    except library.HookError as error:
+        raise _http(error) from None
+
+
+@router.post("/research/outcomes")
+async def save_result(
+    body: Result,
+    ws: uuid.UUID = Depends(require_owner),
+    sm: Any = Depends(get_editorial_sessionmaker),
+):
+    try:
+        return await studio_outcomes.add(sm, ws, body.model_dump())
+    except library.HookError as error:
+        raise _http(error) from None
+
+
+@router.post("/formats/{format_id}/research/retry")
+async def retry(
+    format_id: str,
+    body: Retry,
+    background: BackgroundTasks,
+    ws: uuid.UUID = Depends(require_owner),
+    sm: Any = Depends(get_editorial_sessionmaker),
+):
+    try:
+        studio_research.selected_signals(ws, body.source_ids)
+        if body.source_ids:
+            await format_library.decide(ws, format_id, "want")
+        generation, run = await trend_idea.begin(ws, format_id, body.source_ids)
+        if run:
+            background.add_task(trend_idea.think, sm, ws, format_id, generation)
+        return {
+            "state": "writing",
+            "generation": generation,
+            "format_id": format_id,
+            "source_ids": body.source_ids or [],
+        }
+    except library.HookError as error:
+        raise _http(error) from None
