@@ -33,7 +33,7 @@ function visualHookModel(payload, apiV1 = "/api/v1") {
     title: first.name,
     what: others.length ? `${first.what} Also picked for this video: ${others.join(", ")}.` : first.what,
     coach: coach.slice(0, 3),
-    clip: `${apiV1}/hooks/${encodeURIComponent(first.id)}/preview`,
+    clip: `${apiV1}/hooks/${encodeURIComponent(first.id)}/${typeof window !== "undefined" && window.TCE_SCOPED ? "demo" : "preview"}`,
     tip: `Visual hook: ${first.name}. ${coach[0] || ""}`.trim(),
   };
 }
@@ -342,7 +342,7 @@ function rebindIdeas(ideas, next) {
     tip.hidden = true;
     $("visualHookSheet").hidden = true;
     $("visualHookClip").pause();
-    if (!idea?.candidate_id || window.TCE_SCOPED) return;
+    if (!idea?.candidate_id || (window.TCE_SCOPED && !window.TCE_STUDIO_PILOT)) return;
     const asked = idea.candidate_id;
     // The recording list carries the hooks picked for each video (no second request).
     const model = visualHookModel({ hooks: idea.visual_hooks }, apiV1);
@@ -412,7 +412,7 @@ function rebindIdeas(ideas, next) {
     state.trendFormat = null;
     box.hidden = true;
     $("formatSheet").hidden = true;
-    if (!idea?.candidate_id || window.TCE_SCOPED) return;
+    if (!idea?.candidate_id || (window.TCE_SCOPED && !window.TCE_STUDIO_PILOT)) return;
     const model = trendFormatModel({ formats: idea.trend_formats }, apiV1);
     if (!model.show) return;
     state.trendFormat = model;

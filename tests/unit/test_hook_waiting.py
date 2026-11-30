@@ -31,7 +31,7 @@ def test_a_waiting_hook_cannot_be_picked_or_starred():
     for hook in catalog.WAITING:
         assert hook.id not in catalog.BY_ID, hook.id
         assert hook not in catalog.HOOKS, hook.id
-    assert len(catalog.HOOKS) == 12
+    assert len(catalog.HOOKS) == 18
 
 
 def test_each_waiting_hook_has_coach_lines_script_need_and_what_it_needs():
@@ -58,7 +58,7 @@ def test_picking_a_waiting_hook_is_refused(store):  # noqa: F811
 def test_the_week_payload_lists_them_after_the_proved_ones(store):  # noqa: F811
     data = run(library.library(WS, WEEK, LINEUP, lambda i: f"hooks/{i}/preview"))
     assert [w["id"] for w in data["waiting"]] == list(FROM_THE_REEL + FIRST_ROUND)
-    assert data["proved"] == 12 and len(data["hooks"]) == 12
+    assert data["proved"] == 12 and len(data["hooks"]) == 18
     assert all(w["waiting_for"] and len(w["coach"]) == 3 for w in data["waiting"])
 
 
@@ -110,7 +110,7 @@ def _in_process_page(pw, client):
 
 
 def test_the_hooks_page_shows_them_read_only_on_a_phone(store, tmp_path, monkeypatch):  # noqa: F811
-    from playwright.sync_api import sync_playwright
+    sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
 
     from tce.api import dashboard
     from tests.unit.test_hook_library import _client

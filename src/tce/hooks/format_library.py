@@ -231,16 +231,31 @@ async def page(ws: uuid.UUID, week: str, videos: list[dict[str, Any]]) -> list[d
     return out
 
 
-def for_video(ws: uuid.UUID, week: str, candidate_id: str) -> list[dict[str, Any]]:
+def for_video(ws: uuid.UUID, week: str, candidate_id: str, packet_id: Any = None,
+              phrases: list[str] | None = None) -> list[dict[str, Any]]:
     """The format on one video this week, step by step for the recording screen.
     Each step says the line to say when the script is written, else what the line does."""
+    data = library.read_store(ws)
+    snapshots = data.get("format_packets") or {}
+    snapshot = snapshots.get(str(packet_id))
+    origin = next((s for s in snapshots.values() if s.get("candidate_id") == candidate_id), None)
+    if packet_id is not None and origin:
+        # Studio makes a fresh candidate for each accepted idea. A later packet is its revision,
+        # while an old take still resolves the exact snapshot by its own packet ID.
+        entries = [snapshot] if snapshot and snapshot.get("candidate_id") == candidate_id else [origin]
+    else:
+        entries = _picks(data, week)
     out: list[dict[str, Any]] = []
-    for entry in _picks(library.read_store(ws), week):
+    for entry in entries:
         fmt = BY_ID.get(entry.get("format_id"))
         if fmt is None or entry.get("candidate_id") != candidate_id:
             continue
         script = entry.get("script") or {}
         written = script.get("state") in ("ready", "approved") and isinstance(script.get("lines"), dict)
+        if packet_id and origin and snapshot is None:
+            inherited = dict(zip((step.id for step in fmt.steps), phrases or [])) if len(phrases or []) == len(fmt.steps) else {}
+            script = {"state": "ready" if inherited else "none", "lines": inherited}
+            written = bool(inherited)
         steps = _steps(fmt, "")
         for step in steps:
             step["say"] = (script["lines"].get(step["id"]) or "") if written else ""
@@ -252,11 +267,21 @@ def for_video(ws: uuid.UUID, week: str, candidate_id: str) -> list[dict[str, Any
     return out
 
 
-def format_on(ws: uuid.UUID, candidate_id: Any) -> tuple[Format, dict[str, Any]] | None:
+def format_on(ws: uuid.UUID, candidate_id: Any, packet_id: Any = None) -> tuple[Format, dict[str, Any]] | None:
     """The format on this topic and its pick, from the newest week that has one (the edit)."""
     if candidate_id is None:
         return None
-    weeks = library.read_store(ws).get("format_weeks") or {}
+    data = library.read_store(ws)
+    snapshots = data.get("format_packets") or {}
+    snapshot = snapshots.get(str(packet_id))
+    if snapshot and snapshot.get("candidate_id") == str(candidate_id):
+        fmt = BY_ID.get(snapshot["format_id"])
+        return (fmt, snapshot) if fmt else None
+    if packet_id is not None:
+        origin = next((s for s in snapshots.values() if s.get("candidate_id") == str(candidate_id)), None)
+        if origin and origin.get("format_id") in BY_ID:
+            return BY_ID[origin["format_id"]], origin
+    weeks = data.get("format_weeks") or {}
     if not isinstance(weeks, dict):
         return None
     for week in sorted(weeks, reverse=True):
@@ -290,6 +315,8 @@ async def decide(ws: uuid.UUID, format_id: str, choice: str | None) -> dict[str,
     async with library._LOCK:
         data = library.read_store(ws)
         wants = data.get("format_wants") if isinstance(data.get("format_wants"), dict) else {}
+        if choice and (wants.get(format_id) or {}).get("choice") == choice:
+            return wants[format_id]
         if choice is None:
             wants.pop(format_id, None)
             kept = None

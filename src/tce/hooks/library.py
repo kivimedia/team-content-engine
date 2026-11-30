@@ -23,7 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from tce.hooks.catalog import BY_ID, HOOKS, WAITING, Hook, matches
+from tce.hooks.catalog import BY_ID, HOOKS, PREREQUISITES, WAITING, Hook, matches
 from tce.settings import settings
 
 _LOCK = asyncio.Lock()
@@ -69,6 +69,8 @@ def read_store(ws: uuid.UUID) -> dict[str, Any]:
     out: dict[str, Any] = {"favorites": favorites, "weeks": weeks}
     if isinstance(data.get("style"), dict) and data["style"].get("accent") in SWATCH_BY_HEX:
         out["style"] = {"accent": data["style"]["accent"]}
+    if isinstance(data.get("studio_research"), dict):
+        out["studio_research"] = data["studio_research"]
     # T-25711: the trending video studio's last look and the videos he sent to be proved
     if isinstance(data.get("trending"), dict):
         out["trending"] = data["trending"]
@@ -76,7 +78,7 @@ def read_store(ws: uuid.UUID) -> dict[str, Any]:
         out["proposals"] = [p for p in data["proposals"] if isinstance(p, dict) and p.get("video_id")]
     # T-25834: the trend formats picked for each week and their looked-up examples
     # T-26074: his yes or no on each trend ("format_wants"); a key missing here is erased on the next save
-    for key in ("format_weeks", "format_examples", "format_wants"):
+    for key in ("format_weeks", "format_examples", "format_wants", "format_packets", "video_openings"):
         if isinstance(data.get(key), dict):
             out[key] = data[key]
     return out
@@ -188,16 +190,18 @@ async def toggle_favorite(ws: uuid.UUID, hook_id: str, on: bool) -> list[str]:
 
 
 async def pick(
-    ws: uuid.UUID, week: str, hook_id: str, lineup: dict[str, Any], candidate_id: str | None = None
+    ws: uuid.UUID, week: str, hook_id: str, lineup: dict[str, Any], candidate_id: str | None = None,
+    inputs: dict[str, Any] | None = None, *, start_script: bool = False,
 ) -> dict[str, Any]:
-    """Pick a hook for this week. TCE chooses the video unless he names one."""
+    """One active opening per video. A weekly pick can still be moved explicitly."""
     hook = BY_ID.get(hook_id)
     if hook is None:
         raise HookError("unknown_hook", "That hook is not in the library.", status=404)
     videos = week_videos(lineup)
     async with _LOCK:
         data = read_store(ws)
-        picks = [p for p in data["weeks"].get(week, []) if p.get("hook_id") != hook_id]
+        old = data["weeks"].get(week, [])
+        picks = [p for p in old if p.get("hook_id") != hook_id]
         if candidate_id is not None:
             if candidate_id not in {v["candidate_id"] for v in videos}:
                 raise HookError("not_this_week", "That video is not on this week's list to record.", status=400)
@@ -207,10 +211,36 @@ async def pick(
             chosen, why = place(hook, videos, taken)
             by = "tce"
         entry = {"hook_id": hook_id, "candidate_id": chosen, "why": why, "chosen_by": by, "at": _now()}
+        previous_pick = next((p for p in old if p.get("hook_id") == hook_id and p.get("candidate_id") == chosen), {})
+        entry["inputs"] = dict(inputs if inputs is not None else previous_pick.get("inputs") or {})
+        if start_script and chosen:
+            script = previous_pick.get("script") or {}
+            recently_writing = False
+            if script.get("state") == "writing":
+                try:
+                    age = datetime.now(UTC) - datetime.fromisoformat(script["at"])
+                    recently_writing = age.total_seconds() < 1200
+                except (KeyError, TypeError, ValueError):
+                    pass
+            same = previous_pick.get("chosen_by") == by and (previous_pick.get("inputs") or {}) == entry["inputs"]
+            if same and (recently_writing or script.get("state") == "fitted"):
+                return {**previous_pick, "start_writer": False}
+            detail = ("Choosing the best video for it, then writing an opening for it."
+                      if by == "tce" else "Writing an opening for this hook.")
+            entry["script"] = {"state":"writing", "detail":detail, "at":_now()}
+        bindings = data.setdefault("video_openings", {})
+        for previous in old:
+            prior = previous.get("candidate_id")
+            if prior and prior != chosen and previous.get("hook_id") == hook_id:
+                if bindings.get(prior, hook_id) == hook_id:
+                    bindings[prior] = None
+        if chosen:
+            picks = [p for p in picks if p.get("candidate_id") != chosen]
+            bindings[chosen] = hook_id
         picks.append(entry)
         data["weeks"][week] = picks
         write_store(ws, data)
-        return entry
+        return {**entry, "start_writer":True} if start_script and chosen else entry
 
 
 async def repoint(ws: uuid.UUID, week: str, hook_id: str, expected: str, chosen: str, why: str) -> bool:
@@ -223,6 +253,13 @@ async def repoint(ws: uuid.UUID, week: str, hook_id: str, expected: str, chosen:
                 continue
             if entry.get("chosen_by") != "tce" or entry.get("candidate_id") != expected:
                 return False
+            if any(other is not entry and other.get("candidate_id") == chosen for other in data["weeks"].get(week, [])):
+                return False
+            if chosen != expected:
+                bindings = data.setdefault("video_openings", {})
+                if bindings.get(expected, hook_id) == hook_id:
+                    bindings[expected] = None
+                bindings[chosen] = hook_id
             entry.update({"candidate_id": chosen, "why": f"TCE chose it: {why}", "chosen_by": "tce", "at": _now()})
             if chosen != expected:
                 entry["script"] = None
@@ -250,7 +287,13 @@ async def set_script(
 async def unpick(ws: uuid.UUID, week: str, hook_id: str) -> None:
     async with _LOCK:
         data = read_store(ws)
-        data["weeks"][week] = [p for p in data["weeks"].get(week, []) if p.get("hook_id") != hook_id]
+        picks = data["weeks"].get(week, [])
+        bindings = data.setdefault("video_openings", {})
+        for pick in picks:
+            cid = pick.get("candidate_id")
+            if cid and pick.get("hook_id") == hook_id and bindings.get(cid, hook_id) == hook_id:
+                bindings[cid] = None
+        data["weeks"][week] = [p for p in picks if p.get("hook_id") != hook_id]
         write_store(ws, data)
 
 
@@ -261,14 +304,21 @@ async def library(ws: uuid.UUID, week: str, lineup: dict[str, Any], preview_url:
     A pick whose video has left the week (taken out, or filmed) is put on another
     video and saved, and its line says so: nothing silently points at a gone video."""
     videos = week_videos(lineup)
-    titles = {v["candidate_id"]: v.get("title") or "" for v in videos}
+    # A filmed video remains bound for its edit. Only potential new targets exclude it.
+    scheduled = list(lineup.get("primary") or []) + list(lineup.get("reserve") or [])
+    titles = {v["candidate_id"]: v.get("title") or "" for v in scheduled}
     async with _LOCK:
         data = read_store(ws)
         picks = data["weeks"].get(week, [])
         changed = False
         taken: set[str] = set()
         kept: list[dict[str, Any]] = []
+        # Earlier stores could contain two openings on one video. The last pick wins.
+        latest = {p.get("candidate_id"): p for p in picks if p.get("candidate_id")}
         for entry in picks:
+            if entry.get("candidate_id") and latest.get(entry["candidate_id"]) is not entry:
+                changed = True
+                continue
             hook = BY_ID.get(entry.get("hook_id"))
             if hook is None:
                 changed = True
@@ -277,6 +327,12 @@ async def library(ws: uuid.UUID, week: str, lineup: dict[str, Any], preview_url:
                 chosen, why = place(hook, videos, taken)
                 if chosen != entry.get("candidate_id"):
                     left = "Its video left this week's list. " if entry.get("candidate_id") else ""
+                    original = entry.get("candidate_id")
+                    bindings = data.setdefault("video_openings", {})
+                    if original and bindings.get(original, hook.id) == hook.id:
+                        bindings[original] = None
+                    if chosen:
+                        bindings[chosen] = hook.id
                     entry = {**entry, "candidate_id": chosen, "why": left + why, "chosen_by": "tce", "at": _now(), "script": None}
                     changed = True
             if entry.get("candidate_id"):
@@ -297,6 +353,9 @@ async def library(ws: uuid.UUID, week: str, lineup: dict[str, Any], preview_url:
             "what": hook.what,
             "record": hook.record,
             "preview_url": preview_url(hook.id),
+            "inputs": list(PREREQUISITES.get(hook.id, ())),
+            "has_example_footage": hook.preview.is_file(),
+            "editable": True,
             "favorite": hook.id in favorites,
             "pick": None if entry is None else {
                 "candidate_id": entry.get("candidate_id"),
@@ -304,6 +363,7 @@ async def library(ws: uuid.UUID, week: str, lineup: dict[str, Any], preview_url:
                 "why": entry.get("why", ""),
                 "chosen_by": entry.get("chosen_by", "tce"),
                 "script": entry.get("script"),
+                "inputs": entry.get("inputs") or {},
             },
         })
     return {
@@ -312,7 +372,8 @@ async def library(ws: uuid.UUID, week: str, lineup: dict[str, Any], preview_url:
         "picked": len(kept),
         "favorites": len(favorites),
         "videos": [{"candidate_id": v["candidate_id"], "title": v.get("title") or ""} for v in videos],
-        "proved": len(HOOKS),
+        "proved": sum(h.preview.is_file() for h in HOOKS),
+        "available": len(HOOKS),
         # T-26347: openings still waiting for a proof clip; read only, never pickable.
         "waiting": [
             {"id": h.id, "name": h.name, "what": h.what, "record": h.record,
@@ -342,9 +403,14 @@ def for_video(ws: uuid.UUID, week: str, candidate_id: str) -> list[dict[str, Any
     The recording screen reads this before he presses record. Read only: a pick whose
     video left the week is moved by the library page, not here."""
     out: list[dict[str, Any]] = []
-    for entry in read_store(ws)["weeks"].get(week, []):
+    from tce.hooks import edit_open
+    active = edit_open.selected(ws, candidate_id)
+    weeks = read_store(ws)["weeks"]
+    dates = sorted((key for key in weeks if key <= week), reverse=True)
+    entries = (entry for key in dates for entry in reversed(weeks[key]))
+    for entry in entries:
         hook = BY_ID.get(entry.get("hook_id"))
-        if hook is None or entry.get("candidate_id") != candidate_id:
+        if hook is None or hook.id != active or entry.get("candidate_id") != candidate_id:
             continue
         out.append({
             "id": hook.id,
@@ -352,8 +418,10 @@ def for_video(ws: uuid.UUID, week: str, candidate_id: str) -> list[dict[str, Any
             "what": hook.what,
             "record": hook.record,
             "coach": list(hook.coach) or [hook.record],
+            "inputs": entry.get("inputs") or {},
             "why": entry.get("why", ""),
             "chosen_by": entry.get("chosen_by", "tce"),
             "script": entry.get("script"),
         })
+        break
     return out

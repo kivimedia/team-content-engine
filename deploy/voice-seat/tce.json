@@ -1,6 +1,7 @@
 {
   "allowedTools": [
     "mcp__tce__tce_week",
+    "mcp__tce__tce_trend_action",
     "mcp__tce__tce_topic",
     "mcp__tce__tce_edit",
     "mcp__tce__tce_decide",

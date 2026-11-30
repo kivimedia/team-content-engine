@@ -33,6 +33,8 @@ The owner's only, like the Book: the proof clips are his own footage.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import uuid
 from typing import Any
 
@@ -40,7 +42,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from tce.api.private_access import require_private_workspace, scoped_editor_workspace
+from tce.api.private_access import require_private_workspace, scoped_editor_workspace, studio_pilot
 from tce.api.routers.editorial import get_editorial_sessionmaker
 from tce.editorial import lineup as lineup_service
 from tce.editorial.common import open_session
@@ -54,8 +56,8 @@ async def require_owner(
     ws: uuid.UUID = Depends(require_private_workspace),
     x_tce_editor_key: str | None = Header(None),
 ) -> uuid.UUID:
-    if scoped_editor_workspace(x_tce_editor_key) is not None:
-        raise HTTPException(status_code=403, detail="The hook library is the owner's only")
+    if scoped_editor_workspace(x_tce_editor_key) is not None and not studio_pilot(ws):
+        raise HTTPException(status_code=403, detail="The studios are not enabled for this workspace")
     return ws
 
 
@@ -65,6 +67,83 @@ class FavoriteRequest(BaseModel):
 
 class PickRequest(BaseModel):
     candidate_id: str | None = None
+    inputs: dict[str, Any] | None = None
+
+
+class UploadOpeningRequest(BaseModel):
+    hook_id: str
+    inputs: dict[str, Any] | None = None
+
+
+def _opening_inputs(hook_id, inputs):
+    from tce.hooks.catalog import PREREQUISITES
+    import math
+    allowed = {"title", "keyword", "spoken_hook", *PREREQUISITES.get(hook_id, ())}
+    values = {}
+    for key, v in (inputs or {}).items():
+        if key not in allowed or v is None or v == "":
+            if key not in allowed:
+                raise HTTPException(422, detail="Unknown input for this opening: " + key[:64])
+            continue
+        if key.endswith("_s"):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 <= v <= 86400:
+                raise HTTPException(422, detail="Use a valid non-negative time in seconds for " + key)
+        elif key == "spoken_hook":
+            from tce.editorial.spoken_hooks import BY_ID as SPOKEN_BY_ID
+            if not isinstance(v,str) or v not in SPOKEN_BY_ID:
+                raise HTTPException(422, detail="Choose a supported spoken opening.")
+        elif key == "original_action_audio":
+            if not isinstance(v, bool):
+                raise HTTPException(422, detail="Confirm whether the recording has original action sound.")
+        elif not isinstance(v, str) or len(v) > 200:
+            raise HTTPException(422, detail="Use up to 200 characters for " + key)
+        values[key] = v
+    return values
+
+
+@router.post("/uploads/{upload_id}/opening")
+async def set_upload_opening(upload_id: uuid.UUID, body: UploadOpeningRequest, ws: uuid.UUID = Depends(require_owner),
+                             sm: Any = Depends(get_editorial_sessionmaker)):
+    from sqlalchemy import select
+    from tce.api.routers.production import upload_busy
+    from tce.hooks import edit_open
+    from tce.models.editorial import RecordingUpload
+    if body.hook_id not in BY_ID:
+        raise HTTPException(404, detail="Unknown opening")
+    inputs = _opening_inputs(body.hook_id, body.inputs)
+    async with open_session(sm) as db:
+        row = (await db.execute(select(RecordingUpload).where(
+            RecordingUpload.id == upload_id, RecordingUpload.workspace_id == ws).with_for_update())).scalar_one_or_none()
+        if row is None:
+            raise HTTPException(404, detail="Recording not found")
+        chosen = edit_open.version(body.hook_id, row.candidate_id, row.packet_id, inputs)
+        prior = edit_open.frozen(row)
+        existing_style = ((row.edit_plan or {}).get("overrides") or {}).get("style")
+        if prior and prior.get("opening_version") == chosen["opening_version"] and existing_style != "pill":
+            return chosen
+        if upload_busy(row):
+            raise HTTPException(409, detail="Wait for the active edit to finish before changing the opening.")
+        if row.edit_plan:
+            plan = dict(row.edit_plan)
+            if row.render_ref and row.edited_path:
+                # A pre-Studio export has no certified opening. Preserve its bytes and identity.
+                from tce.api.routers.production import _read_render_sidecar
+                revisions = dict(plan.get("studio_revisions") or {})
+                sidecar = _read_render_sidecar(row.edited_path)
+                if row.render_ref not in revisions and sidecar.get("render_ref") == row.render_ref:
+                    revisions[row.render_ref] = {
+                        "render_ref": row.render_ref, "file": Path(row.edited_path).name,
+                        "candidate_id":str(row.candidate_id), "packet_id":str(row.packet_id) if row.packet_id else None,
+                        "state":"unattributed", "hook_id":None,
+                    }
+                    plan["studio_revisions"] = revisions
+            plan["studio_opening"] = chosen
+            plan["overrides"] = {**(plan.get("overrides") or {}), "studio_inputs": inputs, "style":"creatorz"}
+            row.edit_plan = plan
+        else:
+            edit_open.capture(row.storage_path, chosen)
+        await db.commit()
+        return chosen
 
 
 class StyleRequest(BaseModel):
@@ -78,6 +157,51 @@ class DecideRequest(BaseModel):
 class FormatScriptRequest(BaseModel):
     action: str = "again"
     lines: dict[str, str] | None = None
+
+
+class MakeVideoRequest(BaseModel):
+    idea_at: str
+    idea_version: str | None = None
+    episode: int = 1
+    lines: dict[str, str] | None = None
+    confirmed: bool = False
+    asset_mode: str = "native"
+    source_credit: str = ""
+    source_ids: list[str] = []
+
+
+class CreatorDraftRequest(BaseModel):
+    topic: str = ""
+    upload_id: uuid.UUID | None = None
+    request_id: uuid.UUID | None = None
+    source_ids: list[str] = []
+
+
+@router.post("/drafts")
+async def creator_draft(body: CreatorDraftRequest, ws: uuid.UUID = Depends(require_owner),
+                        sm: Any = Depends(get_editorial_sessionmaker)) -> dict[str, Any]:
+    from tce.hooks import studio_drafts
+
+    if len(body.topic) > 3000:
+        raise HTTPException(status_code=422, detail="Use up to 3,000 characters for your idea.")
+    try:
+        return await studio_drafts.standalone(sm, ws, body.topic, body.upload_id, body.source_ids, body.request_id)
+    except library.HookError as error:
+        raise _http(error) from None
+
+
+@router.post("/formats/{format_id}/make-video")
+async def make_trend_video(format_id: str, body: MakeVideoRequest, ws: uuid.UUID = Depends(require_owner),
+                           sm: Any = Depends(get_editorial_sessionmaker)) -> dict[str, Any]:
+    from tce.hooks import studio_drafts
+
+    try:
+        fmt = format_library._get(format_id)
+        return await studio_drafts.make_video(sm, ws, fmt, body.idea_at, body.lines, body.confirmed, body.source_ids,
+                                             asset_mode=body.asset_mode, source_credit=body.source_credit,
+                                             episode=body.episode, idea_version=body.idea_version)
+    except library.HookError as error:
+        raise _http(error) from None
 
 
 def _week_key() -> str:
@@ -103,6 +227,8 @@ def _preview_url(hook_id: str) -> str:
 async def _page(ws: uuid.UUID, week: str, lineup: dict[str, Any]) -> dict[str, Any]:
     """The studio's whole read: the hook library and, beside it, the trend formats (T-25834)."""
     data = await library.library(ws, week, lineup, _preview_url)
+    from tce.editorial.spoken_hooks import SPOKEN_HOOKS
+    data["spoken_hooks"] = [{"id":h.id, "name":h.name, "template":h.template, "example":h.example} for h in SPOKEN_HOOKS]
     data["formats"] = await format_library.page(ws, week, library.week_videos(lineup))
     data["big_ideas"] = trend_idea.ready_ideas(ws)  # T-26074: the trends he said yes to, with TCE's idea
     return data
@@ -130,9 +256,10 @@ async def set_style(
 
 
 @router.get("/trending")
-async def get_trending(again: bool = False, ws: uuid.UUID = Depends(require_owner)) -> dict[str, Any]:
+async def get_trending(again: bool = False, ws: uuid.UUID = Depends(require_owner), sm: Any = Depends(get_editorial_sessionmaker)) -> dict[str, Any]:
     """The trending video studio (T-25711): this week's most watched shorts in his field."""
-    return await trending.look(ws, again=again)
+    from tce.hooks.studio_research import search_context
+    return await trending.look(ws, again=again, context=await search_context(sm, ws))
 
 
 @router.post("/trending/{video_id}/consider")
@@ -230,8 +357,10 @@ async def decide_format(
     except library.HookError as error:
         raise _http(error) from None
     if kept and kept.get("choice") == "want":
-        await trend_idea.save(ws, format_id, {"state": "writing", "detail": "TCE is working out how you would do it."})
-        background.add_task(trend_idea.think, sm, ws, format_id)
+        if (kept.get("idea") or {}).get("state") != "ready":
+            generation, run = await trend_idea.begin(ws, format_id)
+            if run:
+                background.add_task(trend_idea.think, sm, ws, format_id, generation)
     lineup = await _lineup(sm, ws)
     return await _page(ws, _week_key(), lineup)
 
@@ -243,9 +372,10 @@ async def get_trend_ideas(ws: uuid.UUID = Depends(require_owner)) -> dict[str, A
 
 
 @router.get("/formats/{format_id}/examples")
-async def format_examples(format_id: str, again: bool = False, ws: uuid.UUID = Depends(require_owner)) -> dict[str, Any]:
+async def format_examples(format_id: str, again: bool = False, ws: uuid.UUID = Depends(require_owner), sm: Any = Depends(get_editorial_sessionmaker)) -> dict[str, Any]:
     try:
-        return await trending.format_examples(ws, format_id, again=again)
+        from tce.hooks.studio_research import search_context
+        return await trending.format_examples(ws, format_id, again=again, context=await search_context(sm,ws))
     except library.HookError as error:
         raise _http(error) from None
 
@@ -268,11 +398,25 @@ async def hooks_for_video(candidate_id: str, ws: uuid.UUID = Depends(require_own
 
 
 @router.get("/{hook_id}/preview")
-async def get_preview(hook_id: str, ws: uuid.UUID = Depends(require_owner)) -> FileResponse:
+async def get_preview(
+    hook_id: str, ws: uuid.UUID = Depends(require_owner), x_tce_editor_key: str | None = Header(None),
+) -> FileResponse:
     hook = BY_ID.get(hook_id)
-    if hook is None or not hook.preview.is_file():
-        raise HTTPException(status_code=404, detail="No preview for that hook")
-    return FileResponse(hook.preview, media_type="video/mp4", headers={"Cache-Control": "private, max-age=86400"})
+    if hook is None:
+        raise HTTPException(status_code=404, detail="Unknown opening")
+    if scoped_editor_workspace(x_tce_editor_key) is not None or not hook.preview.is_file():
+        return await studio_demo(hook_id, ws)
+    return FileResponse(hook.preview, media_type="video/mp4", headers={"Cache-Control": "private, no-store", "Vary": "Authorization, X-TCE-Editor-Key"})
+
+
+@router.get("/{hook_id}/demo")
+async def studio_demo(hook_id: str, ws: uuid.UUID = Depends(require_owner)) -> FileResponse:
+    if hook_id not in BY_ID:
+        raise HTTPException(status_code=404, detail="Unknown opening")
+    path = Path(__file__).resolve().parents[2] / "hooks" / "studio_demos" / f"{hook_id}.mp4"
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="No sample for that opening")
+    return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "private, max-age=86400"})
 
 
 @router.post("/{hook_id}/favorite")
@@ -295,17 +439,12 @@ async def pick_hook(
     lineup = await _lineup(sm, ws)
     week = _week_key()
     try:
-        entry = await library.pick(ws, week, hook_id, lineup, body.candidate_id)
+        entry = await library.pick(ws, week, hook_id, lineup, body.candidate_id,
+                                   _opening_inputs(hook_id, body.inputs) if body.inputs is not None else None,
+                                   start_script=True)
     except library.HookError as error:
         raise _http(error) from None
-    if entry.get("candidate_id"):
-        # T-25711: the script is rewritten to open on this hook, in the background
-        # (the writer queue can take minutes); the pick shows how it went.
-        await library.set_script(
-            ws, week, hook_id, entry["candidate_id"], "writing",
-            "Choosing the best video for it, then writing an opening for it."
-            if entry.get("chosen_by") == "tce" else "Writing an opening for this hook."
-        )
+    if entry.get("start_writer"):
         if entry.get("chosen_by") == "tce":
             # The AI reads the week's videos and may move it first, with its reason.
             background.add_task(ai_match.match_and_fit, sm, ws, week, hook_id, lineup)

@@ -29,6 +29,8 @@ from tce.api.routers import (
     feedback,
     health,
     hooks,
+    studio_research,
+    studio_preview,
     llm_jobs,
     monthly,
     narration,
@@ -352,6 +354,8 @@ def create_app() -> FastAPI:
     app.include_router(book.router, prefix=prefix)
     # 26-Nov (T-25210): the hook library, the owner's only.
     app.include_router(hooks.router, prefix=prefix)
+    app.include_router(studio_research.router, prefix=prefix)
+    app.include_router(studio_preview.router, prefix=prefix)
     # The editorial workspace: Today, topics, the week, changes and the library.
     # Registered after the two routers above so their existing paths win any
     # overlap; these are all new paths, so nothing is shadowed today.

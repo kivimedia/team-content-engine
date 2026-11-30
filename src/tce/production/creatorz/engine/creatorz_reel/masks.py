@@ -24,6 +24,11 @@ def run(plan):
     frames = set()
     for t0, t1 in compose_plan.sky_intervals(plan, edit):
         frames.update(range(int(t0 * fps), int(t1 * fps) + 1))
+    from .opening import MASKED
+    chosen = plan.get('studio_opening') or {}
+    if chosen.get('state') == 'ready' and chosen.get('id') in MASKED:
+        import math
+        frames.update(range(0,math.ceil(chosen['end_s'] * fps)))
     mdir = os.path.join(work, 'masks')
     os.makedirs(mdir, exist_ok=True)
     # masks are cached by frame number: a re-cut moves every frame, so a changed cut clears the cache

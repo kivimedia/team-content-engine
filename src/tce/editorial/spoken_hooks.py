@@ -79,7 +79,24 @@ OUTCOME_PAIN = SpokenHook(
     rationale_prefix="Outcome and three pains: ",
 )
 
-SPOKEN_HOOKS: tuple[SpokenHook, ...] = (OUTCOME_PAIN,)
+def _shape(id: str, name: str, template: str, steps: tuple[Part, ...], example: str) -> SpokenHook:
+    return SpokenHook(id, name, template, steps, example, "", "", name + ": ")
+
+
+RESULT_MECHANISM = _shape(
+    "result-mechanism", "Result and mechanism", "[Real result] happened because [specific action].",
+    (Part("result", "Result", "state the verified outcome"), Part("mechanism", "Mechanism", "name the action that produced it")),
+    "The line cleared when we opened the second check-in desk.")
+MISTAKE_CORRECTION = _shape(
+    "mistake-correction", "Mistake and correction", "[Specific mistake] causes [visible issue]. [Specific correction].",
+    (Part("mistake", "Mistake", "show the issue"), Part("correction", "Correction", "give the action that fixes it")),
+    "Putting the speaker behind the microphone creates feedback. Move it in front.")
+DIRECT_ANSWER = _shape(
+    "direct-answer", "Direct answer", "[Answer the viewer's exact question]. [Concrete evidence or demonstration].",
+    (Part("answer", "Answer", "state the answer immediately"), Part("proof", "Proof", "show the real reason")),
+    "Use a weighted base outdoors. Watch the unweighted stand move in this breeze.")
+
+SPOKEN_HOOKS: tuple[SpokenHook, ...] = (OUTCOME_PAIN, RESULT_MECHANISM, MISTAKE_CORRECTION, DIRECT_ANSWER)
 BY_ID: dict[str, SpokenHook] = {h.id: h for h in SPOKEN_HOOKS}
 
 
@@ -88,7 +105,7 @@ def prompt_rule() -> str:
     entries = "\n".join(f"  * {h.prompt_entry()}" for h in SPOKEN_HOOKS)
     return (
         "\n- Named spoken hooks: AT MOST ONE opening may use one of these shapes instead of a "
-        "flat statement, when the script really has the outcome, the pains and the solution "
+        "flat statement, when evidence supports every part of that shape "
         "in it, and never the first (selected) opening: he picks it when he wants it. Use the viewer's own outcome and pains from the idea, never invented ones, "
         "and if the line ends on \"this\", the very next script phrase names the solution. "
         "Start that opening's rationale with the hook's name and a colon, like \"" + OUTCOME_PAIN.rationale_prefix.strip() + "\".\n"
@@ -99,8 +116,8 @@ def prompt_rule() -> str:
 CRITIC_RULE = (
     "\n\nAn opening whose rationale starts with the name of a named spoken hook ("
     + ", ".join(h.name for h in SPOKEN_HOOKS)
-    + ") is a shape he chose on purpose: judge it on that shape (a real outcome, three "
-    "concrete pains back to back, the solution named), not as a flat statement, and do "
+    + ") is a shape he chose on purpose: judge it using its named parts, with "
+    "concrete evidence for each part, and do "
     "not mark the script down for it."
 )
 

@@ -63,7 +63,7 @@ def test_the_writer_is_told_and_its_opening_is_kept_first():
     card = {"type": "card_stat", "text": "80%", "label": "clients rebook", "at": {"pick": first_line, "word": "80%"}}
     ask, prompts = writer([tag(s[1]["pick"], "Most"), card])
     got = run(reels.get_moments(s, "en", ask, hook=catalog.BY_ID["big-number"]))
-    assert "visual hook “Big number”" in prompts[0] and "card_stat" in prompts[0].split("visual hook")[1]
+    assert "visual hook “Big number”" in prompts[0] and "editor applies" in prompts[0].split("visual hook")[1]
     assert got["moments"][0]["type"] == "card_stat" and got["moments"][0]["text"] == "80%"
     assert got["opening"] == "Opens with Big number."
 
@@ -89,7 +89,10 @@ def test_proof_pop_uses_the_first_picture_and_says_so_without_one():
     s = shots()
     ask, prompts = writer([tag(s[1]["pick"], "Most")])
     got = run(reels.get_moments(s, "en", ask, pictures=[P1], hook=catalog.BY_ID["proof-pop"]))
-    assert got["moments"][0]["type"] == "insert" and got["moments"][0]["picture"] == "p1"
+    # Proof pop now uses the composited person-plus-picture opening, not a full-frame cutaway.
+    assert got["moments"][0]["type"] != "insert"
+    selector = edit_open.recipe(catalog.BY_ID["proof-pop"], s, [P1])
+    assert selector["picture"] == "p1" and selector["state"] == "ready"
     ask, prompts = writer([tag(s[1]["pick"], "Most")])
     got = run(reels.get_moments(s, "en", ask, hook=catalog.BY_ID["proof-pop"]))
     assert got["moments"][0]["type"] == "tag" and "no picture is attached" in got["opening"]
@@ -105,12 +108,14 @@ def test_no_number_said_early_goes_on_without_it():
     assert got["opening"] == "The edit could not open with Big number: no number is said in the opening lines."
 
 
-def test_a_hook_the_editor_cannot_draw_yet_is_named():
+def test_split_screen_uses_a_real_before_and_after():
     s = shots()
     ask, prompts = writer([tag(s[1]["pick"], "Most")])
     got = run(reels.get_moments(s, "en", ask, hook=catalog.BY_ID["split-screen"]))
-    assert "visual hook" not in prompts[0]
-    assert got["opening"] == "The hook \u201cSplit screen: before and after\u201d is not drawn by the editor yet, so this edit opens without it."
+    assert "visual hook" in prompts[0]
+    selected = edit_open.recipe(catalog.BY_ID["split-screen"], s)
+    assert selected["after_s"] > selected["before_s"] and selected["state"] == "ready"
+    assert "Split screen" in got["opening"]
 
 
 def test_no_hook_changes_nothing():
@@ -124,7 +129,7 @@ def test_the_render_wires_the_hook():
     from pathlib import Path
 
     src = (Path(__file__).resolve().parents[2] / "src/tce/api/routers/production.py").read_text(encoding="utf-8")
-    assert "edit_open.hook_on(ws, candidate_id)" in src and "hook=hook" in src
-    assert 'key = f"{key}-{hook.id}"' in src and "chosen_style is None" in src
+    assert "edit_open.for_upload(ws, row)" in src and "hook=hook" in src
+    assert 'key = f"{key}-{hook.id}-' in src and "chosen_style is None" in src
     # T-25834: a hook the editor draws, or a trend format, asks for the Creatorz edit
     assert "(hook is not None and hook.id in edit_open.DRAWN) or fmt is not None" in src

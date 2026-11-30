@@ -62,6 +62,7 @@ class ReelResult:
     checklist: list[list[str]]
     captions: list[list[Any]]
     backdrop: dict[str, Any] | None = None  # 18-Nov: the new-backgrounds step's report, when it ran
+    studio_opening: dict[str, Any] | None = None
 
 
 MAX_PICTURES = 8
@@ -137,9 +138,10 @@ def enabled_for(workspace_id: uuid.UUID | str | None) -> bool:
     """TCE_PRODUCTION_CREATORZ_WORKSPACES: a comma list of workspaces, or "*" for all. Config, like
     the workspace languages: a workspace not listed sees nothing new."""
     listed = [p.strip() for p in (settings.production_creatorz_workspaces or "").split(",") if p.strip()]
+    pilots = {p.strip().lower() for p in (settings.studio_pilot_workspaces or "").split(",") if p.strip()}
     if "*" in listed:
         return True
-    return workspace_id is not None and str(workspace_id).lower() in {p.lower() for p in listed}
+    return workspace_id is not None and str(workspace_id).lower() in ({p.lower() for p in listed} | pilots)
 
 
 def bed_for(upload_id: uuid.UUID) -> str | None:
@@ -251,7 +253,7 @@ def reel_plan(
     moments: list[dict[str, Any]], punchline: int | None, bed: str | Path | None,
     sound_delay_ms: int = 0,
     caption_gap_s: float = CAPTION_GAP_S, caption_anchors: list[dict[str, Any]] | None = None,
-    accent: list[int] | None = None,
+    accent: list[int] | None = None, studio_opening: dict | None = None, studio_pictures: dict | None = None,
 ) -> dict[str, Any]:
     # T-25711: his color from the hook studio; without it the engine picks one from the footage.
     color = {"accent": list(accent)} if accent else {}
@@ -260,6 +262,7 @@ def reel_plan(
     return {
         **late,
         **color,
+        **({"studio_opening": studio_opening, "studio_pictures": studio_pictures or {}} if studio_opening else {}),
         "schema": engine_plan.SCHEMA,
         "source": str(src),
         "words": str(words_path),
@@ -296,7 +299,7 @@ _ALLOWED: dict[str, set[str]] = {
     "riser": {"into", "gain"},
     "sound": {"name", "at", "gain"},
     # 11-Nov: one of his own pictures, by its id; the file is found at render time, never named by the writer
-    "insert": {"at", "picture"},
+    "insert": {"at", "until", "picture", "source_credit"},
 }
 # The engine draws white or the video's ONE accent color (10-Nov: five glowing colors in one video read as
 # cheap). The old color names are still accepted from saved plans; each means "accent".
@@ -575,7 +578,12 @@ async def get_moments(
     from tce.hooks import edit_open, format_edit
 
     prompt = moments_prompt(shots, lang, pictures) + edit_open.directive(hook, list(pictures)) + format_edit.directive(fmt)
-    answer = await ask(prompt, MOMENTS_SYSTEM, MOMENTS_SCHEMA, 0)
+    try:
+        answer = await ask(prompt, MOMENTS_SYSTEM, MOMENTS_SCHEMA, 0)
+    except CreatorzFailed:
+        if fmt is None:
+            raise
+        answer = {"moments": []}
     moments, problems = clean_moments(answer.get("moments"), shots, lang, pictures)
     holes = quiet_gaps(moments, shots, lang) if moments else []
     problems = problems + _hole_sentences(holes, shots)
@@ -610,18 +618,35 @@ async def get_moments(
         followed, sentence, words = format_edit.ensure_beats(
             moments, shots, fmt, keep_first=opening.startswith("Opens with")
         )
-        if words:
+        if words or followed != moments:
             # the rule's words go through the same checks; any the engine refuses are said
             checked, _ = clean_moments(followed, shots, lang, pictures)
             kept = [w for w in words if any(format_edit._is_beat(m, w) for m in checked)]
-            if checked:
-                moments = checked
-            missing = [b.word.upper() for b in fmt.beats if b.word.upper() not in kept]
-            sentence = format_edit.said(fmt, kept, missing)
+            moments = checked
+            rejected = [w for w in words if w not in kept]
+            if rejected:
+                sentence = ("Applied " + ", ".join(kept) + ". " if kept else "") + (
+                    "Could not place " + ", ".join(rejected) + " at its required time."
+                )
+        if fmt.id == "sourced-reaction" and fmt.asset_mode != "owned":
+            moments = [m for m in moments if m.get("type") != "insert"]
+        extra, finish = format_edit.finishing(fmt, shots, list(pictures), moments)
+        if extra:
+            # Source footage may only be shown on the explicit licensed-source path.
+            previous = [m for m in moments if m.get("type") != "insert"] if fmt.id == "sourced-reaction" else moments
+            ordered = previous[:1] + extra + previous[1:] if opening.startswith("Opens with") else extra + previous
+            checked, _ = clean_moments(ordered, shots, lang, pictures)
+            if fmt.id == "sourced-reaction":
+                finish = ("Source image and credit applied." if all(m in checked for m in extra)
+                          else "Source treatment incomplete. Check the source picture and credit before exporting.")
+            moments = checked
+        if finish:
+            sentence = " ".join(part for part in (sentence, finish) if part)
         opening = f"{opening.rstrip('.')}. {sentence}" if opening and sentence else (opening or sentence)
-    if not moments:
+    if not moments and fmt is None:
         raise CreatorzFailed("the writer of the text moments gave nothing that fits this video")
-    return {"moments": moments, "punchline": _punchline(answer, shots), **({"opening": opening} if opening else {})}
+    return {"moments": moments, "punchline": _punchline(answer, shots), **({"opening": opening} if opening else {}),
+            **({"format_receipt": format_edit.receipt(fmt, shots, moments)} if fmt is not None else {})}
 
 
 # ---------------------------------------------------------------- the engine
@@ -777,7 +802,7 @@ async def render_reel(
     moments: list[dict[str, Any]], punchline: int | None, bed: str | None, on_status: Status,
     backdrop: dict[str, Any] | None = None, sound_delay_ms: int = 0,
     caption_gap_s: float = CAPTION_GAP_S, caption_anchors: list[dict[str, Any]] | None = None,
-    accent: list[int] | None = None,
+    accent: list[int] | None = None, studio_opening: dict | None = None, studio_pictures: dict | None = None,
 ) -> ReelResult:
     work = Path(work)
     work.mkdir(parents=True, exist_ok=True)
@@ -790,6 +815,7 @@ async def render_reel(
                 src=src, words_path=words_path, keep=keep, lang=lang, work=work, moments=moments,
                 punchline=punchline, bed=bed, sound_delay_ms=sound_delay_ms,
                 caption_gap_s=caption_gap_s, caption_anchors=caption_anchors, accent=accent,
+                studio_opening=studio_opening, studio_pictures=studio_pictures,
             ),
             ensure_ascii=False,
         ),
@@ -808,5 +834,6 @@ async def render_reel(
     return ReelResult(
         out=out, voice=voice, shots=len(read("edit.json")["shots"]), checklist=read("checklist.json"),
         captions=[list(c) for c in read("events.json")["captions"]],
+        studio_opening=read("events.json").get("studio_opening"),
         backdrop=read("backdrop.json") if backdrop and (work / "backdrop.json").exists() else None,
     )

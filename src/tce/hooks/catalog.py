@@ -36,6 +36,8 @@ class Hook:
     script_need: str = ""
     # A waiting hook only (T-26347): what its proof clip still needs, in his words.
     waiting_for: str = ""
+    # Inputs the creator explicitly supplies from their footage or permitted assets.
+    requires: tuple[str, ...] = field(default_factory=tuple)
 
     @property
     def preview(self) -> Path:
@@ -203,7 +205,42 @@ HOOKS: tuple[Hook, ...] = (
     ),
 )
 
+NEW_OPENINGS = (
+    Hook("comment-answer", "Answer a viewer comment", "An approved viewer question appears over your immediate answer.",
+         "Choose the question you have permission to show. Start with your answer.",
+         coach=("Remove the viewer's name unless you have permission.", "Look at the lens and answer on your first breath."),
+         script_need="a direct answer to the creator's supplied question", requires=("comment",)),
+    Hook("payoff-rewind", "Show the payoff, then rewind", "Your real finished result opens the video before a rewind to the first step.",
+         "Film the finished result and mark where it starts in this cut.",
+         coach=("Hold the finished result steady for a second.", "Record the steps that actually made it."),
+         script_need="name the result and the process that produced it", requires=("result_s",)),
+    Hook("blind-ab", "Blind A/B reveal", "Two moments from your test appear together with A and B labels before the reveal.",
+         "Film both options and choose each moment and the winning label.",
+         coach=("Keep lighting and framing similar for each option.", "Say how you chose the result."),
+         script_need="two distinct real options and an evidence-backed reveal", requires=("a_s", "b_s", "winner")),
+    Hook("mistake-replay", "Replay the mistake", "The marked mistake plays, freezes and replays before the correction.",
+         "Mark the mistake and the correction in your take.",
+         coach=("Leave a beat after the mistake.", "Repeat the same action the corrected way."),
+         script_need="name the mistake and the concrete correction", requires=("mistake_s", "correction_s")),
+    Hook("hands-sound-first", "Hands and sound first", "A close crop on the hands opens with the original action sound.",
+         "Begin with a clearly audible action in the frame, then explain it.",
+         coach=("Frame your hands and the object before pressing record.", "Make the sound on camera before your first spoken line."),
+         script_need="a short explanation immediately following the recorded action",
+         requires=("action_s", "original_action_audio")),
+    Hook("beat-the-clock", "Beat the clock", "A countdown starts over the actual challenge and the result is revealed on time.",
+         "Record the timed challenge continuously and mark its start and finish.",
+         coach=("Keep the task and timer in view.", "Let the actual result play through."),
+         script_need="an honest time limit and the result of the measured challenge", requires=("challenge_start_s", "challenge_end_s")),
+)
+HOOKS += NEW_OPENINGS
 BY_ID: dict[str, Hook] = {h.id: h for h in HOOKS}
+
+# Established hooks with a required input beyond an ordinary spoken take.
+PREREQUISITES = {
+    "proof-pop": ("proof_picture",), "background-jump": ("background_picture",),
+    "split-screen": ("before_s", "after_s"),
+    **{h.id: h.requires for h in NEW_OPENINGS},
+}
 
 # Not proved yet (T-26347). Never in BY_ID: a waiting hook cannot be picked, starred
 # or put on a video. When its proof clip passes the frame check, move it up into HOOKS
