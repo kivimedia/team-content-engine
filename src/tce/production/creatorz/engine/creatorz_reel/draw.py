@@ -138,9 +138,9 @@ def glyph_box(img, cx, cy):
     return [cx - img.width / 2 + left, cy - img.height / 2 + top, cx + img.width / 2 - right, cy + img.height / 2 - bottom]
 
 
-def caption(txt):
+def caption(txt, max_width=800):
     """C1 phrase caption: heavy white, a thin dark edge, a soft shadow. One weight for the whole reel."""
-    return text_img(txt, fit(txt, 800, 78, 800), WHITE, margin=40, outline=3)
+    return text_img(txt, fit(txt, 800, 78, max_width), WHITE, margin=40, outline=3)
 
 
 def styled(text, color='white', look='plain', size=200, max_w=950, weight=900):

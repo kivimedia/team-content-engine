@@ -69,6 +69,58 @@ def mask_at(t):
     return mask
 
 
+@pytest.mark.parametrize("question", [
+    "How do you make it spin?",
+    "What would you change about each fold if the pinwheel stops turning after "
+    "you move the pin, and how do you check that all four corners still turn together?",
+])
+def test_viewer_question_preserves_the_whole_shot_and_both_eyes(question):
+    shot = Image.new("RGB", SIZE, "#448169")
+    drawing = ImageDraw.Draw(shot)
+    markers = [(12, 12, "#f58f33"), (167, 12, "#68179c"), (12, 307, "#ac3e10"),
+               (167, 307, "#ec4499"), (74, 80, "#11ffcc"), (104, 80, "#ff11cc")]
+    for x, y, color in markers:
+        drawing.rectangle((x - 4, y - 4, x + 4, y + 4), fill=color)
+    recipe = edit_open.recipe(catalog.BY_ID["comment-answer"], SHOTS, inputs={"comment": question})
+    renderer = OpeningRenderer(recipe, SIZE, lambda _: shot, None, {})
+    result = renderer.draw(shot, 0.5).convert("RGB")
+    colors = {color for _, color in result.getcolors(maxcolors=SIZE[0] * SIZE[1])}
+    for _, _, color in markers:
+        expected = bytes.fromhex(color[1:])
+        assert any(max(abs(a - b) for a, b in zip(expected, pixel)) <= 5 for pixel in colors), color
+    assert renderer.receipt()["state"] == "applied"
+    assert renderer.draw(shot, recipe["end_s"]).convert("RGB").tobytes() == shot.tobytes()
+
+
+def test_word_behind_keeps_the_word_readable_on_a_closeup():
+    from tce.production.creatorz.engine.creatorz_reel.opening import _text
+
+    frame = Image.new("RGBA", SIZE, "#224433")
+    mask = Image.new("L", SIZE)
+    ImageDraw.Draw(mask).ellipse((30, 4, 151, 180), fill=255)
+    plan = dict(edit_open.recipe(catalog.BY_ID["word-behind"], SHOTS), keyword="flight")
+    renderer = OpeningRenderer(plan, SIZE, lambda _: frame, lambda _: mask, {}, "#ffff00")
+    layout = renderer.draw(frame, 0.6).convert("RGB")
+    reference = frame.copy()
+    _text(reference, "FLIGHT", (SIZE[0] / 2, SIZE[1] / 2), SIZE[0] * 0.175, "#ffff00", stroke=3)
+    def yellow(image):
+        return sum(n for n, (r, g, b) in image.convert("RGB").getcolors(SIZE[0] * SIZE[1])
+                   if r > 170 and g > 170 and b < 90)
+    assert yellow(layout) >= yellow(reference) * 0.65
+    assert ImageChops.difference(layout, frame.convert("RGB")).getbbox() is not None
+    if renderer.word_headroom:
+        from PIL import ImageOps
+        space = round(SIZE[1] * 0.115)
+        image = ImageOps.contain(frame, (SIZE[0], SIZE[1] - space))
+        pos = ((SIZE[0] - image.width) // 2, space)
+        framed_mask = Image.new("L", SIZE)
+        framed_mask.paste(mask.resize(image.size), pos)
+        mask = framed_mask
+    # Isolated foreground pixels may never acquire the yellow title.
+    protected = Image.composite(layout, Image.new("RGB", SIZE), mask.point(lambda p: 255 if p > 248 else 0))
+    assert yellow(protected) == 0
+
+
 @pytest.mark.parametrize("hook", catalog.HOOKS, ids=lambda h: h.id)
 def test_opening_survives_mp4_encode_and_decode(hook, tmp_path):
     ffmpeg = shutil.which("ffmpeg")

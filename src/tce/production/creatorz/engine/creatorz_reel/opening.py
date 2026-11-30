@@ -4,8 +4,9 @@ from functools import lru_cache
 from pathlib import Path
 import math
 import subprocess
+import textwrap
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps, ImageStat
 
 MASKED = {"word-behind", "background-jump", "outline-behind-title"}
 FONT = Path(__file__).resolve().parent.parent / "fonts" / "Montserrat.ttf"
@@ -54,9 +55,19 @@ def _text(frame, text, point, size, color="white", *, max_width=0.89, stroke=2):
 
 
 def _wrap(text, columns=26):
-    import textwrap
-
     return textwrap.wrap(str(text), width=columns, max_lines=3, placeholder="…") or [""]
+
+
+@lru_cache(maxsize=32)
+def _word_ink(title, width, height):
+    layer = Image.new("RGBA", (width, height))
+    _text(layer, title, (width / 2, height / 2), width * 0.175, stroke=3)
+    ink = layer.getchannel("A")
+    box = ink.getbbox()
+    if not box:
+        return None
+    glyphs = ink.crop(box)
+    return glyphs, box[0], round(box[1] - height / 2), ImageStat.Stat(glyphs).sum[0]
 
 
 class SourceFrames:
@@ -265,6 +276,8 @@ class OpeningRenderer:
         self.frames = 0
         self.image = None
         self.refs = {}
+        self.word_y = None
+        self.word_headroom = False
         if self.id and self.plan.get("picture"):
             source = self.pictures.get(self.plan["picture"])
             try:
@@ -318,6 +331,51 @@ class OpeningRenderer:
                 stroke=0,
             )
 
+    def _word_above_subject(self, title, silhouette, preferred):
+        # Check the actual letters against a reduced matte. Keep a stable anchor
+        # during movement and relocate it when the subject would hide the word.
+        scale = min(1, 144 / self.w)
+        w, h = round(self.w * scale), round(self.h * scale)
+        raster = _word_ink(title, w, h)
+        if not raster:
+            return preferred, 0
+        ink, left, offset, total = raster
+        subject = silhouette.resize((w, h), Image.Resampling.BOX)
+        low = max(1, round(h * 0.014) - offset)
+        high = max(low, min(round(h * 0.43), h - ink.height - offset))
+        favored = max(low, min(high, round(preferred * scale)))
+        anchors = [self.word_y, favored, *range(low, high + 1, max(1, round(h * 0.018)))]
+        best, best_hidden, error = favored, 1.0, float("inf")
+        for anchor in dict.fromkeys(anchors):
+            if anchor is None or not low <= anchor <= high:
+                continue
+            top = anchor + offset
+            crop = subject.crop((left, top, left + ink.width, top + ink.height))
+            hidden = ImageStat.Stat(ImageChops.multiply(ink, crop)).sum[0] / total
+            if anchor in (self.word_y, favored) and 0.04 <= hidden <= 0.26:
+                best, best_hidden = anchor, hidden
+                break
+            score = abs(hidden - 0.15) + 0.10 * abs(anchor - favored) / h
+            if score < error:
+                best, best_hidden, error = anchor, hidden, score
+        self.word_y = best
+        return best / scale, best_hidden
+
+    def _question_above_shot(self, frame):
+        """Reserve a caption strip so even an unusually framed face stays fully visible."""
+        w, h = self.size
+        lines = textwrap.wrap(self.plan["comment"], width=28) or [""]
+        row_height = min(w * 0.078, h * 0.35 / len(lines))
+        top = round(h * 0.055)
+        split = round(top + len(lines) * row_height + h * 0.033)
+        canvas = Image.new("RGBA", (w, h), "#15201e")
+        for index, line in enumerate(lines):
+            _text(canvas, line, (w / 2, top + (index + 0.5) * row_height),
+                  row_height * 0.82, "#fff9ed", max_width=0.86, stroke=0)
+        picture = ImageOps.contain(frame, (w, h - split), method=RESAMPLE)
+        canvas.alpha_composite(picture, ((w - picture.width) // 2, split))
+        return canvas
+
     def draw(self, base, t):
         frame = base.convert("RGBA")
         p, hid = self.plan, self.id
@@ -352,11 +410,24 @@ class OpeningRenderer:
                     if hid == "outline-behind-title"
                     else word.upper()
                 )
-                y = (
-                    h * 0.46
-                    if hid == "outline-behind-title"
-                    else max(h * 0.17, min(h * 0.36, bounds[1] + h * 0.046))
-                )
+                y = h * 0.46
+                if hid == "word-behind":
+                    if not self.word_headroom:
+                        preferred = max(h * 0.17, min(h * 0.36, bounds[1] + h * 0.046))
+                        y, hidden = self._word_above_subject(title, silhouette, preferred)
+                        self.word_headroom = hidden > 0.32
+                    if self.word_headroom:
+                        # A tight close-up can fill every candidate row. Preserve
+                        # the complete shot and matte, adding room for the type.
+                        space = round(h * 0.115)
+                        picture = ImageOps.contain(frame, (w, h - space), method=RESAMPLE)
+                        pos = ((w - picture.width) // 2, space)
+                        canvas = Image.new("RGBA", (w, h), "#15201e")
+                        canvas.alpha_composite(picture, pos)
+                        inset_mask = Image.new("L", (w, h))
+                        inset_mask.paste(mask.resize(picture.size, RESAMPLE), pos)
+                        frame, mask = canvas, inset_mask
+                        y, _ = self._word_above_subject(title, mask, space + h * 0.018)
                 back = frame.copy()
                 _text(back, title, (w * 0.5, y), w * 0.175, self.accent, stroke=3)
                 front = Image.composite(frame, back, mask)
@@ -370,15 +441,13 @@ class OpeningRenderer:
                             w * 0.175 * w * 0.89 / width,
                             any("\u0590" <= c <= "\u05ff" for c in title),
                         )
-                    pen.text(
-                        (w * 0.50, y),
-                        title,
-                        font=f,
-                        anchor="mm",
-                        fill=(0, 0, 0, 0),
-                        stroke_width=max(1, round(w * 0.0045)),
-                        stroke_fill="#f284b4",
-                    )
+                    stroke = max(1, round(w * 0.0045))
+                    for width, color in ((stroke + max(1, round(w * 0.004)), "#401a31"),
+                                         (stroke, "#ffc1dc")):
+                        pen.text(
+                            (w * 0.50, y), title, font=f, anchor="mm", fill=(0, 0, 0, 0),
+                            stroke_width=width, stroke_fill=color,
+                        )
                     front.alpha_composite(layer)
                     if active >= 0:
                         self._card(front, words[active]["text"], 0.70)
@@ -487,7 +556,7 @@ class OpeningRenderer:
                 frame = (a if winner == "A" else b).copy()
                 self._card(frame, "After" if hid == "split-screen" else winner, 0.23)
         elif hid == "comment-answer":
-            self._card(frame, p["comment"], 0.25)
+            frame = self._question_above_shot(frame)
         elif hid == "payoff-rewind":
             if t > 1.32:
                 return frame

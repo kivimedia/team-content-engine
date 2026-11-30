@@ -132,7 +132,7 @@ async def audition(upload_id: uuid.UUID, body: AuditionRequest, ws: uuid.UUID = 
     plan = row.edit_plan or {}
     pictures = reels.pictures_of(plan)
     transcript = row.transcript or []
-    identity = [5, row.sha256, hook.id, body.inputs, plan.get("keep"), plan.get("words"), transcript,
+    identity = [6, row.sha256, hook.id, body.inputs, plan.get("keep"), plan.get("words"), transcript,
                 reels.pictures_seen(pictures), (plan.get("overrides") or {}).get("accent")]
     ref = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:24]
     output = _cache_file(source, ref)
