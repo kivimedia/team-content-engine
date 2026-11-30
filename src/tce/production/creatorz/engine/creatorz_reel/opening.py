@@ -216,6 +216,7 @@ def overlay_encoded(path, size, recipe, pictures, accent=None, fps=30, replay_so
             enc.stdin.close()
             dec.wait()
             enc.wait()
+            refs.close()
         if enc.returncode:
             raise RuntimeError("The opening could not be encoded.")
         receipt = opener.receipt()
