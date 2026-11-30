@@ -11,6 +11,7 @@ from PIL import Image
 
 from tce.production import media
 from tce.production.creatorz import reels
+from tce.production.creatorz.engine.creatorz_reel import replay
 
 SIZE = (360, 640)
 FPS = 15
@@ -140,6 +141,9 @@ def make_preview(source, output, duration, hook, inputs, plan, transcript, pictu
             original_audio = ["-i", str(source), "-filter_complex", ";".join(filters),
                               "-map", "0:v", "-map", "[recorded]", "-c:a", "aac", "-b:a", "256k"]
             opening_audio = original_audio
+            if hook.id == "mistake-replay":
+                opening_audio = ["-i", str(source), "-filter_complex", replay.audio_filter(recipe, length, keep, "[1:a:0]"),
+                                 "-map", "0:v", "-map", "[replayvoice]", "-c:a", "aac", "-b:a", "256k"]
             events = _opening_audio(hook, recipe, shots, length)
             if events:
                 from tce.production.creatorz.engine.creatorz_reel.mix import SFX_DIR

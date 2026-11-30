@@ -1130,6 +1130,12 @@
     var id = window.location.hash.slice(1);
     var picker = document.querySelector('[data-studio-picker]');
     var card = id && document.getElementById(id);
+    if (card && card.id === 'my-hook-proofs') {
+      card.open = true;
+      card.querySelector('summary').focus({preventScroll: true});
+      card.scrollIntoView({block: 'start'});
+      return;
+    }
     if (!picker || !card || !card.matches('[data-hook-card],[data-trend-card]')) return;
     picker.value = id;
     card.focus({preventScroll: true});
@@ -1151,6 +1157,15 @@
     html += "<h1>Hooks</h1>";
     html += studioPicker('recipe', 'hook recipes', data.hooks);
     html += '<p class="lede">Choose an opening and try it on your clip. <a href="week" data-go="/week">Back to this week</a></p></div>';
+    var newHooks = data.hooks.filter(function (hook) { return hook.owner_proof && !window.TCE_SCOPED; });
+    if (newHooks.length) {
+      html += '<details class="owner-proof-index" id="my-hook-proofs"><summary>New hooks on your footage</summary><ul>';
+      newHooks.forEach(function (hook) {
+        html += '<li><a href="' + esc(prefix + '/hooks#recipe-' + encodeURIComponent(hook.id)) + '">' + esc(hook.name)
+          + '</a> <span>' + (hook.owner_proof.status === 'verified' ? 'Ready to compare' : 'Needs a matching take') + '</span></li>';
+      });
+      html += '</ul></details>';
+    }
     html += '<p class="hooks-tally" id="hooksTally">' + esc(hookTally(data)) + "</p>";
     var nextVideo = (data.videos || [])[0];
     var best = data.hooks.find(function (h) { return h.pick && nextVideo && h.pick.candidate_id === nextVideo.candidate_id; }) || data.hooks.find(function (h) { return h.id === 'whip-in'; });
@@ -1560,12 +1575,13 @@
 
   function hookCard(hook, data) {
     var id = esc(hook.id);
-    var html = '<article class="card hook-card' + (hook.pick ? " is-picked" : "") + '" data-hook-card="' + id + '" id="recipe-' + id + '" tabindex="-1">';
+    var ownerExample = hook.owner_proof && !window.TCE_SCOPED;
+    var html = '<article class="card hook-card' + (ownerExample ? ' owner-proof-card' : '') + (hook.pick ? " is-picked" : "") + '" data-hook-card="' + id + '" id="recipe-' + id + '" tabindex="-1">';
     // T-25911: the example on the left loops on its own on a phone. #t=0.6 paints a real
     // frame while it waits (a dark box read as nothing there), and startHookClips() plays it
     // as it scrolls into view; a phone that refuses gets a Play badge, not a still.
-    html += '<div class="hook-clip" data-hook-clip="' + id + '">'
-         + '<video class="hook-preview" src="' + esc(apiV1 + "/" + (window.TCE_SCOPED ? "hooks/" + encodeURIComponent(hook.id) + "/demo" : hook.preview_url)) + '?v=pinwheel1#t=0.6"'
+    if (!ownerExample) html += '<div class="hook-clip" data-hook-clip="' + id + '">'
+         + '<video class="hook-preview" src="' + esc(apiV1 + "/" + (window.TCE_SCOPED ? "hooks/" + encodeURIComponent(hook.id) + "/demo" : hook.preview_url)) + '?v=pinwheel2#t=0.6"'
          + ' muted loop playsinline autoplay preload="auto" aria-label="Moving example of '
          + esc(hook.name) + '"></video>'
          + '<span class="hook-clip-play" aria-hidden="true">&#9654; Play</span></div>';
@@ -1575,10 +1591,11 @@
          + (hook.favorite ? "Remove from favorites" : "Add to favorites") + '">'
          + (hook.favorite ? "&#9733;" : "&#9734;") + "</button></div>";
     html += '<p class="hook-what">' + esc(hook.what) + "</p>";
-    if (!window.TCE_SCOPED && hook.has_example_footage) {
+    if (ownerExample) html += window.TCEStudio.ownerHookExample(hook, apiV1, esc);
+    if (!ownerExample && !window.TCE_SCOPED && hook.has_example_footage) {
       html += '<details class="format-steps-box studio-film"><summary>Watch TCE edit the practice clip</summary>'
            + '<video controls playsinline preload="none" aria-label="' + esc(hook.name) + ' practice example" src="'
-           + esc(apiV1 + '/hooks/' + encodeURIComponent(hook.id) + '/demo?v=pinwheel1') + '"></video></details>';
+           + esc(apiV1 + '/hooks/' + encodeURIComponent(hook.id) + '/demo?v=pinwheel2') + '"></video></details>';
     }
     html += '<p class="hook-record"><strong>On camera: </strong>' + esc(hook.record) + "</p>";
     html += '<a class="btn" href="make?hook=' + encodeURIComponent(id) + (hook.pick && hook.pick.candidate_id ? '&amp;candidate=' + encodeURIComponent(hook.pick.candidate_id) : '') + '">' + (hook.pick ? 'Open my video' : 'Try on my clip') + '</a>';
