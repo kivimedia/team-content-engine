@@ -5621,6 +5621,28 @@ def _media_token(upload_id: uuid.UUID) -> str:
     return hashlib.sha256(f"social-media|{upload_id}|{key}".encode()).hexdigest()[:40]
 
 
+async def _talk_for_posts(
+    row: RecordingUpload, words: list[dict[str, Any]], keep: list[list[float]],
+    kept: list[dict[str, Any]] | None, persona: Any,
+) -> tuple[str, str] | None:
+    """30-Nov: a filmed talk with an agent is written up as the conversation it is:
+    (its lines by speaker, its brief) for the post writer. None for any other video,
+    and for a filmed book session (a listening session, not a talk with an agent)."""
+    if getattr(row, "source", None) != agent_talks.SOURCE:
+        return None
+    if agent_talks.book_episode(row.agent_name) is not None:
+        return None
+    agent = agent_talks.display_name(row.agent_name)
+    host = (getattr(persona, "name", None) or "Ziv") if persona is not None else "Ziv"
+    try:
+        voices = await talk_voices(row, words)
+    except Exception:  # noqa: BLE001 - the posts are still written, as one voice
+        voices = None
+    speakers = dict(voices.labels) if voices is not None and voices.known else None
+    spoken = publishing.spoken_dialogue(words, keep, kept, speakers, agent, host)
+    return spoken, publishing.talk_brief(agent, host, known=speakers is not None)
+
+
 async def draft_posts(upload_id: uuid.UUID, ws: uuid.UUID, *, rewrite: bool = False) -> None:
     """Write the four posts from what he says in the edit. Never touches a post that
     is already out, going out, or scheduled."""
@@ -5655,6 +5677,11 @@ async def draft_posts(upload_id: uuid.UUID, ws: uuid.UUID, *, rewrite: bool = Fa
                 script_posts = {"facebook": packet.facebook_post or "", "linkedin": packet.linkedin_post or ""}
         candidate_id = row.candidate_id
         spoken = publishing.spoken_text(words, keep, (row.edit_plan or {}).get("words"))
+        talk = await _talk_for_posts(row, words, keep, (row.edit_plan or {}).get("words"), persona)
+        if talk is not None:
+            spoken, brief = talk
+        else:
+            brief = None
         from tce.editorial import lineup as lineup_service
 
         rules = await lineup_service.post_rules(s, ws)
@@ -5672,7 +5699,7 @@ async def draft_posts(upload_id: uuid.UUID, ws: uuid.UUID, *, rewrite: bool = Fa
     try:
         answer = await _ask(
             publishing.COPY_JOB,
-            publishing.copy_prompt(title, spoken, rules, script_posts),
+            publishing.copy_prompt(title, spoken, rules, script_posts, talk=brief),
             system,
             schema,
             ws,
@@ -5758,6 +5785,11 @@ async def revise_posts(upload_id: uuid.UUID, ws: uuid.UUID, request: str) -> Non
         current = {p: dict(pub.copy or {}) for p, pub in pubs.items()}
         locked = [p for p, pub in pubs.items() if pub.status in ("posted", "scheduled", "posting")]
     spoken = publishing.spoken_text(words, keep, kept_words)
+    persona = await _persona(ws)
+    talk = await _talk_for_posts(row, words, keep, kept_words, persona)
+    brief = None
+    if talk is not None:
+        spoken, brief = talk
 
     async def finish(detail: str | None, copies: dict[str, dict[str, Any]] | None) -> None:
         async with session_factory()() as s:
@@ -5769,7 +5801,6 @@ async def revise_posts(upload_id: uuid.UUID, ws: uuid.UUID, request: str) -> Non
                 pub.status, pub.detail = "draft", detail
             await s.commit()
 
-    persona = await _persona(ws)
     refused = _no_owner_writer(ws, persona)
     if refused:
         await finish(refused, None)
@@ -5777,7 +5808,7 @@ async def revise_posts(upload_id: uuid.UUID, ws: uuid.UUID, request: str) -> Non
     try:
         answer = await _ask(
             publishing.REVISE_JOB,
-            publishing.revise_prompt(title, spoken, rules, current, locked, request),
+            publishing.revise_prompt(title, spoken, rules, current, locked, request, talk=brief),
             publishing.revise_system(persona),
             publishing.copy_schema(persona),
             ws,
