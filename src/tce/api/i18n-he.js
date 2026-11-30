@@ -517,6 +517,7 @@
     "Ready to swap in, or add to the week if it is a good one.": "מוכנים להיכנס במקום, או להתווסף לשבוע אם הם טובים.",
     "Filmed": "צולם",
     "Make first": "להעביר לראש",
+    "More": "עוד",
     "Move up": "להעלות",
     "Move down": "להוריד",
     "In reserve.": "ברזרבה.",

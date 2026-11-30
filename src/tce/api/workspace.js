@@ -979,7 +979,7 @@
   }
 
   function weekCard(item, index, controls, total, isReserve) {
-    var html = '<article class="card">';
+    var html = '<article class="card week-card">';
     html += '<div class="card-title-row"><span class="rank">' + (item.rank || index + 1) + "</span>";
     html += "<h3>" + esc(item.title) + "</h3></div>";
     html += '<p class="hook-on hooks-entry" data-hook-on="' + esc(item.candidate_id) + '" hidden></p>';
@@ -1009,36 +1009,54 @@
       }
     }
 
+    /* 30-Nov (T-26676), Ziv: the week showed rows of buttons that all looked the
+       same, so he did not know which one to press. Each card now shows ONE main
+       button, the next step for that topic; everything else is under "More".
+       The More fold stays open through a move (morph keeps an opened details). */
+    var id = esc(item.candidate_id);
+    var openRoom = '<button class="btn quiet" type="button" data-open-room="' + id + '">Open the topic</button>';
+    var openScript = item.packet_id
+      ? '<button class="btn quiet" type="button" data-open-script="' + esc(item.packet_id) + '">Open the script</button>'
+      : "";
+    var main = "";
+    var more = [];
+    if (isReserve) {
+      main = '<button class="btn" type="button" data-slot="primary" data-id="' + id + '">Record it this week</button>';
+      more.push(openRoom, openScript);
+    } else if (item.filmed) {
+      // Done: the script is still his to read, but nothing asks him to film it.
+      main = openScript ? openScript.replace("btn quiet", "btn") : openRoom.replace("btn quiet", "btn");
+      if (openScript) more.push(openRoom);
+    } else if (item.packet_id && item.script_state === "ready") {
+      main = '<a class="btn primary" href="' + prefix + "/record?candidate=" + id + '">Record this one</a>';
+      more.push(openScript, openRoom);
+    } else if (!item.packet_id && !coming) {
+      main = '<button class="btn primary" type="button" data-ask-script="' + id + '">Prepare the script</button>';
+      more.push(openRoom);
+    } else {
+      main = openRoom.replace("btn quiet", "btn");
+      more.push(openScript);
+    }
     if (controls) {
-      html += '<div class="order-controls">';
       if (index > 0) {
-        html += '<button class="btn" type="button" data-move="first" data-id="' + esc(item.candidate_id) + '">Make first</button>';
-        html += '<button class="btn" type="button" data-move="up" data-id="' + esc(item.candidate_id) + '">Move up</button>';
+        more.push('<button class="btn quiet" type="button" data-move="first" data-id="' + id + '">Make first</button>');
+        more.push('<button class="btn quiet" type="button" data-move="up" data-id="' + id + '">Move up</button>');
       }
       if (index < (total || 1) - 1) {
-        html += '<button class="btn" type="button" data-move="down" data-id="' + esc(item.candidate_id) + '">Move down</button>';
+        more.push('<button class="btn quiet" type="button" data-move="down" data-id="' + id + '">Move down</button>');
       }
-      html += '<button class="btn quiet" type="button" data-slot="' + (isReserve ? "primary" : "reserve")
-           + '" data-id="' + esc(item.candidate_id) + '">'
-           + (isReserve ? "Record it this week" : "Not this week, keep as a spare") + "</button>";
-      html += '<button class="btn quiet" type="button" data-remove="' + esc(item.candidate_id)
-           + '">Take out of the week</button>';
-      html += "</div>";
+      if (!isReserve) {
+        more.push('<button class="btn quiet" type="button" data-slot="reserve" data-id="' + id
+                  + '">Not this week, keep as a spare</button>');
+      }
+      more.push('<button class="btn quiet" type="button" data-remove="' + id + '">Take out of the week</button>');
     }
+    more = more.filter(Boolean);
 
-    html += '<div class="actions">';
-    html += '<button class="btn" type="button" data-open-room="' + esc(item.candidate_id) + '">Open the topic</button>';
-    if (item.filmed) {
-      // Done: the script is still his to read, but nothing asks him to film it.
-      if (item.packet_id) {
-        html += '<button class="btn" type="button" data-open-script="' + esc(item.packet_id) + '">Open the script</button>';
-      }
-    } else if (item.packet_id && item.script_state === "ready") {
-      html += '<a class="btn primary" href="' + prefix + "/record?candidate="
-           + esc(item.candidate_id) + '">Record this one</a>';
-      html += '<button class="btn" type="button" data-open-script="' + esc(item.packet_id) + '">Open the script</button>';
-    } else if (!item.packet_id && !coming) {
-      html += '<button class="btn primary" type="button" data-ask-script="' + esc(item.candidate_id) + '">Prepare the script</button>';
+    html += '<div class="actions week-actions">' + main;
+    if (more.length) {
+      html += '<details class="more-actions"><summary>More</summary>'
+           + '<div class="more-list">' + more.join("") + "</div></details>";
     }
     html += "</div></article>";
     return html;
@@ -1657,9 +1675,10 @@
           (formatNames[fmt.pick.candidate_id] = formatNames[fmt.pick.candidate_id] || []).push(fmt.name);
         }
       });
+      // T-26676: a link, not one more button that looks like every card's buttons.
       box.innerHTML = '<h2>Hooks for this week</h2><p class="section-hint">'
-        + esc(hookTally(data)) + ". " + data.proved + " visual openings to choose from.</p>"
-        + '<div class="actions"><button class="btn" type="button" data-go="/hooks">Choose hooks</button></div>';
+        + esc(hookTally(data)) + ". " + data.proved + " visual openings to choose from. "
+        + '<a href="hooks" data-go="/hooks">Choose hooks</a></p>';
       Array.prototype.forEach.call(document.querySelectorAll("[data-hook-on]"), function (line) {
         var list = names[line.dataset.hookOn];
         var shapes = formatNames[line.dataset.hookOn];
@@ -5502,8 +5521,10 @@
       return { href: prefix + "/record?candidate=" + state.workshop.candidate_id,
                label: "Start recording" };
     }
+    /* T-26676: not on This week. Every card there has its own main button, and a
+       second green record button in the bar was one more look-alike to choose from. */
     var first = firstReadyThisWeek();
-    if ((route.name === "week" || route.name === "today") && first) {
+    if (route.name === "today" && first) {
       return { href: prefix + "/record?candidate=" + first.candidate_id,
                label: "Start recording" };
     }

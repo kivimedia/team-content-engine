@@ -258,6 +258,38 @@ main { width: min(100%, 860px); margin: 0 auto; }
 .order-controls { display: flex; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
 .order-controls .btn { min-width: 46px; padding: 0 12px; font-size: .9rem; }
 
+/* 30-Nov (T-26676), Ziv: "a bunch of pills and buttons that all look the same".
+   A week card has ONE main button, the next step for that topic, and a quiet
+   "More" fold for every other action (moves, spare, take out, open). */
+.week-actions { align-items: flex-start; }
+.week-actions > .btn { flex: 1 1 auto; }
+.more-actions { flex: 0 0 auto; }
+.more-actions[open] { flex: 1 1 100%; }
+.more-actions > summary {
+  list-style: none; display: inline-flex; align-items: center; gap: 6px;
+  min-height: 46px; padding: 6px 16px; cursor: pointer;
+  border-radius: 10px; color: var(--body); font-weight: 800;
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.more-actions > summary::-webkit-details-marker { display: none; }
+.more-actions > summary::after { content: "\25BE"; text-decoration: none; }
+.more-actions[open] > summary::after { content: "\25B4"; }
+.more-list {
+  display: grid; grid-template-columns: 1fr; gap: 8px; margin-top: 6px;
+  padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper);
+}
+.more-list .btn { display: flex; width: 100%; justify-content: flex-start; font-weight: 700; }
+
+/* Tags on a week card are facts about the topic, not things to press: plain
+   words, no pill outline, so they never look like the filter chips above. */
+.week-card .tag {
+  margin: 8px 14px 0 0; padding: 0; border: 0; border-radius: 0; background: none;
+  font-size: .88rem; font-weight: 700; color: var(--body);
+}
+.week-card .tag::before { content: "\2022"; margin-right: 6px; color: var(--helper); }
+.week-card .tag.is-ready { color: var(--moss); }
+.week-card .tag.is-ready::before { content: "\2713"; color: var(--moss); }
+
 /* ------------------------------------------------------------- brief blocks */
 
 .block {
