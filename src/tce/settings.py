@@ -264,12 +264,14 @@ class Settings(BaseSettings):
     # bought is cached and replayed free. The call seat he talks to when he pauses.
     # 9-Nov 21:14 Israel: Ziv approved the paid voice for chapter one (6,655 characters),
     # so 6,700 may be bought in all; reading more waits for his next yes.
+    # 30-Nov (T-19730): the 10-Nov voice samples used 1,237 of it, so chapter one stopped at
+    # paragraph 37 of 44; 7,900 finishes it (1,313 more). Ships only on his money yes.
     book_source_path: str = "/opt/kmbot-files/doni/book/book2-the-other-half.txt"
     book_voice_id: str = "pNInz6obpgDQGcFmaJgB"
     # 10-Nov-2026 (T-19955): the Book's own model; empty reads with elevenlabs_model. Ziv's
     # voice pick (POST /book/voice) overrides both without a release.
     book_tts_model: str = ""
-    book_tts_char_budget: int = 6700
+    book_tts_char_budget: int = 7900
     book_editor_seat: str = "tce"
     # 9-Nov (T-19824): the book editor's own record is the one source of truth (the
     # newest chNN-vM.md per entry, his Approve written back into it). Chapters up to
