@@ -3777,7 +3777,8 @@ def test_the_installers_last_check_is_km_bots_own_module(tmp_path):
 
     ok, refused, missing = verdict(good), verdict(bad), verdict(tmp_path / "nope.json")
     assert ok.returncode == 0, ok.stdout + ok.stderr
-    assert "23 tools" in ok.stdout and "video" in ok.stdout
+    expected_count = len(json.loads(SEAT_FILE.read_text(encoding="utf-8"))["allowedTools"])
+    assert f"{expected_count} tools" in ok.stdout and "video" in ok.stdout
     assert refused.returncode == 2 and "would leave out the tce seat" in refused.stdout
     assert missing.returncode == 2, "a file it cannot read never goes live"
 
