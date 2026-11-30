@@ -95,6 +95,21 @@ def write_failed_detail(status: str, reason: str, language: str, *, owner: bool)
     return said
 
 
+def _kept_indices(
+    words: list[dict[str, Any]], keep: list[list[float]], kept: list[dict[str, Any]] | None
+) -> list[int]:
+    """The transcript indices of the words heard in the edited video, in order."""
+    if kept:
+        indices = {int(w["index"]) for w in kept if "index" in w}
+        return [i for i, w in enumerate(words) if i in indices and not w.get("sound")]
+    out = []
+    for i, w in enumerate(words):
+        mid = (float(w["start_s"]) + float(w["end_s"])) / 2
+        if map_to_edit(mid, keep) is not None:
+            out.append(i)
+    return out
+
+
 def spoken_text(
     words: list[dict[str, Any]], keep: list[list[float]], kept: list[dict[str, Any]] | None = None
 ) -> str:
@@ -103,17 +118,54 @@ def spoken_text(
     `kept` is the plan's own list of kept words (28-Sep): the cut follows the audio, so
     a kept word's recogniser midpoint can sit in trimmed silence and must not be lost.
     """
-    if kept:
-        indices = {int(w["index"]) for w in kept if "index" in w}
-        return " ".join(
-            str(w["text"]) for i, w in enumerate(words) if i in indices and not w.get("sound")
-        )
-    out = []
-    for w in words:
-        mid = (float(w["start_s"]) + float(w["end_s"])) / 2
-        if map_to_edit(mid, keep) is not None:
-            out.append(str(w["text"]))
-    return " ".join(out)
+    return " ".join(str(words[i]["text"]) for i in _kept_indices(words, keep, kept))
+
+
+# 30-Nov: a filmed talk with an agent ("Talk with TCE", "Talk with Jack") is a
+# conversation, not a walk. Its posts were written as if every word were his, from a
+# title that is only the agent and the day. They now say what the talk is about: what
+# the agent is, what he uses it for in this talk, and how it helps.
+def spoken_dialogue(
+    words: list[dict[str, Any]],
+    keep: list[list[float]],
+    kept: list[dict[str, Any]] | None,
+    speakers: dict[int, str] | None,
+    agent: str,
+    host: str = "Ziv",
+) -> str:
+    """The edited talk as lines, "Ziv: ..." and "<Agent>: ...", in order. With no
+    speakers (the call's transcript did not line up) it is the plain words."""
+    indices = _kept_indices(words, keep, kept)
+    if not speakers:
+        return " ".join(str(words[i]["text"]) for i in indices)
+    lines: list[tuple[str, list[str]]] = []
+    for i in indices:
+        who = agent if speakers.get(i) == "agent" else host
+        if lines and lines[-1][0] == who:
+            lines[-1][1].append(str(words[i]["text"]))
+        else:
+            lines.append((who, [str(words[i]["text"])]))
+    return "\n".join(f"{who}: {' '.join(said)}" for who, said in lines)
+
+
+def talk_brief(agent: str, host: str = "Ziv", known: bool = True) -> str:
+    """What a talk video is, for the post writer, in place of its title."""
+    who = (
+        f"Each line below says who speaks: {host} or {agent}."
+        if known
+        else f"The words below are both voices together; tell {host}'s from {agent}'s by what is said."
+    )
+    return (
+        f"This video is not a walk. {host} filmed a voice call with {agent}, an AI agent he "
+        f"built and uses in his business. {who} Write the posts about what the talk is "
+        f"about: what {agent} is, what {host} uses it for in this talk (the job or feature "
+        f"the talk shows), and how it helps him, and how it could help a business like his "
+        f"reader's. Write as {host}, first person, telling his audience about the agent and "
+        f"the conversation. Use only what is said in the talk: never invent a feature, a "
+        f"number or a result. Never present {agent}'s words as {host}'s own; quote or "
+        f"paraphrase them as {agent}'s. The video's name (\"Talk with {agent}\" and a date) "
+        f"is not the topic."
+    )
 
 
 COPY_SYSTEM = (
@@ -159,7 +211,15 @@ COPY_SCHEMA = {
 }
 
 
-def copy_prompt(title: str, spoken: str, rules: str, script_posts: dict[str, str]) -> str:
+def copy_prompt(
+    title: str, spoken: str, rules: str, script_posts: dict[str, str], talk: str | None = None
+) -> str:
+    """`talk`: a talk video's brief (talk_brief), in place of its title."""
+    if talk:
+        return (
+            f"His post rules (obey exactly):\n{rules}\n\nWhat this video is:\n{talk}\n\n"
+            f"The talk as it is in the edited video:\n{spoken}"
+        )
     ref = "\n\n".join(
         f"{k} (written from the script BEFORE he recorded - use only for tone, not content):\n{v}"
         for k, v in script_posts.items()
@@ -328,15 +388,18 @@ def copy_problems(copies: dict[str, dict[str, Any]]) -> dict[str, str]:
 
 def revise_prompt(
     title: str, spoken: str, rules: str, current: dict[str, dict[str, Any]],
-    locked: list[str], request: str,
+    locked: list[str], request: str, talk: str | None = None,
 ) -> str:
     import json
 
     lines = [
         f"His change request:\n{request.strip()}",
         f"His post rules (obey exactly):\n{rules}",
-        f"Video topic: {title}",
-        f"What he says in the edited video:\n{spoken}",
+        *(
+            [f"What this video is:\n{talk}", f"The talk as it is in the edited video:\n{spoken}"]
+            if talk
+            else [f"Video topic: {title}", f"What he says in the edited video:\n{spoken}"]
+        ),
         "The posts as they are now (JSON):\n" + json.dumps(current, ensure_ascii=False, indent=1),
     ]
     if locked:
