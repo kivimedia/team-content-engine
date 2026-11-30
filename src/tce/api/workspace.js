@@ -1508,7 +1508,7 @@
   function hookWaiting(list) {
     if (!list.length) return "";
     var html = '<section class="card hook-waiting" aria-labelledby="hookWaitingTitle">'
-      + '<h2 id="hookWaitingTitle">Coming next: ' + list.length + " openings</h2>"
+      + '<h2 id="hookWaitingTitle">Not ready yet: ' + list.length + " more " + plural(list.length, "opening") + "</h2>"
       + '<p class="hook-waiting-lede">Each joins the openings above once a proof clip is made from one of your takes and passes the frame check.</p>'
       + '<ul class="hook-waiting-list">';
     list.forEach(function (hook) {

@@ -135,7 +135,7 @@ def test_the_hooks_page_shows_them_read_only_on_a_phone(store, tmp_path, monkeyp
         page.screenshot(path=str(out / "hook-waiting-390.png"))
         browser.close()
     assert m["sec"], m
-    assert m["title"] == "Coming next: 10 openings", m
+    assert m["title"] == "Not ready yet: 10 more openings", m  # 30-Nov: Ziv was not sure what "Coming next" meant
     assert m["ids"] == list(FROM_THE_REEL + FIRST_ROUND), m
     assert m["needs"][0].startswith("Needs: A fresh take from you"), m
     assert m["buttons"] == 0 and m["videos"] == 0, m
