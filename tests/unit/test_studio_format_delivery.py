@@ -45,6 +45,9 @@ def test_approved_hebrew_lines_anchor_in_order_without_guessing(monkeypatch):
     assert not format_edit.ensure_beats([], shots, revised)[2]
     english = [{"pick": 0, "text": "Question: different words. Try this. Result here."}]
     assert format_edit.ensure_beats([], english, fmt)[2] == ["QUESTION", "TRY", "RESULT"]
+    approved_english = format_edit.format_on("ws", "topic", "p2", ["Question here", "Try this", "Result here"])
+    repeated = [{"pick": 0, "text": "Question here. Try this. Try this. Result here."}]
+    assert format_edit.ensure_beats([], repeated, approved_english)[2] == ["QUESTION", "RESULT"]
     invented = [{"type": "headline", "text": "QUESTION", "at": {"pick": 0, "word": "Elsewhere"}}]
     unrelated = [{"pick": 0, "text": "Elsewhere in this recording."}]
     assert format_edit.ensure_beats(invented, unrelated, bound)[0] == []

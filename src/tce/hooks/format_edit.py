@@ -223,7 +223,7 @@ def ensure_beats(
         match = _approved_cue(shots, line, after) if line else None
         if match:
             at, after = match
-        elif (not line or beat.word in [_phrase_word(w) for w in line.split()]) and (found := _find(shots, beat.word, after)):
+        elif not line and (found := _find(shots, beat.word, after)):
             pick, raw, after = found
             at = {"pick": pick, "word": raw}
         else:
