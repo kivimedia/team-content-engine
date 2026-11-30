@@ -1130,13 +1130,19 @@
     var id = window.location.hash.slice(1);
     var picker = document.querySelector('[data-studio-picker]');
     var card = id && document.getElementById(id);
-    if (card && card.id === 'my-hook-proofs') {
+    if (card && card.classList.contains('owner-proof-index')) {
       card.open = true;
       card.querySelector('summary').focus({preventScroll: true});
       card.scrollIntoView({block: 'start'});
       return;
     }
     if (!picker || !card || !card.matches('[data-hook-card],[data-trend-card]')) return;
+    var comparison = card.querySelector('[data-trend-comparison]');
+    if (comparison) comparison.open = true;
+    else if (card.querySelector('.owner-proof-needed')) {
+      var filming = card.querySelector('[data-format-filming]');
+      if (filming) filming.open = true;
+    }
     picker.value = id;
     card.focus({preventScroll: true});
     card.scrollIntoView({block: 'start'});
@@ -1150,6 +1156,20 @@
   });
   window.addEventListener('hashchange', openStudioCard);
 
+  function ownerProofIndex(items, isTrend) {
+    var listed = items.filter(function (item) { return item.owner_proof && !window.TCE_SCOPED; });
+    if (!listed.length) return '';
+    var id = isTrend ? 'my-trend-proofs' : 'my-hook-proofs';
+    var title = isTrend ? 'Trend formats on your footage' : 'New hooks on your footage';
+    var base = prefix + (isTrend ? '/trends#format-' : '/hooks#recipe-');
+    var labels = {verified: 'Ready to compare', partial: 'Partial edit', needs_footage: 'Needs a matching take'};
+    return '<details class="owner-proof-index" id="' + id + '"><summary>' + title + '</summary><ul>'
+      + listed.map(function (item) {
+        return '<li><a href="' + esc(base + encodeURIComponent(item.id)) + '">' + esc(item.name)
+          + '</a> <span>' + esc(labels[item.owner_proof.status] || labels.needs_footage) + '</span></li>';
+      }).join('') + '</ul></details>';
+  }
+
   function paintHooks(data) {
     state.hooks = data;
     var html = '<div class="page">';
@@ -1157,15 +1177,7 @@
     html += "<h1>Hooks</h1>";
     html += studioPicker('recipe', 'hook recipes', data.hooks);
     html += '<p class="lede">Choose an opening and try it on your clip. <a href="week" data-go="/week">Back to this week</a></p></div>';
-    var newHooks = data.hooks.filter(function (hook) { return hook.owner_proof && !window.TCE_SCOPED; });
-    if (newHooks.length) {
-      html += '<details class="owner-proof-index" id="my-hook-proofs"><summary>New hooks on your footage</summary><ul>';
-      newHooks.forEach(function (hook) {
-        html += '<li><a href="' + esc(prefix + '/hooks#recipe-' + encodeURIComponent(hook.id)) + '">' + esc(hook.name)
-          + '</a> <span>' + (hook.owner_proof.status === 'verified' ? 'Ready to compare' : 'Needs a matching take') + '</span></li>';
-      });
-      html += '</ul></details>';
-    }
+    html += ownerProofIndex(data.hooks, false);
     html += '<p class="hooks-tally" id="hooksTally">' + esc(hookTally(data)) + "</p>";
     var nextVideo = (data.videos || [])[0];
     var best = data.hooks.find(function (h) { return h.pick && nextVideo && h.pick.candidate_id === nextVideo.candidate_id; }) || data.hooks.find(function (h) { return h.id === 'whip-in'; });
@@ -1232,6 +1244,7 @@
     html += '<div class="page-head"><div class="studio-trends-head"><h1>Trends</h1><button type="button" class="btn" data-research-toggle aria-controls="trendResearch" aria-expanded="false">Research trends</button></div>';
     html += studioPicker('format', 'trend formats', list);
     html += '</div><section id="trendResearch" class="studio-research" data-studio-research hidden></section>';
+    html += ownerProofIndex(list, true);
     html += '<section class="card big-ideas" aria-labelledby="bigIdeasTitle"><h2 id="bigIdeasTitle">Your big ideas</h2>';
     if (ideas.length) {
       html += '<ul class="big-ideas-list">';
@@ -1277,7 +1290,7 @@
     if (!waiting) return;
     studioPoll = setTimeout(async function check() {
       if (state.route !== route) return;
-      if (document.hidden || document.querySelector('[data-studio-research]:not([hidden])') || document.activeElement.matches('input,select,textarea') || document.querySelector('details[open] :focus')) { studioPoll = setTimeout(check, 3500); return; }
+      if (document.hidden || document.querySelector('[data-studio-research]:not([hidden]),[data-trend-comparison][open]') || document.activeElement.matches('input,select,textarea') || document.querySelector('details[open] :focus')) { studioPoll = setTimeout(check, 3500); return; }
       try {
         var fresh = await api('/hooks', { retry: false });
         if (state.route !== route) return;
@@ -1321,10 +1334,12 @@
     var id = esc(fmt.id);
     var real = fmt.real || [];
     var decided = fmt.decision;
-    var html = '<article class="card trend-card' + (decided === "want" ? " is-wanted" : decided === "pass" ? " is-passed" : "")
+    var proof = !window.TCE_SCOPED && fmt.owner_proof;
+    var hasPair = proof && (proof.status === 'verified' || proof.status === 'partial');
+    var html = '<article class="card trend-card' + (hasPair ? ' owner-trend-card' : '') + (decided === "want" ? " is-wanted" : decided === "pass" ? " is-passed" : "")
          + '" data-trend-card="' + id + '" id="format-' + id + '" tabindex="-1">';
     html += '<div class="trend-top">';
-    html += trendExampleHtml(fmt);
+    if (!hasPair) html += trendExampleHtml(fmt);
     html += '<div class="trend-head"><h2>' + esc(fmt.name) + "</h2>";
     html += '<p class="trend-what">' + esc(fmt.what) + "</p>";
     html += '<div class="trend-decide" role="group" aria-label="Your choice on ' + esc(fmt.name) + '">';
@@ -1340,9 +1355,16 @@
     }
     html += "</div></div>";
     html += '<div class="trend-about">';
-    if (real[0] && real[0].watch) html += '<p class="trend-line"><strong>In the example: </strong>' + esc(real[0].watch) + "</p>";
+    if (!hasPair && real[0] && real[0].watch) html += '<p class="trend-line"><strong>In the example: </strong>' + esc(real[0].watch) + "</p>";
     html += '<p class="trend-line"><strong>Why people watch it: </strong>' + esc(fmt.why) + "</p>";
     html += "</div></div>";
+    if (hasPair) {
+      html += trendComparison(fmt, proof);
+      if (real.length) html += '<details class="format-steps-box"><summary>Creator reference</summary>'
+           + trendExampleHtml(fmt) + '<p>' + esc(real[0].watch || '') + '</p></details>';
+    } else if (proof) {
+      html += '<p class="owner-proof-needed">Needs a matching take</p>';
+    }
     if (fmt.studio_example_url) {
       html += '<details class="format-steps-box studio-film"><summary>Watch TCE edit this format</summary>'
            + '<video controls playsinline preload="none" aria-label="' + esc(fmt.name) + ' editing example" src="'
@@ -1356,7 +1378,7 @@
       }).join(", ");
       html += "</p>";
     }
-    html += '<details class="format-steps-box"><summary>How you would film it, in ' + fmt.steps.length + " steps</summary>";
+    html += '<details class="format-steps-box" data-format-filming><summary>How you would film it, in ' + fmt.steps.length + " steps</summary>";
     html += '<p class="trend-line">' + esc(fmt.edit) + " " + esc(fmt.song) + "</p>";
     html += '<ol class="format-steps">';
     fmt.steps.forEach(function (step) {
@@ -1370,6 +1392,44 @@
     html += "</article>";
     return html;
   }
+
+  function trendComparison(fmt, proof) {
+    function choice(text, path, selected) {
+      return '<button class="btn quiet" type="button" data-trend-version="' + esc(apiV1 + '/' + path) + '" aria-pressed="'
+        + String(selected) + '">' + text + '</button>';
+    }
+    return '<details class="format-steps-box owner-trend-comparison" data-trend-comparison><summary>Compare your footage</summary>'
+      + '<p><strong>' + esc(proof.source_label) + '</strong></p>'
+      + '<div class="trend-versions" role="group" aria-label="Choose a version">'
+      + choice('With this format', proof.edited_url, true) + choice('Original excerpt', proof.source_url, false) + '</div>'
+      + '<video controls playsinline preload="metadata" aria-label="' + esc(fmt.name) + '"></video>'
+      + '<p>' + esc(proof.observation) + '</p><p><strong>How it was edited</strong><br>' + esc(proof.mechanism) + '</p>'
+      + (proof.remaining ? '<p><strong>Still to finish</strong><br>' + esc(proof.remaining) + '</p>' : '') + '</details>';
+  }
+
+  function showTrendVersion(button) {
+    var comparison = button.closest('[data-trend-comparison]');
+    var video = comparison.querySelector('video');
+    var source = button.dataset.trendVersion + '#t=0.01';
+    if (video.getAttribute('src') === source) return;
+    video.pause();
+    video.src = source;
+    comparison.querySelectorAll('[data-trend-version]').forEach(function (item) {
+      item.setAttribute('aria-pressed', String(item === button));
+    });
+  }
+
+  document.addEventListener('toggle', function (event) {
+    var comparison = event.target;
+    if (!comparison.matches || !comparison.matches('[data-trend-comparison]')) return;
+    if (comparison.open) showTrendVersion(comparison.querySelector('[aria-pressed="true"]'));
+    else comparison.querySelector('video').pause();
+  }, true);
+
+  document.addEventListener('click', function (event) {
+    var button = event.target.closest('[data-trend-version]');
+    if (button) showTrendVersion(button);
+  });
 
   async function trendDecide(id, choice) {
     if (trendBusy) return;

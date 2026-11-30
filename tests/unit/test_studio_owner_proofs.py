@@ -130,3 +130,93 @@ def test_owner_phone_reaches_the_edited_pair_and_the_missing_take(store, monkeyp
             assert page.get_by_role("button", name="I have a clip").is_visible()
         finally:
             browser.close()
+
+
+@pytest.mark.parametrize("status", ["verified", "partial"])
+def test_private_format_pairs_include_their_edit_scope_and_stay_in_owner_workspace(store, monkeypatch, status):
+    client = _client(monkeypatch, store)
+    monkeypatch.setattr(settings, "owner_workspace_ids", str(WS))
+    folder = store / "studio-owner-proofs" / str(WS) / "formats" / "beat-montage"
+    manifest, source, edited = publish(folder)
+    manifest.update(status=status, mechanism="The editor places beat labels on the footage.")
+    if status == "partial":
+        manifest["remaining"] = "Choose a licensed sound in the platform editor."
+    (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    def card(headers=None):
+        response = client.get("/api/v1/hooks", headers=headers or {})
+        assert response.status_code == 200
+        return next(c for c in response.json()["formats"] if c["id"] == "beat-montage")
+
+    data = card()
+    proof = data["owner_proof"]
+    assert proof["status"] == status and proof["mechanism"] == manifest["mechanism"]
+    assert proof.get("remaining", "") == manifest.get("remaining", "")
+    source_url = "/api/v1/" + proof["source_url"]
+    edited_url = "/api/v1/" + proof["edited_url"]
+    assert client.get(source_url).content == source
+    assert client.get(edited_url).content == edited
+    assert "no-store" in client.get(source_url).headers["Cache-Control"]
+    assert client.get("/api/v1/" + data["studio_example_url"]).content not in (edited, source)
+    monkeypatch.setattr(hooks, "scoped_editor_workspace", lambda key: WS if key == "pilot" else None)
+    monkeypatch.setattr(settings, "studio_pilot_workspaces", str(WS))
+    scoped = {"X-TCE-Editor-Key": "pilot"}
+    assert "owner_proof" not in card(scoped)
+    assert client.get(source_url, headers=scoped).status_code == 404
+    assert client.get(edited_url, headers=scoped).status_code == 404
+    assert client.get("/api/v1/" + data["studio_example_url"], headers=scoped).status_code == 200
+    if status == "partial":
+        del manifest["remaining"]
+        (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        assert card()["owner_proof"]["status"] == "needs_footage"
+        assert client.get(edited_url).status_code == 404
+    (folder / manifest["version"] / "source.mp4").write_bytes(b"broken")
+    assert card()["owner_proof"] == {"status": "needs_footage"}
+    assert client.get(source_url).status_code == 404
+
+
+def test_owner_phone_switches_between_format_edits_without_fetching_all_media(store, monkeypatch):
+    from tce.api import dashboard
+    from tests.unit.test_hook_waiting import _in_process_page
+
+    playwright = pytest.importorskip("playwright.sync_api")
+    monkeypatch.setattr(settings, "owner_workspace_ids", str(WS))
+
+    async def enabled():
+        return True
+
+    monkeypatch.setattr(dashboard, "_workspace_enabled", enabled)
+    folder = store / "studio-owner-proofs" / str(WS) / "formats" / "beat-montage"
+    manifest, _, _ = publish(folder)
+    manifest.update(status="partial", mechanism="Cuts align with the original clicks.", remaining="Add the licensed song.")
+    (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    client = _client(monkeypatch, store)
+    client.app.include_router(dashboard.router)
+
+    with playwright.sync_playwright() as pw:
+        browser, page = _in_process_page(pw, client)
+        try:
+            page.route("https://**/*", lambda route: route.abort())
+            page.goto("http://tce.test/trends#my-trend-proofs", wait_until="domcontentloaded")
+            index = page.locator("#my-trend-proofs[open]")
+            index.wait_for()
+            assert index.get_by_role("link").count() == 12
+            assert index.get_by_text("Partial edit", exact=True).count() == 1
+            assert index.get_by_text("Needs a matching take", exact=True).count() == 11
+            assert page.locator("[data-trend-comparison] video[src]").count() == 0
+            index.locator('a[href$="#format-beat-montage"]').click()
+            panel = page.locator("#format-beat-montage [data-trend-comparison][open]")
+            panel.wait_for()
+            assert panel.get_by_text("Cuts align with the original clicks.").is_visible()
+            assert panel.get_by_text("Add the licensed song.").is_visible()
+            for label, suffix in (("With this format", "edited"), ("Original excerpt", "source")):
+                button = panel.get_by_role("button", name=label)
+                button.click()
+                assert button.get_attribute("aria-pressed") == "true"
+                page.wait_for_function("""suffix => {
+                    const v = document.querySelector('[data-trend-comparison][open] video');
+                    return v.currentSrc.includes('/' + suffix + '#') && v.videoWidth > 0 && v.duration > 0;
+                }""", arg=suffix)
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+        finally:
+            browser.close()
