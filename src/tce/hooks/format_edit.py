@@ -163,7 +163,7 @@ _TIME = re.compile(rf"\b(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*[ap]\.?m\.?)?\b|\b{_HOUR
 _NUMBER_WORD = r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)"
 _AMOUNT = rf"(?:\d[\d,]*(?:\.\d{{1,2}})?|{_NUMBER_WORD}(?:[- ](?:and )?{_NUMBER_WORD})*)"
 _COST = re.compile(rf"(?:[$€£₪]\s?\d[\d,]*(?:\.\d{{1,2}})?|\b{_AMOUNT}\s*(?:dollars?|euros?|pounds?|shekels?|USD|EUR|GBP|ILS|שקלים|שקל|דולר|דולרים)\b)", re.I)
-_BOOK = re.compile(r"(?<!\w)([A-Zא-ת])\s*(?:[:,-]\s*|(?:is\s+)?for\s+|as in\s+|is\s+)([^.!?;,]+?)(?=\s+(?:because|which|is about|[A-Z]\s+(?:is\s+)?for)\b|[.!?;,]|$)", re.I)
+_BOOK = re.compile(r"(?<!\w)([A-Zא-ת])(?!\w)\s*(?:[:,-]\s*|(?:is\s+)?for\s+|as in\s+|is\s+)([^.!?;,]+?)(?=\s+(?:because|which|is about|[A-Z]\s+(?:is\s+)?for)\b|[.!?;,]|$)", re.I)
 _TOTAL = re.compile(r"(?:total(?:led|ed|s)?|altogether|in all|בסך הכל|סך הכל|סה\"כ)\s*(?:is|was|comes to|of|הוא)?\s*[:=]?\s*$", re.I)
 _DYNAMIC = {"book-alphabet": (_BOOK, "letters and book titles"), "day-in-the-life": (_TIME, "clock times"),
             "what-it-costs": (_COST, "prices and total")}
