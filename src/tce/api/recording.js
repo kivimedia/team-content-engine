@@ -33,7 +33,7 @@ function visualHookModel(payload, apiV1 = "/api/v1") {
     title: first.name,
     what: others.length ? `${first.what} Also picked for this video: ${others.join(", ")}.` : first.what,
     coach: coach.slice(0, 3),
-    clip: `${apiV1}/hooks/${encodeURIComponent(first.id)}/${window.TCE_SCOPED ? "demo" : "preview"}`,
+    clip: `${apiV1}/hooks/${encodeURIComponent(first.id)}/${typeof window !== "undefined" && window.TCE_SCOPED ? "demo" : "preview"}`,
     tip: `Visual hook: ${first.name}. ${coach[0] || ""}`.trim(),
   };
 }

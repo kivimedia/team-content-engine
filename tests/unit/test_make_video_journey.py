@@ -58,7 +58,8 @@ def test_make_upload_preview_reopen(studio, width, monkeypatch):
             page.get_by_text("Kept in my cuts", exact=True).wait_for()
             page.get_by_text("My saved cuts (1)").click()
             download = page.locator('a[href*="/kept/"]').last
-            artifact = page.request.get(download.evaluate("link => link.href"))
+            download_url = download.evaluate("link => link.href")
+            artifact = page.request.get(download_url)
             assert artifact.ok and b"ftyp" in artifact.body()[:32]
             if folder := os.environ.get("TCE_STUDIO_PROOF_DIR"):
                 Path(folder).mkdir(parents=True, exist_ok=True)
@@ -69,5 +70,18 @@ def test_make_upload_preview_reopen(studio, width, monkeypatch):
             assert page.locator("[data-opening-select]").input_value() == "comment-answer"
             assert page.get_by_role("button", name="Apply opening and edit").is_visible()
             assert page.get_by_text("Kept in my cuts", exact=True).is_visible()
+            if width == 390:
+                from urllib.parse import parse_qs, urlparse
+                current = parse_qs(urlparse(page.url).query)["upload"][0]
+                target = studio["candidate_id"]
+                page.goto(studio["base"] + "/make?candidate=" + target)
+                page.get_by_role("button", name="Use an existing clip").click()
+                page.locator("[data-existing]").select_option(current)
+                page.wait_for_function("new URLSearchParams(location.search).has('upload')")
+                reused = parse_qs(urlparse(page.url).query)
+                assert reused["candidate"] == [target] and reused["upload"] != [current]
+                retry = page.request.post(studio["base"] + f"/api/v1/hooks/studio/candidates/{target}/use-clip/{current}")
+                assert retry.ok and retry.json()["id"] == reused["upload"][0]
+                assert artifact.body() == page.request.get(download_url).body()
         finally:
             browser.close()

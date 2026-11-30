@@ -1306,7 +1306,9 @@ async def _render_creatorz(
     if hook is not None:  # T-25711: a hook picked for this topic asks the moments again
         key = f"{key}-{hook.id}-{edit_open.RECIPE_VERSION}-{(plan.get('studio_opening') or {}).get('opening_version','legacy')}"
     if fmt is not None:  # T-25834: so does a trend format
-        key = f"{key}-{fmt.id}-studio3"
+        # Distinct approved packet versions can share footage and have different spoken anchors.
+        anchors = hashlib.sha256(repr(getattr(fmt, "approved_lines", ())).encode()).hexdigest()[:12]
+        key = f"{key}-{fmt.id}-studio4-{anchors}"
 
     async def ask(prompt: str, system: str, schema: dict[str, Any], try_no: int) -> dict[str, Any]:
         try:
@@ -1400,6 +1402,12 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
             row = await _load(s, upload_id, ws)
             src, plan, duration = Path(row.storage_path), dict(row.edit_plan or {}), row.duration_s
             candidate_id, packet_id = row.candidate_id, row.packet_id
+            packet_lines = None
+            if packet_id and mode == "cut" and src.suffix.lower() not in media.AUDIO_EXTS:
+                packet_lines = await s.scalar(select(RecordingPacket.script_phrases).where(
+                    RecordingPacket.id == packet_id, RecordingPacket.workspace_id == ws,
+                    RecordingPacket.candidate_id == candidate_id,
+                ))
             words = list(row.transcript or [])
             previous_ref = row.render_ref
             from tce.hooks import edit_open
@@ -1429,7 +1437,7 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
             raise RuntimeError("could not read the video frame size with ffprobe")
         # Keep the bytes of a Studio revision immutable even if a superseded attempt finishes late.
         from tce.hooks import format_edit
-        fmt = format_edit.format_on(ws, candidate_id, packet_id) if mode == "cut" and not audio_only else None
+        fmt = format_edit.format_on(ws, candidate_id, packet_id, packet_lines) if mode == "cut" and not audio_only else None
         studio_revision = bool(requested_opening.get("hook_id") or fmt or plan.get("studio_revisions"))
         file_tag = "-" + hashlib.sha256(attempt.encode()).hexdigest()[:14] if studio_revision else ""
         out = src.with_name(f"{src.stem}{file_tag}-edited.mp4")

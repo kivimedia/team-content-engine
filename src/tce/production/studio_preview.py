@@ -34,6 +34,22 @@ def _ranges(keep, duration):
     return ranges
 
 
+def _opening_audio(hook, recipe, shots, length):
+    """Read deterministic opening events on the same edit clock as Creatorz."""
+    from tce.hooks import edit_open
+    from tce.production.creatorz.engine.creatorz_reel import compose_plan
+
+    if hook.id not in {"whip-in", "big-number"} or not recipe["words"]:
+        return []
+    moments, _ = edit_open.ensure_opening([], shots, hook)
+    edit = {"shots": shots, "duration": shots[-1]["out_out"]}
+    events = list(compose_plan.build({"moments": moments}, edit)["sfx"])
+    if hook.id == "big-number":
+        # compose.run adds a ding at the spoken number after compositing the opening.
+        events.append((recipe["cue_s"], "ding", -5))
+    return [(t, name, gain) for t, name, gain in events if t < length]
+
+
 def make_preview(source, output, duration, hook, inputs, plan, transcript, pictures, baseline=None):
     from tce.hooks import edit_open
     from tce.production.creatorz.engine.creatorz_reel.opening import OpeningRenderer
@@ -47,6 +63,7 @@ def make_preview(source, output, duration, hook, inputs, plan, transcript, pictu
     words = reels.engine_words(plan.get("words") or []) or [
         w for w in transcript if w.get("start_s") is not None and w.get("end_s") is not None
     ]
+    words = [w for w in words if not w.get("sound") and w.get("text") != "[sound]"]
     shots = reels.shots_for(keep, words)
     recipe = edit_open.recipe(hook, shots, pictures, inputs)
     if recipe.get("state") != "ready":
@@ -80,23 +97,16 @@ def make_preview(source, output, duration, hook, inputs, plan, transcript, pictu
         index = min(len(data) // pixels - 1, max(0, int((raw_t - second) * FPS)))
         return Image.frombytes("RGB", SIZE, data[index * pixels:(index + 1) * pixels]).convert("RGBA")
 
-    @functools.lru_cache(maxsize=1)
-    def segmenter():
-        try:
-            from rembg import new_session, remove
-            return remove, new_session("u2net_human_seg")
-        except (ImportError, OSError, RuntimeError):
-            return None
+    from tce.production.creatorz.engine.creatorz_reel.foreground import ForegroundMasks
 
     @functools.lru_cache(maxsize=16)
     def mask(t):
-        model = segmenter()
-        return model[0](frame(t).convert("RGB"), session=model[1], only_mask=True).convert("L") if model else None
+        return foreground.read(frame(t))
 
     files = {p["id"]: reels.pictures_dir(source) / Path(p["file"]).name for p in pictures}
     renderer = OpeningRenderer(recipe, SIZE, frame, mask, files, (plan.get("overrides") or {}).get("accent"))
     output.parent.mkdir(exist_ok=True, parents=True)
-    with tempfile.TemporaryDirectory(dir=output.parent) as folder:
+    with ForegroundMasks() as foreground, tempfile.TemporaryDirectory(dir=output.parent) as folder:
         raw = Path(folder) / "opening.rgb"
         original = Path(folder) / "original.rgb"
         with raw.open("wb") as sink, original.open("wb") as reference:
@@ -115,6 +125,8 @@ def make_preview(source, output, duration, hook, inputs, plan, transcript, pictu
                                     "stream=index", "-of", "csv=p=0", str(source)]).strip()
         command = [*ffbase, "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{SIZE[0]}x{SIZE[1]}",
                    "-r", str(FPS), "-i", str(raw)]
+        original_audio = []
+        opening_audio = []
         if has_audio:
             filters, left = [], length
             for index, (start, stop) in enumerate(keep):
@@ -124,16 +136,33 @@ def make_preview(source, output, duration, hook, inputs, plan, transcript, pictu
                 if left < 0.001:
                     break
             tags = "".join(f"[a{i}]" for i in range(len(filters)))
-            filters.append(f"{tags}concat=n={len(filters)}:v=0:a=1[outa]")
-            command.extend(["-i", str(source), "-filter_complex", ";".join(filters), "-map", "0:v", "-map", "[outa]", "-c:a", "aac"])
+            filters.append(f"{tags}concat=n={len(filters)}:v=0:a=1[recorded]")
+            original_audio = ["-i", str(source), "-filter_complex", ";".join(filters),
+                              "-map", "0:v", "-map", "[recorded]", "-c:a", "aac", "-b:a", "256k"]
+            opening_audio = original_audio
+            events = _opening_audio(hook, recipe, shots, length)
+            if events:
+                from tce.production.creatorz.engine.creatorz_reel.mix import SFX_DIR
+
+                tracks = ["-i", str(source)]
+                labels = ["[recorded]"]
+                for i, (at, name, gain) in enumerate(events):
+                    tracks.extend(["-i", str(Path(SFX_DIR) / f"{name}.mp3")])
+                    # Match mix.run's whoosh lead and per-effect gain below the voice.
+                    delay = max(0, int((at - (0.05 if name == "whoosh" else 0.0)) * 1000))
+                    filters.append(f"[{i + 2}:a]aresample=48000,adelay={delay}:all=1,volume={gain - 4}dB[s{i}]")
+                    labels.append(f"[s{i}]")
+                filters.append(f"{''.join(labels)}amix=inputs={len(labels)}:normalize=0:duration=first[outa]")
+                opening_audio = [*tracks, "-filter_complex", ";".join(filters),
+                                 "-map", "0:v", "-map", "[outa]", "-c:a", "aac", "-b:a", "256k"]
         temporary = Path(folder) / "opening.mp4"
         encode = ["-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p",
                   "-t", str(length), "-movflags", "+faststart"]
-        _run([*command, *encode, str(temporary)])
+        _run([*command, *opening_audio, *encode, str(temporary)])
         if baseline:
             reference_mp4 = Path(folder) / "original.mp4"
             reference_cmd = [str(original) if value == str(raw) else value for value in command]
-            _run([*reference_cmd, *encode, str(reference_mp4)])
+            _run([*reference_cmd, *original_audio, *encode, str(reference_mp4)])
             os.replace(reference_mp4, baseline)
         os.replace(temporary, output)
     for old in sorted(output.parent.glob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)[24:]:

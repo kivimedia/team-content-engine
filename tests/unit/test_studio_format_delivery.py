@@ -20,6 +20,37 @@ def test_dynamic_format_places_the_values_from_this_take(slug, spoken, expected)
     assert format_edit.ensure_beats([], [{"pick": 0, "text": "Hello there."}], fmt)[1]
 
 
+def test_approved_hebrew_lines_anchor_in_order_without_guessing(monkeypatch):
+    from tce.hooks import format_library
+
+    lines = {"open": "איך מקפלים פינה?", "demo": "ננסה קיפול אחד.", "result": "הנה הריבוע הסופי."}
+    fmt = formats.BY_ID["search-demo"]
+    lines = dict(zip((s.id for s in fmt.steps), lines.values()))
+    monkeypatch.setattr(format_library, "format_on", lambda *args: (fmt, {
+        "packet_id": "p1", "script": {"state": "approved", "lines": lines},
+    }))
+    bound = format_edit.format_on("ws", "topic", "p1")
+    shots = [{"pick": 0, "text": "קודם איך הגענו לכאן? אֵיךְ מקפלים"}, {"pick": 1, "text": "פינה ננסה קיפול אחד"},
+             {"pick": 2, "text": "הנה הריבוע הסופי"}]
+    moments, _, labels = format_edit.ensure_beats([], shots, bound)
+    assert labels == ["QUESTION", "TRY", "RESULT"]
+    assert [(m["at"]["pick"], m["at"]["word"]) for m in moments] == [(0, "אֵיךְ"), (1, "ננסה"), (2, "הנה")]
+    assert format_edit.receipt(bound, shots, moments)["state"] == "applied"
+    shots[1]["text"] += " ננסה קיפול אחד"
+    moments, _, labels = format_edit.ensure_beats([], shots, bound)
+    receipt = format_edit.receipt(bound, shots, moments)
+    assert labels == ["QUESTION", "RESULT"] and receipt["state"] == "needs_input"
+    assert "ננסה קיפול אחד" in receipt["detail"]
+    revised = format_edit.format_on("ws", "topic", "p2", ["New opening", "New middle", "New ending"])
+    assert not format_edit.ensure_beats([], shots, revised)[2]
+    english = [{"pick": 0, "text": "Question: different words. Try this. Result here."}]
+    assert format_edit.ensure_beats([], english, fmt)[2] == ["QUESTION", "TRY", "RESULT"]
+    invented = [{"type": "headline", "text": "QUESTION", "at": {"pick": 0, "word": "Elsewhere"}}]
+    unrelated = [{"pick": 0, "text": "Elsewhere in this recording."}]
+    assert format_edit.ensure_beats(invented, unrelated, bound)[0] == []
+    assert format_edit.receipt(bound, unrelated, invented)["state"] == "needs_input"
+
+
 def test_all_six_new_formats_supply_a_shootable_edit():
     for key in ("search-demo", "comment-test", "progress-series", "sourced-reaction", "beat-montage", "blind-comparison"):
         fmt = formats.BY_ID[key]
@@ -80,6 +111,8 @@ async def test_yes_to_real_video_and_upload_in_an_empty_week(tmp_path, monkeypat
         assert made.status_code == 200, made.text
         draft = made.json()
         assert draft["record_url"] and draft["status"] == "ready"
+        bound = format_edit.format_on(ws, draft["candidate_id"], draft["packet_id"])
+        assert dict(bound.approved_lines) == {s["step"]: s["say"] for s in saved["steps"]}
         assert (await client.post(make, json=body)).json() == draft
         chosen = await client.post("/hooks/punch-in/pick", json={"candidate_id": draft["candidate_id"]})
         assert chosen.status_code == 200, chosen.text

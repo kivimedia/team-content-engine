@@ -57,6 +57,8 @@ def test_for_video_reads_only_that_videos_picks(store):
     assert "80%" in on_b[0]["why"] and on_b[0]["chosen_by"] == "tce"
     assert [h["id"] for h in library.for_video(WS, WEEK, "a" * 8)] == ["whip-in"]
     assert library.for_video(WS, WEEK, "z" * 8) == []
+    assert [h["id"] for h in library.for_video(WS, "2026-11-30", "b" * 8)] == ["big-number"]
+    asyncio.run(library.unpick(WS, WEEK, "big-number"))
     assert library.for_video(WS, "2026-11-30", "b" * 8) == []
 
 

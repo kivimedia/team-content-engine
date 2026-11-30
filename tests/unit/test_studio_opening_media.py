@@ -310,6 +310,54 @@ def test_edit_original_footage_keeps_optional_source_audio(tmp_path, audio):
     assert "video" in codecs and ("audio" in codecs) == audio
 
 
+def test_separate_foreground_worker_handles_missing_interpreter(tmp_path, monkeypatch):
+    from tce.production.creatorz.engine.creatorz_reel.foreground import ForegroundMasks
+    from tce.settings import settings
+
+    monkeypatch.setattr(settings, "production_creatorz_python", str(tmp_path / "missing-python"))
+    with ForegroundMasks() as masks:
+        assert masks.read(frame_at(0.4)) is None
+
+
+def test_foreground_with_configured_renderer_on_real_subject(monkeypatch):
+    import os
+    from tce.production.creatorz.engine.creatorz_reel.foreground import ForegroundMasks
+    from tce.settings import settings
+
+    worker = os.environ.get("TCE_TEST_STUDIO_MASK_WORKER")
+    if not worker:
+        pytest.skip("Enable on a renderer with a locally installed human segmentation model.")
+    monkeypatch.setattr(settings, "production_creatorz_python", worker)
+    path = catalog.BY_ID["punch-in"].preview
+    command = [
+        shutil.which("ffmpeg"),
+        "-v",
+        "error",
+        "-ss",
+        "1.0",
+        "-i",
+        str(path),
+        "-frames:v",
+        "1",
+        "-vf",
+        "scale=180:320",
+        "-pix_fmt",
+        "rgb24",
+        "-threads",
+        "1",
+        "-f",
+        "rawvideo",
+        "-",
+    ]
+    frame = Image.frombytes("RGB", SIZE, subprocess.check_output(command))
+    with ForegroundMasks() as worker_masks:
+        for _ in range(2):
+            m = worker_masks.read(frame)
+            assert m is not None and min(m.getextrema()) < 10 and max(m.getextrema()) > 245
+            bins = m.histogram()
+            assert 0.01 < sum(bins[130:]) / sum(bins) < 0.99
+
+
 def test_proof_and_person_share_the_encoded_frame():
     config = edit_open.recipe(catalog.BY_ID["proof-pop"], SHOTS, [{"id": "proof"}])
     r = OpeningRenderer(config, SIZE, frame_at, mask_at, {"proof": Image.new("RGB", SIZE, "red")})

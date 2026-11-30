@@ -61,6 +61,7 @@ async def test_montage_cuts_real_colour_changes_and_outputs_timed_sound(tmp_path
     ("day-in-the-life", "At 8:30 am we film.", "native"),
     ("what-it-costs", "Total $35 for this.", "native"),
     ("search-demo", "Question about folding. Try both corners. Result looks square.", "native"),
+    ("search-demo", "איך מקפלים פינה. ננסה שתי פינות. הנה הריבוע הסופי.", "approved-he"),
     ("comment-test", "Comment asks why. Test the edge. Verdict it holds.", "native"),
     ("progress-series", "Day two. Progress is visible. Next a smaller fold.", "native"),
     ("blind-comparison", "A first fold. B second fold. Reveal the winner.", "native"),
@@ -83,13 +84,16 @@ async def test_export_draws_dynamic_labels_and_only_authorized_source(tmp_path, 
     shots = reels.shots_for([[0.0, 3.0]], words)
     for shot in shots:
         shot["crop"] = [0, 0, 1080, 1920]
-    (work / "edit.json").write_text(json.dumps({"fps": 8, "duration": 3.0, "shots": shots, "lang": "en"}))
+    lang = "he" if mode == "approved-he" else "en"
+    (work / "edit.json").write_text(json.dumps({"fps": 8, "duration": 3.0, "shots": shots, "lang": lang}))
     fmt = replace(formats.BY_ID[slug], asset_mode=mode, source_credit="Studio test archive")
+    if mode == "approved-he":
+        fmt = replace(fmt, approved_lines=tuple((s.id, line) for s, line in zip(fmt.steps, spoken.split(". "))))
 
     async def empty_writer(*_args):
         return {"moments": []}
 
-    written = await reels.get_moments(shots, "en", empty_writer, pictures=[picture], fmt=fmt)
+    written = await reels.get_moments(shots, lang, empty_writer, pictures=[picture], fmt=fmt)
     assert written["format_receipt"]["id"] == slug
     prepared, missing = reels.with_picture_files(written["moments"], [picture], work)
     assert not missing
@@ -114,4 +118,6 @@ async def test_export_draws_dynamic_labels_and_only_authorized_source(tmp_path, 
     else:
         assert any(m.get("type") == "headline" for m in prepared)
         assert written["format_receipt"]["state"] == "applied", written["format_receipt"]
-        assert (sample[140:260, :, :].min(axis=2) > 100).sum() > 12, "no rendered label in the caption band"
+        # A frame during the entrance between two quickly spoken words can be empty.
+        samples = (sample, frame_at(out, 1.25), frame_at(out, 0.45))
+        assert any((frame[140:260, :, :].min(axis=2) > 100).sum() > 12 for frame in samples), "no rendered label"

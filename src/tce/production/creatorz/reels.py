@@ -299,7 +299,7 @@ _ALLOWED: dict[str, set[str]] = {
     "riser": {"into", "gain"},
     "sound": {"name", "at", "gain"},
     # 11-Nov: one of his own pictures, by its id; the file is found at render time, never named by the writer
-    "insert": {"at", "picture", "source_credit"},
+    "insert": {"at", "until", "picture", "source_credit"},
 }
 # The engine draws white or the video's ONE accent color (10-Nov: five glowing colors in one video read as
 # cheap). The old color names are still accepted from saved plans; each means "accent".
@@ -618,12 +618,11 @@ async def get_moments(
         followed, sentence, words = format_edit.ensure_beats(
             moments, shots, fmt, keep_first=opening.startswith("Opens with")
         )
-        if words:
+        if words or followed != moments:
             # the rule's words go through the same checks; any the engine refuses are said
             checked, _ = clean_moments(followed, shots, lang, pictures)
             kept = [w for w in words if any(format_edit._is_beat(m, w) for m in checked)]
-            if checked:
-                moments = checked
+            moments = checked
             rejected = [w for w in words if w not in kept]
             if rejected:
                 sentence = ("Applied " + ", ".join(kept) + ". " if kept else "") + (
@@ -644,7 +643,7 @@ async def get_moments(
         if finish:
             sentence = " ".join(part for part in (sentence, finish) if part)
         opening = f"{opening.rstrip('.')}. {sentence}" if opening and sentence else (opening or sentence)
-    if not moments:
+    if not moments and fmt is None:
         raise CreatorzFailed("the writer of the text moments gave nothing that fits this video")
     return {"moments": moments, "punchline": _punchline(answer, shots), **({"opening": opening} if opening else {}),
             **({"format_receipt": format_edit.receipt(fmt, shots, moments)} if fmt is not None else {})}

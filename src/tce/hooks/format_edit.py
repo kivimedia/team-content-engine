@@ -15,6 +15,7 @@ the status line.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import replace
 from typing import Any
 
@@ -29,12 +30,19 @@ def _norm(token: str) -> str:
     return _EDGE.sub("", token).lower()
 
 
-def format_on(ws: Any, candidate_id: Any, packet_id: Any = None) -> Format | None:
+def format_on(ws: Any, candidate_id: Any, packet_id: Any = None, packet_lines: list[str] | None = None) -> Format | None:
     """The format picked onto this topic, from the newest week that has one."""
     found = format_library.format_on(ws, candidate_id, packet_id)
     if not found:
         return None
     fmt, pick = found
+    script = pick.get("script") or {}
+    lines = (script.get("lines") or {}) if script.get("state") == "approved" else {}
+    if packet_id is not None and pick.get("packet_id") and str(packet_id) != str(pick["packet_id"]):
+        # The creator may have rewritten a newer packet. Only that exact version can anchor its take.
+        lines = dict(zip((s.id for s in fmt.steps), packet_lines or [])) if len(packet_lines or []) == len(fmt.steps) else {}
+    if lines:
+        fmt = replace(fmt, approved_lines=tuple((s.id, str(lines[s.id])) for s in fmt.steps if lines.get(s.id)))
     if fmt.id == "sourced-reaction":
         return replace(fmt, asset_mode=pick.get("asset_mode", "native"), source_credit=pick.get("source_credit", ""))
     return fmt
@@ -89,6 +97,34 @@ def _same_word(moment: dict[str, Any], pick: int, raw: str) -> bool:
 def _middle(moment: dict[str, Any]) -> bool:
     kind = moment.get("type")
     return kind in _MIDDLE or (kind == "headline" and moment.get("place") in ("chest", "low"))
+
+
+def _phrase_word(raw: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", raw.casefold()) if c.isalnum())
+
+
+def _approved_cue(shots: list[dict[str, Any]], line: str, after: tuple[int, int]) -> tuple[dict[str, Any], tuple[int, int]] | None:
+    """Anchor one complete, unique approved utterance in the remaining cut, across shot boundaries."""
+    wanted = [word for raw in line.split() if (word := _phrase_word(raw))]
+    if not wanted:
+        return None
+    tokens = [(i, j, raw, word) for i, shot in enumerate(shots) for j, raw in enumerate(str(shot.get("text") or "").split())
+              if (i, j) > after and (word := _phrase_word(raw))]
+    actual = [t[3] for t in tokens]
+    starts = [n for n in range(len(actual) - len(wanted) + 1) if actual[n:n + len(wanted)] == wanted]
+    if len(starts) != 1:
+        return None
+    start = starts[0]
+    i, j, raw, _ = tokens[start]
+    pick = shots[i]["pick"]
+    cue = {"pick": pick, "word": raw}
+    # Cue resolution counts identical words within a pick, including words before this utterance.
+    key = re.sub(r"[^\w']", "", raw.lower())
+    nth = sum(re.sub(r"[^\w']", "", word.lower()) == key for k, shot in enumerate(shots[:i + 1])
+              if shot["pick"] == pick for word in str(shot.get("text") or "").split()[:j + 1 if k == i else None])
+    if nth > 1:
+        cue["nth"] = nth
+    return cue, tokens[start + len(wanted) - 1][:2]
 
 
 def finishing(fmt: Format, shots: list[dict[str, Any]], pictures: list[dict[str, Any]],
@@ -180,19 +216,28 @@ def ensure_beats(
     missing: list[str] = []
     after = (-1, -1)
     last = len(fmt.beats) - 1
+    approved = dict(fmt.approved_lines)
     for index, beat in enumerate(fmt.beats):
         text = beat.word.upper()
-        found = _find(shots, beat.word, after)
-        if found is None:
+        line = approved.get(beat.id)
+        match = _approved_cue(shots, line, after) if line else None
+        if match:
+            at, after = match
+        elif (not line or beat.word in [_phrase_word(w) for w in line.split()]) and (found := _find(shots, beat.word, after)):
+            pick, raw, after = found
+            at = {"pick": pick, "word": raw}
+        else:
             missing.append(text)
             continue
-        pick, raw, after = found
         beats.append({
             "type": "headline", "text": text, "color": "accent" if index == last else "white", "place": "chest",
-            "at": {"pick": pick, "word": raw},
+            "at": at,
         })
     if fmt.id in _DYNAMIC:
         beats, missing = _dynamic_beats(fmt, shots)
+    if approved:
+        # A creative writer's incidental headline cannot stand in for an unanchored approved step.
+        moments = [m for m in moments if not any(_is_beat(m, label) for label in missing)]
     if not beats:
         return moments, said(fmt, [], missing), []
     # A fast speaker may reach the next cue before the first headline's default hold expires.
@@ -248,14 +293,21 @@ def receipt(fmt: Format, shots: list[dict[str, Any]], moments: list[dict[str, An
     source_credited = fmt.id == "sourced-reaction" and any(
         m.get("type") == "insert" and m.get("source_credit") for m in moments
     )
-    labels = [label for label in expected if (label == "SOURCE" and source_credited)
-              or any(_is_beat(m, label) for m in moments)]
+    verified, _, _ = ensure_beats([], shots, fmt)
+    labels = [label for label in expected if any(_is_beat(beat, label) and any(
+        m.get("at") == beat["at"] and (_is_beat(m, label) or
+        (label == "SOURCE" and source_credited and m.get("type") == "insert" and m.get("source_credit")))
+        for m in moments) for beat in verified)]
     missing.extend(label for label in expected if label not in labels)
     result = {"id": fmt.id, "name": fmt.name, "state": "applied", "labels": labels, "detail": ""}
     details = ["On screen: " + ", ".join(labels) + "."] if labels else []
     if missing:
         result["state"] = "needs_input"
         details.append("Check the recording or transcript for " + ", ".join(missing) + " and render again.")
+        approved = dict(fmt.approved_lines)
+        absent = [approved[s.id] for s in fmt.beats if s.word.upper() in missing and s.id in approved]
+        if absent:
+            details.append("Say each approved line once and in order: " + " / ".join(absent))
     if fmt.id == "sourced-reaction":
         if fmt.asset_mode != "owned":
             result["native_finish"] = True

@@ -20,8 +20,12 @@ def _font(height, hebrew=False):
         axes = font.get_variation_axes()
     except OSError:
         return font
-    settings = [max(axis["minimum"], min(650, axis["maximum"])) if axis["name"] == b"Weight"
-                else axis["default"] for axis in axes]
+    settings = [
+        max(axis["minimum"], min(650, axis["maximum"]))
+        if axis["name"] == b"Weight"
+        else axis["default"]
+        for axis in axes
+    ]
     if settings:
         font.set_variation_by_axes(settings)
     return font
@@ -111,6 +115,7 @@ def overlay_encoded(path, size, recipe, pictures, accent=None, fps=30):
     import os
     from tempfile import TemporaryDirectory
     from contextlib import closing
+    from .foreground import ForegroundMasks
 
     path = Path(path)
     duration = float(recipe.get("duration", 0))
@@ -125,21 +130,14 @@ def overlay_encoded(path, size, recipe, pictures, accent=None, fps=30):
     with (
         TemporaryDirectory(dir=path.parent) as folder,
         closing(SourceFrames(path, size, fps)) as refs,
+        ForegroundMasks() as foreground,
     ):
         src = Path(folder) / "prefix.mp4"
         out = Path(folder) / "finished.mp4"
-        model = None
-        if recipe["id"] in MASKED:
-            try:
-                from rembg import new_session, remove
-
-                model = new_session("u2net_human_seg")
-            except (ImportError, OSError, RuntimeError):
-                pass
         now = {}
 
         def mask(t):
-            return remove(now["frame"], session=model, only_mask=True) if model else None
+            return foreground.read(now["frame"])
 
         opener = OpeningRenderer(recipe, size, refs, mask, pictures, accent)
         base = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-threads", "1"]

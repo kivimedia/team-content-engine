@@ -67,6 +67,7 @@ class Format:
     real: tuple[Example, ...] = field(default_factory=tuple)  # hand-picked, first one plays on the card
     asset_mode: str = "native"
     source_credit: str = ""
+    approved_lines: tuple[tuple[str, str], ...] = ()
 
     @property
     def beats(self) -> tuple[Step, ...]:
