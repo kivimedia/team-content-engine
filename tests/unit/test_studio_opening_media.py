@@ -92,6 +92,37 @@ def test_viewer_question_preserves_the_whole_shot_and_both_eyes(question):
     assert renderer.draw(shot, recipe["end_s"]).convert("RGB").tobytes() == shot.tobytes()
 
 
+def test_blind_comparison_keeps_both_edges_in_each_encoded_panel(tmp_path):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("ffmpeg unavailable")
+    shot = Image.new("RGB", SIZE, "#1f3655")
+    pen = ImageDraw.Draw(shot)
+    # A screenshot or subtitled frame can carry its only evidence at either edge.
+    pen.rectangle((1, 130, 19, 199), fill="#00ee00")
+    pen.rectangle((160, 130, 178, 199), fill="#ff00ff")
+    config = edit_open.recipe(catalog.BY_ID["blind-ab"], SHOTS, inputs=INPUTS)
+    renderer = OpeningRenderer(config, SIZE, lambda _: shot, None, {})
+    pair = renderer.draw(shot, .5).convert("RGB")
+    reveal = renderer.draw(shot, 2.1).convert("RGB")
+    encoded = tmp_path / "compare.mp4"
+    subprocess.run(
+        [ffmpeg, "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+         "-s", "180x320", "-r", "1", "-i", "-", "-c:v", "libx264",
+         "-threads", "1", "-pix_fmt", "yuv420p", str(encoded)],
+        input=pair.tobytes() + reveal.tobytes(), check=True, timeout=30,
+    )
+    raw = subprocess.check_output([ffmpeg, "-v", "error", "-i", str(encoded), "-threads", "1",
+                                   "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], timeout=30)
+    length = math.prod(SIZE) * 3
+    decoded_pair = Image.frombytes("RGB", SIZE, raw[:length])
+    decoded_reveal = Image.frombytes("RGB", SIZE, raw[length:])
+    for panel in (decoded_pair.crop((0, 0, 90, 320)), decoded_pair.crop((90, 0, 180, 320)), decoded_reveal):
+        colors = {rgb for _, rgb in panel.getcolors(maxcolors=math.prod(panel.size))}
+        assert any(g > 140 and r < 60 and b < 60 for r, g, b in colors), "left edge missing"
+        assert any(r > 150 and b > 150 and g < 75 for r, g, b in colors), "right edge missing"
+
+
 def test_word_behind_keeps_the_word_readable_on_a_closeup():
     from tce.production.creatorz.engine.creatorz_reel.opening import _text
 
