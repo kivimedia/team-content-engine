@@ -2287,12 +2287,20 @@
      been through it. There is no per-video review flag; this is the honest stand-in.
      TCE counts the same way (library.library_counts, COUNT_KINDS). */
   var COUNT_KINDS = ["editing", "unedited", "unreviewed"];
+  function beingEdited(i) {
+    return LIBRARY_LIVE.indexOf(i.status) >= 0
+      || (i.open_requests || 0) > 0
+      || !!(i.notes_made && ["thinking", "rendering"].indexOf(i.notes_made.state) >= 0);
+  }
   function countMatch(kind, i) {
     if (!kind) return true;
     if (i.archived) return false;
-    if (kind === "unedited") return !i.has_edit && LIBRARY_LIVE.indexOf(i.status) < 0;
-    // 20-Oct (T-14299): recorded, the edit is being made right now.
-    if (kind === "editing") return !i.has_edit && LIBRARY_LIVE.indexOf(i.status) >= 0;
+    // 20-Oct (T-14299): the edit is being made right now. 30-Nov: with or without an edit
+    // already, so a video turned to Creatorz, edited again, with a note he sent, or having
+    // his notes made moves here from "unreviewed" while it is made, and back when done.
+    if (kind === "editing") return beingEdited(i);
+    if (beingEdited(i)) return false;
+    if (kind === "unedited") return !i.has_edit;
     var pubs = i.publishing || [];
     return !!i.has_edit && !pubs.some(function (p) {
       return p.status === "posted" || p.status === "scheduled" || p.status === "posting";
