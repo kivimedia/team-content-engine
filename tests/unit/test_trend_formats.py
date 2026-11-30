@@ -485,11 +485,11 @@ IDEA = {
 }
 
 
-def test_the_idea_writer_reads_pillars_and_topics_and_is_batch_work(monkeypatch):
+def test_the_idea_writer_reads_pillars_and_topics_and_runs_while_make_waits(monkeypatch):
     from tce.llm import queue
     from tce.hooks import trend_idea
 
-    assert trend_idea.JOB_TYPE not in queue.INTERACTIVE_JOB_TYPES  # nobody waits on it
+    assert queue.job_lane(trend_idea.JOB_TYPE) == "interactive"
     prompt = trend_idea.build_prompt(GBB, ["Build", "Coaching"], ["How to price a package"])
     assert "Good, better, best" in prompt and "- Coaching" in prompt and "- How to price a package" in prompt
     assert all(f'"step": "{s.id}"' in prompt for s in GBB.steps)

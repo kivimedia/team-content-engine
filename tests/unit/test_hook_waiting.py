@@ -110,7 +110,7 @@ def _in_process_page(pw, client):
 
 
 def test_the_hooks_page_shows_them_read_only_on_a_phone(store, tmp_path, monkeypatch):  # noqa: F811
-    from playwright.sync_api import sync_playwright
+    sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
 
     from tce.api import dashboard
     from tests.unit.test_hook_library import _client

@@ -51,3 +51,23 @@ jobs:
           TCE_DATABASE_URL: postgresql+asyncpg://tce:tce@localhost:5432/tce_ci
           TCE_ANTHROPIC_API_KEY: sk-ant-test-placeholder
         run: pytest tests/ -v --tb=short
+
+  studio-media:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install studio test tools
+        run: |
+          pip install -e ".[dev]" playwright
+          python -m playwright install --with-deps chromium
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update && sudo apt-get install -y ffmpeg; fi
+      - name: Run the creator journey and decode the studio exports
+        env:
+          TCE_STUDIO_RENDER_PROOF: "1"
+        run: |
+          pytest -q --tb=short tests/unit/test_make_video_journey.py tests/unit/test_creator_studio_pilot.py \
+            tests/unit/test_hook_waiting.py tests/unit/test_studio_research_phone.py \
+            tests/unit/test_studio_opening_media.py tests/unit/test_studio_export_media.py tests/unit/test_studio_preview_audio.py

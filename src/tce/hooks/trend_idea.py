@@ -33,7 +33,7 @@ from tce.llm import LLMRequest
 
 logger = structlog.get_logger()
 
-JOB_TYPE = "trend_idea"  # batch lane: nobody waits on it, he hears it on his next call
+JOB_TYPE = "trend_idea"  # Make waits for the requested recording plan.
 AGENT = "trend_idea_writer"
 PROMPT_VERSION = "trend_idea.v2"
 TOPICS_READ = 40

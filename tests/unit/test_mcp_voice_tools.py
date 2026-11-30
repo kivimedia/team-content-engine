@@ -171,6 +171,7 @@ def test_the_voice_family_registers_every_tool():
     assert out["names"] == sorted(
         [
             "tce_week",
+            "tce_trend_action",
             "tce_topic",
             "tce_edit",
             "tce_decide",
@@ -3700,12 +3701,21 @@ def test_a_client_seat_on_the_box_gets_its_tools_and_contexts_and_keeps_its_logi
     assert "[voice-seat tce-connie] tools 1 -> " in proc.stdout
 
 
-def test_connies_seat_has_every_tool_the_owners_has_in_her_words():
+STUDIO_ACTION = "mcp__tce__tce_trend_action"
+
+
+def test_only_the_owner_seat_grants_the_studio_action():
+    for path in SEAT_FILE.parent.glob("tce*.json"):
+        tools = json.loads(path.read_text(encoding="utf-8"))["allowedTools"]
+        assert (STUDIO_ACTION in tools) == (path == SEAT_FILE), path.name
+
+
+def test_connies_seat_has_the_shared_tools_in_her_words():
     """Every Talk feature works for her (Ziv, 29-Oct): the same tools as the tce seat, and
     nothing in her seat speaks of a "he" or of Ziv."""
     owner = json.loads(SEAT_FILE.read_text(encoding="utf-8"))
     connie = json.loads(CLIENT_SEAT_FILE.read_text(encoding="utf-8"))
-    assert connie["allowedTools"] == owner["allowedTools"]
+    assert connie["allowedTools"] == [t for t in owner["allowedTools"] if t != STUDIO_ACTION]
     assert set(connie["contexts"]) == set(owner["contexts"]) and "week" in connie["contexts"]
     assert all(len(text) <= 2000 for text in connie["contexts"].values())
     he = re.compile(r"\b(he|his|him|Ziv)\b")
@@ -3720,12 +3730,12 @@ CLIENT_SEATS = {"tce-connie": "Connie", "tce-matan": "Matan", "tce-brant": "Bran
 
 
 @pytest.mark.parametrize(("seat_id", "person"), sorted(CLIENT_SEATS.items()))
-def test_every_client_seat_has_the_owners_tools_and_its_own_brief(seat_id, person):
+def test_every_client_seat_has_shared_tools_and_its_own_brief(seat_id, person):
     """Ziv, 29-Oct: "everyone that got TCE from me need the talk to feature". Each client
-    login's seat holds every tool the owner's does, and its brief is about that person."""
+    login's seat holds the shared tools, and its brief is about that person."""
     owner = json.loads(SEAT_FILE.read_text(encoding="utf-8"))
     seat = json.loads(SEAT_FILE.with_name(f"{seat_id}.json").read_text(encoding="utf-8"))
-    assert seat["allowedTools"] == owner["allowedTools"]
+    assert seat["allowedTools"] == [t for t in owner["allowedTools"] if t != STUDIO_ACTION]
     assert set(seat["contexts"]) == set(owner["contexts"])
     assert all(len(text) <= 2000 for text in seat["contexts"].values())
     brief = SEAT_FILE.with_name(f"{seat_id}-brief.md").read_text(encoding="utf-8")

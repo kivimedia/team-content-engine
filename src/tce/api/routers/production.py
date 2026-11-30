@@ -1128,8 +1128,9 @@ async def _compute_plan(
         ]
     from tce.hooks import edit_open
     snapshot = edit_open.frozen(row)
-    if snapshot is None and edit_open.hook_on(ws, row.candidate_id) is not None:
-        snapshot = edit_open.binding(ws, row.candidate_id, row.packet_id)
+    candidate_id = getattr(row, "candidate_id", None)
+    if snapshot is None and candidate_id is not None and edit_open.hook_on(ws, candidate_id) is not None:
+        snapshot = edit_open.binding(ws, candidate_id, getattr(row, "packet_id", None))
     if snapshot is not None and snapshot.get("hook_id"):
         plan["studio_opening"] = snapshot
         # Preserve explicit opening choices on a phrase-level transcript or a freshly computed cut.
