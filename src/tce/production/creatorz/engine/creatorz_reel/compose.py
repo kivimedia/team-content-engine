@@ -99,15 +99,22 @@ def _source_credit_image(credit):
     return band
 
 
+def _reaction_inset_widths(width):
+    inset_width, border = round(width * 0.28), max(2, width // 300)
+    left = width - inset_width - 2 * border - width // 18
+    return left, inset_width, border
+
+
 def _reaction_cutaway(frame, creator_frame, credit):
     """Keep the creator visible over the cleared source and stamp its credit into the actual pixels."""
     from PIL import Image, ImageOps
 
     width, height = frame.size
-    inset_size = (round(width * 0.28), round(height * 0.25))
+    left, inset_width, border = _reaction_inset_widths(width)
+    inset_size = (inset_width, round(height * 0.25))
     inset = ImageOps.fit(creator_frame.convert('RGB'), inset_size, method=Image.Resampling.LANCZOS)
-    inset = ImageOps.expand(inset, border=max(2, width // 300), fill='white').convert('RGBA')
-    frame.alpha_composite(inset, (width - inset.width - width // 18, height - inset.height - height // 7))
+    inset = ImageOps.expand(inset, border=border, fill='white').convert('RGBA')
+    frame.alpha_composite(inset, (left, height - inset.height - height // 7))
     frame.alpha_composite(credit, (width // 18, height // 12))
     return frame
 
@@ -270,13 +277,27 @@ def run(plan, stills=None):
     caps = spec['captions']
     cap_cache = {}
 
-    def cap_img(txt):
-        if txt not in cap_cache:
-            cap_cache[txt] = draw.caption(txt)
-        return cap_cache[txt]
+    def cap_img(txt, max_width=800):
+        key = (txt, max_width)
+        if key not in cap_cache:
+            cap_cache[key] = draw.caption(txt, max_width)
+        return cap_cache[key]
 
     def cap_line(t):
         return next((y for a, b, y in spec['cap_lines'] if a <= t < b), layout.CAP_Y)
+
+    def paint_caption(frame, t, scene):
+        spoken = next((c for c in caps if c['t0'] <= t < c['t1']), None)
+        if spoken is None:
+            return
+        cx, max_width = W / 2, 800
+        if scene and scene.get('source_credit_img') is not None:
+            # The creator occupies the right side of this cutaway. Keep even a long
+            # caption readable in its own column, clear of the inset and its border.
+            inset_left = _reaction_inset_widths(W)[0]
+            cx, max_width = inset_left / 2, inset_left - 2 * layout.SIDE_SAFE
+        ci = cap_img(spoken['text'], max_width)
+        frame.alpha_composite(ci, (int(cx - ci.width / 2), int(cap_line(t) - ci.height / 2)))
 
     def scene_at(t):
         return next((it for it in items if it['layer'] == 'scene' and any(a <= t < b for a, b in it['windows'])), None)
@@ -448,10 +469,7 @@ def run(plan, stills=None):
                     for img, cx, cy, e0, en in parts(it, t):
                         place(frame, img, cx, cy, t, e0, en)
         if scene or not hidden(t):                     # over a scene the captions always run: nothing else is saying the words
-            c = next((c for c in caps if c['t0'] <= t < c['t1']), None)
-            if c:
-                ci = cap_img(c['text'])
-                frame.alpha_composite(ci, (int(W / 2 - ci.width / 2), int(cap_line(t) - ci.height / 2)))
+            paint_caption(frame, t, scene)
         for ft in spec['flashes']:
             k = int(round((t - ft) * fps))
             if 0 <= k < 3:
@@ -459,8 +477,11 @@ def run(plan, stills=None):
         if opener.id and t < opener.plan.get('end_s',0):
             # Apply to the actual take so an unrelated auto-generated cutaway cannot hide the opening.
             prior = opener.frames
-            overlay = opener.draw(base, t)
-            if opener.frames > prior:
+            # Fit the fully composed picture under the question so that later format
+            # labels and speech captions cannot land on top of its reserved strip.
+            question = opener.id == "comment-answer" and opener.plan.get("state") == "ready"
+            overlay = base.copy() if question else opener.draw(base, t)
+            if question or opener.frames > prior:
                 frame = overlay
                 if scene and scene.get('source_credit_img') is not None:
                     frame = _reaction_cutaway(scene_frame(scene, t), overlay, scene['source_credit_img'])
@@ -471,10 +492,9 @@ def run(plan, stills=None):
                     for img, cx, cy, e0, en in parts(it, t):
                         place(frame, img, cx, cy, t, e0, en)
                 if not active_labels and opener.id not in {'hands-sound-first', 'word-by-word', 'proof-pop'}:
-                    spoken = next((c for c in caps if c['t0'] <= t < c['t1']), None)
-                    if spoken:
-                        ci = cap_img(spoken['text'])
-                        frame.alpha_composite(ci, (int(W / 2 - ci.width / 2), int(cap_line(t) - ci.height / 2)))
+                    paint_caption(frame, t, scene)
+                if question:
+                    frame = opener.draw(frame, t)
         if want is not None:
             frame.convert('RGB').save(os.path.join(work, 'stills', f't{fi / fps:06.2f}.png'))
             continue

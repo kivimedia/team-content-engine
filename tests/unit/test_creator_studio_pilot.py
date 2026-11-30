@@ -28,6 +28,22 @@ def test_scoped_pilot_preview_uses_a_neutral_demo(monkeypatch):
     assert clip.path.is_file()
 
 
+async def test_each_format_and_practice_clip_have_playable_packaged_assets():
+    import pytest
+    from fastapi import HTTPException
+
+    pilot = uuid.uuid4()
+    sample = await hooks.practice_clip(ws=pilot)
+    assert sample.path.is_file() and sample.media_type == "video/mp4"
+    for slug in hooks.formats.BY_ID:
+        response = await hooks.format_studio_example(slug, ws=pilot)
+        assert response.media_type == "video/mp4"
+        assert response.path.read_bytes()[4:8] == b"ftyp", slug
+    with pytest.raises(HTTPException) as error:
+        await hooks.format_studio_example("unknown", ws=pilot)
+    assert error.value.status_code == 404
+
+
 async def test_kept_export_is_identical_and_survives_replacement(tmp_path, monkeypatch):
     from types import SimpleNamespace
 

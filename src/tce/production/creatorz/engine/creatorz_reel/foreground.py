@@ -57,7 +57,9 @@ class ForegroundMasks:
                         str(self.size[0]),
                         str(self.size[1]),
                     ],
-                    env={**os.environ, "OMP_NUM_THREADS": "2"},
+                    # Only the ONNX silhouette is used here. Compiling rembg's
+                    # unused alpha-matting routines delays the first frame.
+                    env={**os.environ, "OMP_NUM_THREADS": "2", "NUMBA_DISABLE_JIT": "1"},
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,

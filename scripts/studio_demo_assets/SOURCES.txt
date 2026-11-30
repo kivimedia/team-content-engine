@@ -1,0 +1,7 @@
+The photo-motion sample uses original AI-generated pinwheel artwork made for TCE. The animation separates the paper wheel and the shaft of the same still image. Its narration is synthetic speech. The stored word cues follow that narration on the final edited timeline.
+
+The sound design uses an edited excerpt of Paper Flutter .wav by mickdow (2015), released under Creative Commons Zero (CC0).
+https://freesound.org/people/mickdow/sounds/320913/
+https://creativecommons.org/publicdomain/zero/1.0/
+
+The twelve format examples in src/tce/hooks/studio_demos/formats use original AI-generated ceramic images and synthetic narration or a locally generated rhythm. Eleven use the TCE Creatorz format compositor with supplied word timings. Beat montage uses the original 120 BPM cutter. The source in the reaction example is an owned studio image.

@@ -69,5 +69,5 @@ jobs:
           TCE_STUDIO_RENDER_PROOF: "1"
         run: |
           pytest -q --tb=short tests/unit/test_make_video_journey.py tests/unit/test_creator_studio_pilot.py \
-            tests/unit/test_hook_waiting.py tests/unit/test_studio_research_phone.py \
+            tests/unit/test_hook_waiting.py tests/unit/test_studio_catalog_picker.py tests/unit/test_studio_research_phone.py \
             tests/unit/test_studio_opening_media.py tests/unit/test_studio_export_media.py tests/unit/test_studio_preview_audio.py

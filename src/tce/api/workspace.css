@@ -92,6 +92,15 @@ textarea:focus-visible, select:focus-visible, [tabindex]:focus-visible {
 main { width: min(100%, 860px); margin: 0 auto; }
 .page { padding: 16px 16px 20px; }
 .page-head { margin: 0 0 12px; }
+.studio-film video { display: block; margin: .5rem 0; max-width: 100%; width: auto; max-height: 320px; background: var(--ink); }
+.studio-picker {
+  display: block; width: fit-content; max-width: 100%; min-height: 44px;
+  padding: 6px 10px; margin: 3px 0; color: var(--ink); background: var(--white);
+  border: 1px solid var(--line); border-radius: 10px; font-weight: 600;
+}
+[data-hook-card], [data-trend-card] { scroll-margin-top: calc(76px + env(safe-area-inset-top)); }
+[data-hook-card]:focus-visible, [data-trend-card]:focus-visible { outline: 2px solid currentColor; }
+
 .kicker { color: var(--moss); font-weight: 800; margin: 0 0 4px; font-size: .86rem; }
 /* The topbar already names the page, so on a phone this is the second time he
    reads the word "Topics". It stays (it is the anchor when he scrolls back up)

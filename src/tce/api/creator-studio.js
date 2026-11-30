@@ -121,6 +121,7 @@
     if (ctx.candidate && !ctx.mode) return '';
     const esc = ctx.env.esc;
     let inner = '<div class="actions">' + button('clip-mode','I have a clip',ctx.mode==='clip') + button('film-mode','Help me film',ctx.mode!=='clip') + '</div>';
+    if (!ctx.candidate && !ctx.format && !ctx.mode) inner += button('practice','Try a practice clip',false);
     if (ctx.mode === 'clip') {
       if (ctx.clips.length) inner += '<label>From my library<select data-existing>' + opt(esc,'','Choose a recording',!ctx.upload) +
         ctx.clips.map(c=>opt(esc,c.id,c.title + ' · ' + c.filename,c.id===ctx.upload)).join('') + '</select></label>';
@@ -144,7 +145,7 @@
     const spoken=ctx.brief?.first_line ? '<p><b>Your first line</b><br>'+esc(ctx.brief.first_line)+'</p>' : '';
     const select = '<label>Opening<select data-opening-select>' +
       hooks.map(h=>opt(esc,h.id,h.name,h.id === hook.id)).join('') + '</select></label>';
-    const previewUrl = ctx.env.prefix + '/api/v1/hooks/' + enc(hook.id) + (window.TCE_SCOPED ? '/demo':'/preview');
+    const previewUrl = ctx.env.prefix + '/api/v1/hooks/' + enc(hook.id) + (window.TCE_SCOPED ? '/demo':'/preview')+'?v=pinwheel1';
     const fields = (recipeFields[hook.id] || []).map(f=>fieldHtml(ctx,f)).join('') + '<details><summary>Adjust the opening words</summary>' + fieldHtml(ctx,['title','On-screen title','text']) + fieldHtml(ctx,['keyword','Emphasize this spoken word','text']) + '</details>';
     let inner = select + '<div class="studio-recipe"><video controls playsinline muted preload="metadata" src="' + esc(previewUrl) +
       '"></video><div><p>' + esc(hook.what) + '</p><strong>Film this</strong><p>' + esc(hook.record) + '</p></div></div>';
@@ -338,8 +339,17 @@
         const draft=await post('/hooks/formats/'+enc(ctx.format)+'/make-video',{idea_at:idea.at,idea_version:idea.generation||idea.at,episode:ctx.episode,lines:getValues(root,'[data-shot]'),confirmed:!!confirm?.checked,source_ids:idea.source_ids||[],asset_mode:root.querySelector('[data-asset]')?.value||'native',source_credit:root.querySelector('[data-credit]')?.value||''});
         acceptDraft(ctx,draft);await details(ctx);paint(ctx);return;
       }
-      if(action==='make-draft'||action==='add-file'){
-        const file=root.querySelector('[data-file]')?.files[0];
+      if(action==='make-draft'||action==='add-file'||action==='practice'){
+        let file=root.querySelector('[data-file]')?.files[0];
+        if(action==='practice'){
+          setStatus(ctx,'Loading the pinwheel practice clip');
+          const response=await fetch(env.prefix+'/api/v1/hooks/studio/practice-clip');
+          if(!response.ok) throw Error('The practice clip could not load. Try again.');
+          file=new File([await response.blob()],'paper-pinwheel.mp4',{type:'video/mp4'});
+          ctx.topic='What makes a paper pinwheel spin?';
+          ctx.hookId=ctx.hookId||'comment-answer';
+          if(ctx.hookId==='comment-answer') ctx.inputs={comment:'What makes this pinwheel spin?'};
+        }
         if(action==='add-file'&&!file)throw Error('Choose a file or select a recording from your library.');
         const topic=(root.querySelector('[data-topic]')?.value||ctx.topic||file?.name||'').trim();
         if(!topic&&!ctx.candidate)throw Error('Give the video a topic in your own words.');

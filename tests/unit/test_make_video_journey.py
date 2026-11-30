@@ -19,7 +19,7 @@ def test_make_upload_preview_reopen(studio, width, monkeypatch):
         return True
 
     monkeypatch.setattr(dashboard, "_workspace_enabled", workspace_enabled)
-    sample = Path(catalog.__file__).parent / "studio_demos" / "payoff-rewind.mp4"
+    sample = Path(catalog.__file__).parent / "studio_source" / "pinwheel.mp4"
     with playwright_api.sync_playwright() as playwright:
         kwargs = {"channel": "msedge"} if os.name == "nt" else {}
         browser = playwright.chromium.launch(headless=True, **kwargs)
@@ -33,15 +33,25 @@ def test_make_upload_preview_reopen(studio, width, monkeypatch):
                 page.wait_for_selector('[data-do="clip-mode"]', timeout=12000)
             except playwright_api.TimeoutError:
                 pytest.fail(f"Make did not load. {' '.join(page.locator('body').inner_text().split())[-1800:]} {problems}")
-            page.get_by_role("button", name="I have a clip").click()
-            page.locator("[data-file]").set_input_files(str(sample))
-            page.locator("[data-topic]").fill("My flower-arranging demonstration")
-            page.get_by_role("button", name="Use this clip").click()
+            question = "What makes this pinwheel spin?"
+            if width == 390:
+                topic = "How to make a paper pinwheel spin"
+                page.get_by_role("button", name="I have a clip").click()
+                page.locator("[data-file]").set_input_files(str(sample))
+                page.locator("[data-topic]").fill(topic)
+                page.get_by_role("button", name="Use this clip").click()
+            else:
+                topic = "What makes a paper pinwheel spin?"
+                page.get_by_role("button", name="Try a practice clip").click()
             select = page.locator("[data-opening-select]")
             select.wait_for()
-            assert page.get_by_text("My flower-arranging demonstration", exact=True).first.is_visible()
-            select.select_option("comment-answer")
-            page.locator('[name="comment"]').fill("How do you arrange these flowers?")
+            assert page.get_by_text(topic, exact=True).first.is_visible()
+            if width == 390:
+                select.select_option("comment-answer")
+                page.locator('[name="comment"]').fill(question)
+            else:
+                assert select.input_value() == "comment-answer"
+                assert page.locator('[name="comment"]').input_value() == question
             page.get_by_role("button", name="Preview on my clip").click()
             page.wait_for_selector("[data-audition] video", timeout=90000)
             page.wait_for_function("() => [...document.querySelectorAll('[data-audition] video')].every(v => v.readyState >= 1 && v.videoWidth > 0)")
@@ -64,7 +74,9 @@ def test_make_upload_preview_reopen(studio, width, monkeypatch):
             if folder := os.environ.get("TCE_STUDIO_PROOF_DIR"):
                 Path(folder).mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=str(Path(folder) / f"make-{width}.png"), full_page=True)
-                (Path(folder) / "comment-answer.mp4").write_bytes(artifact.body())
+                (Path(folder) / f"comment-answer-{width}.mp4").write_bytes(artifact.body())
+                if width == 1280:
+                    (Path(folder) / "comment-answer.mp4").write_bytes(artifact.body())
             page.reload()
             page.wait_for_selector("[data-opening-select]")
             assert page.locator("[data-opening-select]").input_value() == "comment-answer"

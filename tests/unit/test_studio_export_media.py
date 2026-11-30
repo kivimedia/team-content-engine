@@ -66,7 +66,7 @@ async def test_montage_cuts_real_colour_changes_and_outputs_timed_sound(tmp_path
     ("progress-series", "Day two. Progress is visible. Next a smaller fold.", "native"),
     ("blind-comparison", "A first fold. B second fold. Reveal the winner.", "native"),
     ("beat-montage", "Before this fold. Change the corner. After the turn.", "native"),
-    ("sourced-reaction", "Source shows one event. Take a closer look.", "owned"),
+    ("sourced-reaction", "Source. Here is our own glaze test. Take a closer look.", "owned"),
     ("sourced-reaction", "Source shows one event. Take a closer look.", "native"),
 ])
 @pytest.mark.asyncio
@@ -110,6 +110,10 @@ async def test_export_draws_dynamic_labels_and_only_authorized_source(tmp_path, 
             assert "credit applied" in written["opening"]
             assert (sample[80:145, 20:145, 0] > 165).mean() > 0.8, "source image missing"
             assert (sample[206:259, 132:158, 2] - sample[206:259, 132:158, 0] > 100).mean() > 0.6, "creator inset missing"
+            # On this frame the recording underneath the caption is uniformly blue.
+            # The top inside edge of the inset used to show white caption letters.
+            assert (sample[197:207, 120:164, :].min(axis=2) > 150).sum() <= 2, "caption covered the creator inset"
+            assert (sample[192:205, 9:110, :].min(axis=2) > 150).sum() > 20, "caption missing beside the creator"
             assert (sample[25:53, 8:149, :].max(axis=2) < 90).sum() > 35, "source credit band missing"
         else:
             assert written["format_receipt"]["state"] == "native_finish"

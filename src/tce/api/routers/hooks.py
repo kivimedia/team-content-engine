@@ -230,6 +230,10 @@ async def _page(ws: uuid.UUID, week: str, lineup: dict[str, Any]) -> dict[str, A
     from tce.editorial.spoken_hooks import SPOKEN_HOOKS
     data["spoken_hooks"] = [{"id":h.id, "name":h.name, "template":h.template, "example":h.example} for h in SPOKEN_HOOKS]
     data["formats"] = await format_library.page(ws, week, library.week_videos(lineup))
+    for card in data["formats"]:
+        name = card["id"]
+        if name in formats.BY_ID and (_DEMO_ROOT / "formats" / f"{name}.mp4").is_file():
+            card["studio_example_url"] = f"hooks/formats/{name}/studio-example"
     data["big_ideas"] = trend_idea.ready_ideas(ws)  # T-26074: the trends he said yes to, with TCE's idea
     return data
 
@@ -409,11 +413,32 @@ async def get_preview(
     return FileResponse(hook.preview, media_type="video/mp4", headers={"Cache-Control": "private, no-store", "Vary": "Authorization, X-TCE-Editor-Key"})
 
 
+_DEMO_ROOT = Path(__file__).resolve().parents[2] / "hooks" / "studio_demos"
+
+
+@router.get("/studio/practice-clip")
+async def practice_clip(ws: uuid.UUID = Depends(require_owner)) -> FileResponse:
+    return FileResponse(
+        _DEMO_ROOT.parent / "studio_source" / "pinwheel.mp4",
+        media_type="video/mp4", headers={"Cache-Control": "private, max-age=86400"},
+    )
+
+
+@router.get("/formats/{format_id}/studio-example")
+async def format_studio_example(format_id: str, ws: uuid.UUID = Depends(require_owner)) -> FileResponse:
+    if format_id not in formats.BY_ID:
+        raise HTTPException(status_code=404, detail="Unknown format")
+    path = _DEMO_ROOT / "formats" / f"{format_id}.mp4"
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="No studio example for this format")
+    return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "private, max-age=86400"})
+
+
 @router.get("/{hook_id}/demo")
 async def studio_demo(hook_id: str, ws: uuid.UUID = Depends(require_owner)) -> FileResponse:
     if hook_id not in BY_ID:
         raise HTTPException(status_code=404, detail="Unknown opening")
-    path = Path(__file__).resolve().parents[2] / "hooks" / "studio_demos" / f"{hook_id}.mp4"
+    path = _DEMO_ROOT / f"{hook_id}.mp4"
     if not path.is_file():
         raise HTTPException(status_code=404, detail="No sample for that opening")
     return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "private, max-age=86400"})
