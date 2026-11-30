@@ -231,12 +231,13 @@ async def _page(
 ) -> dict[str, Any]:
     """The studio's whole read: the hook library and, beside it, the trend formats (T-25834)."""
     data = await library.library(ws, week, lineup, _preview_url)
+    data["formats"] = await format_library.page(ws, week, library.week_videos(lineup))
     if owner_proofs.allowed(ws, scoped_editor_workspace(editor_key)):
         await owner_proofs.attach(ws, data["hooks"])
+        await owner_proofs.attach(ws, data["formats"], is_format=True)
         data["proved"] = sum(row["has_example_footage"] for row in data["hooks"])
     from tce.editorial.spoken_hooks import SPOKEN_HOOKS
     data["spoken_hooks"] = [{"id":h.id, "name":h.name, "template":h.template, "example":h.example} for h in SPOKEN_HOOKS]
-    data["formats"] = await format_library.page(ws, week, library.week_videos(lineup))
     for card in data["formats"]:
         name = card["id"]
         if name in formats.BY_ID and (_DEMO_ROOT / "formats" / f"{name}.mp4").is_file():
@@ -451,11 +452,25 @@ async def owner_proof_video(
     hook_id: str, version: str, variant: str, ws: uuid.UUID = Depends(require_owner),
     editor_key: EditorKey = None,
 ) -> FileResponse:
+    return await _owner_proof_video(ws, editor_key, hook_id, version, variant, is_format=False)
+
+
+@router.get("/formats/{format_id}/owner-proof/{version}/{variant}")
+async def format_owner_proof_video(
+    format_id: str, version: str, variant: str, ws: uuid.UUID = Depends(require_owner),
+    editor_key: EditorKey = None,
+) -> FileResponse:
+    return await _owner_proof_video(ws, editor_key, format_id, version, variant, is_format=True)
+
+
+async def _owner_proof_video(
+    ws: uuid.UUID, editor_key: str | None, item_id: str, version: str, variant: str, *, is_format: bool,
+) -> FileResponse:
     if owner_proofs.allowed(ws, scoped_editor_workspace(editor_key)) and variant in ("source", "edited"):
-        proof = await owner_proofs.read(ws, hook_id)
+        proof = await owner_proofs.read(ws, item_id, is_format=is_format)
         if proof and proof.version == version:
             return _private_video(proof.folder / f"{variant}.mp4")
-    raise HTTPException(404, "Opening example unavailable")
+    raise HTTPException(404, "Studio example unavailable")
 
 
 _DEMO_ROOT = Path(__file__).resolve().parents[2] / "hooks" / "studio_demos"
