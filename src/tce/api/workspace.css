@@ -606,6 +606,29 @@ body[data-reader="largest"] .msg .bubble { font-size: 1.3rem; }
 }
 .count-tile strong { font-size: 1.5rem; margin-inline-end: 6px; }
 .count-tile[aria-pressed="true"] { background: var(--ink); color: var(--white); }
+/* 1-Dec (QC call): the four steps, left to right, an arrow between each. Wraps to two
+   rows on a narrow phone, still in reading order. */
+.pipeline { list-style: none; margin: 0; flex-wrap: wrap; align-items: stretch; }
+.pipeline li { display: flex; align-items: center; gap: 6px; flex: 1 1 0; min-width: 130px; }
+.pipeline .count-tile { display: flex; flex-direction: column; align-items: flex-start; justify-content: center;
+  padding: 8px 12px; text-align: start; line-height: 1.2; }
+.pipeline .count-tile strong { margin: 0; }
+.pipeline .count-tile.stage-published { border-color: #1f7a4d; }
+.pipeline .count-tile.stage-published[aria-pressed="true"] { background: #1f7a4d; }
+.pipeline-arrow { font-weight: 700; color: var(--ink); flex: none; }
+[dir="rtl"] .pipeline-arrow { transform: scaleX(-1); }
+/* 1-Dec: Download, Record it again, Archive as icons; the rest behind the more menu. */
+.card-icons { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px;
+  border: 1.5px solid #b9b2a3; border-radius: 12px; background: var(--white); color: var(--ink);
+  cursor: pointer; list-style: none; text-decoration: none; }
+.icon-btn:hover, .icon-btn:focus-visible { border-color: var(--ink); }
+.card-more { position: relative; }
+.card-more > summary::-webkit-details-marker { display: none; }
+.card-more-menu { position: absolute; inset-inline-end: 0; top: calc(100% + 6px); z-index: 5; display: flex;
+  flex-direction: column; gap: 6px; min-width: 220px; padding: 8px; border: 1.5px solid #b9b2a3;
+  border-radius: 12px; background: var(--white); box-shadow: 0 6px 18px rgba(0, 0, 0, .12); }
+.card-more-menu .btn { width: 100%; justify-content: flex-start; }
 .pub-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 8px; }
 .pub-platform[hidden] { display: none; }
 .pub-preview { margin: 6px 0; color: var(--ink); }
