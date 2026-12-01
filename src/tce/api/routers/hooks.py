@@ -36,7 +36,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from fastapi.responses import FileResponse, Response
@@ -46,8 +46,10 @@ from tce.api.private_access import require_private_workspace, scoped_editor_work
 from tce.api.routers.editorial import get_editorial_sessionmaker
 from tce.editorial import lineup as lineup_service
 from tce.editorial.common import open_session
-from tce.hooks import ai_match, format_library, format_script, formats, library, script_fit, trend_idea, trending
+from tce.hooks import ai_match, format_library, format_script, formats, library, owner_proofs, script_fit, trend_idea, trending
 from tce.hooks.catalog import BY_ID
+
+EditorKey = Annotated[str | None, Header(alias="X-TCE-Editor-Key")]
 
 router = APIRouter(prefix="/hooks", tags=["hooks"])
 
@@ -224,12 +226,18 @@ def _preview_url(hook_id: str) -> str:
     return f"hooks/{hook_id}/preview"
 
 
-async def _page(ws: uuid.UUID, week: str, lineup: dict[str, Any]) -> dict[str, Any]:
+async def _page(
+    ws: uuid.UUID, week: str, lineup: dict[str, Any], editor_key: str | None = None,
+) -> dict[str, Any]:
     """The studio's whole read: the hook library and, beside it, the trend formats (T-25834)."""
     data = await library.library(ws, week, lineup, _preview_url)
+    data["formats"] = await format_library.page(ws, week, library.week_videos(lineup))
+    if owner_proofs.allowed(ws, scoped_editor_workspace(editor_key)):
+        await owner_proofs.attach(ws, data["hooks"])
+        await owner_proofs.attach(ws, data["formats"], is_format=True)
+        data["proved"] = sum(row["has_example_footage"] for row in data["hooks"])
     from tce.editorial.spoken_hooks import SPOKEN_HOOKS
     data["spoken_hooks"] = [{"id":h.id, "name":h.name, "template":h.template, "example":h.example} for h in SPOKEN_HOOKS]
-    data["formats"] = await format_library.page(ws, week, library.week_videos(lineup))
     for card in data["formats"]:
         name = card["id"]
         if name in formats.BY_ID and (_DEMO_ROOT / "formats" / f"{name}.mp4").is_file():
@@ -240,15 +248,19 @@ async def _page(ws: uuid.UUID, week: str, lineup: dict[str, Any]) -> dict[str, A
 
 @router.get("")
 async def get_library(
-    ws: uuid.UUID = Depends(require_owner), sm: Any = Depends(get_editorial_sessionmaker)
+    response: Response, ws: uuid.UUID = Depends(require_owner), sm: Any = Depends(get_editorial_sessionmaker),
+    editor_key: EditorKey = None,
 ) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Vary"] = "Authorization, X-TCE-Editor-Key, X-Workspace-Id"
     lineup = await _lineup(sm, ws)
-    return await _page(ws, _week_key(), lineup)
+    return await _page(ws, _week_key(), lineup, editor_key)
 
 
 @router.post("/style")
 async def set_style(
-    body: StyleRequest, ws: uuid.UUID = Depends(require_owner), sm: Any = Depends(get_editorial_sessionmaker)
+    body: StyleRequest, ws: uuid.UUID = Depends(require_owner), sm: Any = Depends(get_editorial_sessionmaker),
+    editor_key: EditorKey = None,
 ) -> dict[str, Any]:
     """His color for every hook and headline in the Creatorz edit (T-25711)."""
     try:
@@ -256,7 +268,7 @@ async def set_style(
     except library.HookError as error:
         raise _http(error) from None
     lineup = await _lineup(sm, ws)
-    return await _page(ws, _week_key(), lineup)
+    return await _page(ws, _week_key(), lineup, editor_key)
 
 
 @router.get("/trending")
@@ -281,6 +293,7 @@ async def pick_format(
     background: BackgroundTasks,
     ws: uuid.UUID = Depends(require_owner),
     sm: Any = Depends(get_editorial_sessionmaker),
+    editor_key: EditorKey = None,
 ) -> dict[str, Any]:
     lineup = await _lineup(sm, ws)
     week = _week_key()
@@ -290,7 +303,7 @@ async def pick_format(
         raise _http(error) from None
     if entry.get("candidate_id"):
         await _write_format_script(background, sm, ws, week, format_id, entry["candidate_id"], lineup)
-    return await _page(ws, week, lineup)
+    return await _page(ws, week, lineup, editor_key)
 
 
 async def _write_format_script(
@@ -310,14 +323,15 @@ async def _write_format_script(
 
 @router.delete("/formats/{format_id}/pick")
 async def unpick_format(
-    format_id: str, ws: uuid.UUID = Depends(require_owner), sm: Any = Depends(get_editorial_sessionmaker)
+    format_id: str, ws: uuid.UUID = Depends(require_owner), sm: Any = Depends(get_editorial_sessionmaker),
+    editor_key: EditorKey = None,
 ) -> dict[str, Any]:
     try:
         await format_library.unpick(ws, _week_key(), format_id)
     except library.HookError as error:
         raise _http(error) from None
     lineup = await _lineup(sm, ws)
-    return await _page(ws, _week_key(), lineup)
+    return await _page(ws, _week_key(), lineup, editor_key)
 
 
 @router.post("/formats/{format_id}/script")
@@ -327,6 +341,7 @@ async def format_script_action(
     background: BackgroundTasks,
     ws: uuid.UUID = Depends(require_owner),
     sm: Any = Depends(get_editorial_sessionmaker),
+    editor_key: EditorKey = None,
 ) -> dict[str, Any]:
     week = _week_key()
     lineup = await _lineup(sm, ws)
@@ -342,7 +357,7 @@ async def format_script_action(
             raise library.HookError("unknown_action", "That is not something the script can do.", status=400)
     except library.HookError as error:
         raise _http(error) from None
-    return await _page(ws, week, lineup)
+    return await _page(ws, week, lineup, editor_key)
 
 
 @router.post("/formats/{format_id}/decide")
@@ -352,6 +367,7 @@ async def decide_format(
     background: BackgroundTasks,
     ws: uuid.UUID = Depends(require_owner),
     sm: Any = Depends(get_editorial_sessionmaker),
+    editor_key: EditorKey = None,
 ) -> dict[str, Any]:
     """T-26074: the trend page's only choice. A yes puts the trend on his big ideas
     list and TCE works out how he would do it in the background, for his next talk;
@@ -366,7 +382,7 @@ async def decide_format(
             if run:
                 background.add_task(trend_idea.think, sm, ws, format_id, generation)
     lineup = await _lineup(sm, ws)
-    return await _page(ws, _week_key(), lineup)
+    return await _page(ws, _week_key(), lineup, editor_key)
 
 
 @router.get("/trend-ideas")
@@ -394,10 +410,15 @@ async def format_drawing(format_id: str, step_id: str, ws: uuid.UUID = Depends(r
 
 
 @router.get("/for/{candidate_id}")
-async def hooks_for_video(candidate_id: str, ws: uuid.UUID = Depends(require_owner)) -> dict[str, Any]:
+async def hooks_for_video(
+    candidate_id: str, ws: uuid.UUID = Depends(require_owner),
+    editor_key: EditorKey = None,
+) -> dict[str, Any]:
     hooks = library.for_video(ws, _week_key(), candidate_id)
     for hook in hooks:
         hook["preview_url"] = _preview_url(hook["id"])
+    if owner_proofs.allowed(ws, scoped_editor_workspace(editor_key)):
+        await owner_proofs.attach(ws, hooks)
     return {"candidate_id": candidate_id, "week_start": _week_key(), "hooks": hooks}
 
 
@@ -408,9 +429,48 @@ async def get_preview(
     hook = BY_ID.get(hook_id)
     if hook is None:
         raise HTTPException(status_code=404, detail="Unknown opening")
-    if scoped_editor_workspace(x_tce_editor_key) is not None or not hook.preview.is_file():
+    if not owner_proofs.allowed(ws, scoped_editor_workspace(x_tce_editor_key)):
         return await studio_demo(hook_id, ws)
-    return FileResponse(hook.preview, media_type="video/mp4", headers={"Cache-Control": "private, no-store", "Vary": "Authorization, X-TCE-Editor-Key"})
+    if hook_id in owner_proofs.HOOK_IDS:
+        proof = await owner_proofs.read(ws, hook_id)
+        if proof is None:
+            raise HTTPException(404, "An example from your footage is not available yet")
+        return _private_video(proof.folder / "edited.mp4")
+    if not hook.preview.is_file():
+        return await studio_demo(hook_id, ws)
+    return _private_video(hook.preview)
+
+
+def _private_video(path: Path) -> FileResponse:
+    return FileResponse(path, media_type="video/mp4", headers={
+        "Cache-Control": "private, no-store", "Vary": "Authorization, X-TCE-Editor-Key, X-Workspace-Id",
+    })
+
+
+@router.get("/{hook_id}/owner-proof/{version}/{variant}")
+async def owner_proof_video(
+    hook_id: str, version: str, variant: str, ws: uuid.UUID = Depends(require_owner),
+    editor_key: EditorKey = None,
+) -> FileResponse:
+    return await _owner_proof_video(ws, editor_key, hook_id, version, variant, is_format=False)
+
+
+@router.get("/formats/{format_id}/owner-proof/{version}/{variant}")
+async def format_owner_proof_video(
+    format_id: str, version: str, variant: str, ws: uuid.UUID = Depends(require_owner),
+    editor_key: EditorKey = None,
+) -> FileResponse:
+    return await _owner_proof_video(ws, editor_key, format_id, version, variant, is_format=True)
+
+
+async def _owner_proof_video(
+    ws: uuid.UUID, editor_key: str | None, item_id: str, version: str, variant: str, *, is_format: bool,
+) -> FileResponse:
+    if owner_proofs.allowed(ws, scoped_editor_workspace(editor_key)) and variant in ("source", "edited"):
+        proof = await owner_proofs.read(ws, item_id, is_format=is_format)
+        if proof and proof.version == version:
+            return _private_video(proof.folder / f"{variant}.mp4")
+    raise HTTPException(404, "Studio example unavailable")
 
 
 _DEMO_ROOT = Path(__file__).resolve().parents[2] / "hooks" / "studio_demos"
@@ -460,6 +520,7 @@ async def pick_hook(
     background: BackgroundTasks,
     ws: uuid.UUID = Depends(require_owner),
     sm: Any = Depends(get_editorial_sessionmaker),
+    editor_key: EditorKey = None,
 ) -> dict[str, Any]:
     lineup = await _lineup(sm, ws)
     week = _week_key()
@@ -475,15 +536,16 @@ async def pick_hook(
             background.add_task(ai_match.match_and_fit, sm, ws, week, hook_id, lineup)
         else:
             background.add_task(script_fit.fit_script, sm, ws, week, entry["candidate_id"], hook_id)
-    return await _page(ws, week, lineup)
+    return await _page(ws, week, lineup, editor_key)
 
 
 @router.delete("/{hook_id}/pick")
 async def unpick_hook(
-    hook_id: str, ws: uuid.UUID = Depends(require_owner), sm: Any = Depends(get_editorial_sessionmaker)
+    hook_id: str, ws: uuid.UUID = Depends(require_owner), sm: Any = Depends(get_editorial_sessionmaker),
+    editor_key: EditorKey = None,
 ) -> dict[str, Any]:
     if hook_id not in BY_ID:
         raise HTTPException(status_code=404, detail="That hook is not in the library")
     await library.unpick(ws, _week_key(), hook_id)
     lineup = await _lineup(sm, ws)
-    return await _page(ws, _week_key(), lineup)
+    return await _page(ws, _week_key(), lineup, editor_key)

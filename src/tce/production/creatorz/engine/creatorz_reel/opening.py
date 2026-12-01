@@ -6,6 +6,8 @@ import math
 import subprocess
 import textwrap
 
+from . import replay
+
 from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps, ImageStat
 
 MASKED = {"word-behind", "background-jump", "outline-behind-title"}
@@ -121,7 +123,7 @@ class SourceFrames:
         return Image.frombytes("RGB", self.size, data)
 
 
-def overlay_encoded(path, size, recipe, pictures, accent=None, fps=30):
+def overlay_encoded(path, size, recipe, pictures, accent=None, fps=30, replay_source_audio=False):
     """Apply the same pixels to a finished silent montage while preserving its original beat track."""
     import os
     from tempfile import TemporaryDirectory
@@ -214,6 +216,7 @@ def overlay_encoded(path, size, recipe, pictures, accent=None, fps=30):
             enc.stdin.close()
             dec.wait()
             enc.wait()
+            refs.close()
         if enc.returncode:
             raise RuntimeError("The opening could not be encoded.")
         receipt = opener.receipt()
@@ -238,6 +241,14 @@ def overlay_encoded(path, size, recipe, pictures, accent=None, fps=30):
             ]
         else:
             video = ["-map", "0:v", "-c:v", "copy"]
+        audio = ["-map", "1:a?", "-c:a", "copy"]
+        if recipe["id"] == "mistake-replay" and replay_source_audio:
+            audio_graph = replay.audio_filter(recipe, duration, [(0, duration)], "[1:a:0]")
+            if "-filter_complex" in video:
+                video[1] += ";" + audio_graph
+            else:
+                video = ["-filter_complex", audio_graph, *video]
+            audio = ["-map", "[replayvoice]", "-c:a", "aac", "-b:a", "256k"]
         subprocess.run(
             [
                 *base,
@@ -246,10 +257,7 @@ def overlay_encoded(path, size, recipe, pictures, accent=None, fps=30):
                 "-i",
                 str(path),
                 *video,
-                "-map",
-                "1:a?",
-                "-c:a",
-                "copy",
+                *audio,
                 "-movflags",
                 "+faststart",
                 str(out),
@@ -532,12 +540,28 @@ class OpeningRenderer:
             a, b = self._reference(p[ka], fixed=True), self._reference(p[kb], fixed=True)
             if a is None or b is None:
                 return frame
-            if t < min(1.75, p["end_s"] * 0.63):
+            comparing = t < min(1.75, p["end_s"] * 0.63)
+            if hid == "blind-ab":
+                winner = p.get("winner", "B")
+                panels = [(a, "A"), (b, "B")] if comparing else [(a if winner == "A" else b, winner)]
+                # A baked caption or the actual evidence may sit against either
+                # edge. Fit each full source frame and put its label outside it.
+                frame = Image.new("RGBA", self.size, "#171e22")
+                gap = max(1, round(w * 0.012))
+                header = max(1, round(w * 0.16))
+                width = max(1, (w - gap * (len(panels) + 1)) // len(panels))
+                for i, (view, label) in enumerate(panels):
+                    panel = ImageOps.contain(view, (width, max(1, h - header - gap * 2)), method=RESAMPLE)
+                    x = gap + i * (width + gap)
+                    top = max(0, (h - panel.height - header) // 2)
+                    _text(frame, label, (x + width / 2, top + header / 2), w * 0.085, self.accent)
+                    frame.paste(panel, (x + (width - panel.width) // 2, top + header))
+            elif comparing:
                 img = Image.new("RGBA", self.size)
                 for i, (view, label) in enumerate(
                     (
-                        (a, "Before" if hid == "split-screen" else "A"),
-                        (b, "After" if hid == "split-screen" else "B"),
+                        (a, "Before"),
+                        (b, "After"),
                     )
                 ):
                     box = (w // 2 if i == 0 else w - w // 2, h)
@@ -552,9 +576,8 @@ class OpeningRenderer:
                     )
                 frame = img
             else:
-                winner = p.get("winner", "B")
-                frame = (a if winner == "A" else b).copy()
-                self._card(frame, "After" if hid == "split-screen" else winner, 0.23)
+                frame = b.copy()
+                self._card(frame, "After", 0.23)
         elif hid == "comment-answer":
             frame = self._question_above_shot(frame)
         elif hid == "payoff-rewind":
@@ -566,19 +589,12 @@ class OpeningRenderer:
                 return base.convert("RGBA")
             self._card(frame, "Result" if t < 0.84 else "Rewind", 0.21)
         elif hid == "mistake-replay":
-            if t < 0.65:
-                pos = p["mistake_s"] + t
-            elif t < 1.10:
-                pos = p["mistake_s"] + 0.60
-            elif t < 1.70:
-                pos = p["mistake_s"] + t - 1.10
-            else:
-                pos = p["correction_s"] + t - 1.70
-            frame = self._reference(pos)
+            pos = replay.source_time(p, t)
+            frame = self._reference(p["mistake_s"] + 0.60 if pos is None else pos)
             if frame is None:
                 return base.convert("RGBA")
             self._card(
-                frame, "Correction" if t >= 1.70 else ("Replay" if t >= 0.65 else "Mistake"), 0.20
+                frame, "Correction" if t >= replay.REPLAY_END else ("Replay" if t >= replay.MISTAKE_END else "Mistake"), 0.20
             )
         elif hid == "hands-sound-first":
             if t > min(1.25, p["end_s"]):

@@ -121,7 +121,8 @@
     if (ctx.candidate && !ctx.mode) return '';
     const esc = ctx.env.esc;
     let inner = '<div class="actions">' + button('clip-mode','I have a clip',ctx.mode==='clip') + button('film-mode','Help me film',ctx.mode!=='clip') + '</div>';
-    if (!ctx.candidate && !ctx.format && !ctx.mode) inner += button('practice','Try a practice clip',false);
+    const personalOpening = ctx.hookId && pickHook(ctx)?.owner_proof;
+    if (!ctx.candidate && !ctx.format && !ctx.mode && !personalOpening) inner += button('practice','Try a practice clip',false);
     if (ctx.mode === 'clip') {
       if (ctx.clips.length) inner += '<label>From my library<select data-existing>' + opt(esc,'','Choose a recording',!ctx.upload) +
         ctx.clips.map(c=>opt(esc,c.id,c.title + ' · ' + c.filename,c.id===ctx.upload)).join('') + '</select></label>';
@@ -135,9 +136,26 @@
     }
     return stage('What are you making?',inner);
   }
+  function ownerHookExample(hook, apiV1, esc) {
+    const proof = hook.owner_proof;
+    if (!proof || window.TCE_SCOPED) return '';
+    if (proof.status !== 'verified') return '<p class="owner-proof-needed">Needs a matching take</p>';
+    const player = (label, url) => '<figure><figcaption>' + label + '</figcaption>'
+      + '<video controls playsinline preload="metadata" aria-label="' + label + '" src="'
+      + esc(apiV1 + '/' + url) + '#t=0.01"></video></figure>';
+    return '<div class="owner-hook-proof"><p><strong>Your footage</strong> · ' + esc(proof.source_label) + '</p>'
+      + '<p>' + esc(proof.observation) + '</p><div class="owner-proof-pair">'
+      + player('Original take', proof.source_url) + player('With this hook', proof.edited_url) + '</div></div>';
+  }
+
   function opening(ctx) {
     const hook = pickHook(ctx);
-    if (!hook || (!ctx.candidate && !ctx.upload)) return '';
+    if (!hook) return '';
+    if (!ctx.candidate && !ctx.upload) {
+      if (!ctx.hookId || !hook.owner_proof) return '';
+      return stage(ctx.env.esc(hook.name), ownerHookExample(hook, ctx.env.prefix + '/api/v1', ctx.env.esc)
+        + '<p>' + ctx.env.esc(hook.record) + '</p>');
+    }
     const esc = ctx.env.esc, hooks = ctx.library.hooks || [];
     const stored = ctx.row?.edit_plan?.overrides || {};
     const tip=ctx.brief?.suggestions?.find(s=>s.id===hook.id);
@@ -145,10 +163,11 @@
     const spoken=ctx.brief?.first_line ? '<p><b>Your first line</b><br>'+esc(ctx.brief.first_line)+'</p>' : '';
     const select = '<label>Opening<select data-opening-select>' +
       hooks.map(h=>opt(esc,h.id,h.name,h.id === hook.id)).join('') + '</select></label>';
-    const previewUrl = ctx.env.prefix + '/api/v1/hooks/' + enc(hook.id) + (window.TCE_SCOPED ? '/demo':'/preview')+'?v=pinwheel1';
+    const previewUrl = ctx.env.prefix + '/api/v1/hooks/' + enc(hook.id) + (window.TCE_SCOPED ? '/demo':'/preview')+'?v=pinwheel2';
     const fields = (recipeFields[hook.id] || []).map(f=>fieldHtml(ctx,f)).join('') + '<details><summary>Adjust the opening words</summary>' + fieldHtml(ctx,['title','On-screen title','text']) + fieldHtml(ctx,['keyword','Emphasize this spoken word','text']) + '</details>';
-    let inner = select + '<div class="studio-recipe"><video controls playsinline muted preload="metadata" src="' + esc(previewUrl) +
-      '"></video><div><p>' + esc(hook.what) + '</p><strong>Film this</strong><p>' + esc(hook.record) + '</p></div></div>';
+    const proof = ownerHookExample(hook, ctx.env.prefix + '/api/v1', esc);
+    let inner = select + (proof || '<div class="studio-recipe"><video controls playsinline muted preload="metadata" src="' + esc(previewUrl) + '"></video>') +
+      '<div><p>' + esc(hook.what) + '</p><strong>Film this</strong><p>' + esc(hook.record) + '</p></div>' + (proof ? '' : '</div>');
     if (!ctx.upload && (ctx.library.spoken_hooks || []).length) {
       const shapes = ctx.library.spoken_hooks;
       const selected = ctx.inputs.spoken_hook || '';
@@ -405,5 +424,5 @@
     finally {ctx.busy=false;b.disabled=false;}
   }
 
-  window.TCEStudio={make};
+  window.TCEStudio={make, ownerHookExample};
 })();

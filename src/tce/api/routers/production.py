@@ -34,15 +34,15 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tce.api.private_access import refuse_lane_workspace, require_private_workspace
+from tce.api.private_access import refuse_lane_workspace, require_private_workspace, scoped_editor_workspace
 from tce.db.session import get_db
 from tce.db.workspace_filter import workspace_language
 from tce.editorial import editor_rules
@@ -1496,7 +1496,10 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
                 if hook.id == "hands-sound-first" and (not source_media.get("has_audio") or silent_montage):
                     recipe.update(state="needs_input", reason="Use an edit that keeps the recorded action sound.")
                 await report("Compositing the selected opening over your footage")
-                montage_opening = await asyncio.to_thread(overlay_encoded, out, size, recipe, files)
+                montage_opening = await asyncio.to_thread(
+                    overlay_encoded, out, size, recipe, files,
+                    replay_source_audio=bool(plain_footage and source_media.get("has_audio")),
+                )
             await media.make_light_copy(out, report)
             plan = {**plan, "keep": keep}
             cues, srt_text, on_edit = [], "", []
@@ -2528,6 +2531,7 @@ async def recording_queue(
     candidate: uuid.UUID | None = None,
     ws: uuid.UUID = Depends(require_private_workspace),
     db: AsyncSession = Depends(get_db),
+    editor_key: Annotated[str | None, Header(alias="X-TCE-Editor-Key")] = None,
 ) -> dict[str, Any]:
     """The ideas Today counts as ready, and only those.
 
@@ -2575,10 +2579,11 @@ async def recording_queue(
     ideas: list[dict[str, Any]] = []
     # T-25711: the visual hook picked for each video in the hook library, so the
     # studio coaches it without a second request. A workspace with no library has none.
-    from tce.hooks import format_library
+    from tce.hooks import format_library, owner_proofs
     from tce.hooks import library as hook_library
 
     hook_week = lineup_service.week_start_for(None).date().isoformat()
+    owner_view = owner_proofs.allowed(ws, scoped_editor_workspace(editor_key))
     for candidate, packet in rows:
         active = (
             await db.execute(
@@ -2593,6 +2598,11 @@ async def recording_queue(
                 .limit(1)
             )
         ).scalar_one_or_none()
+        visual_hooks = hook_library.for_video(ws, hook_week, str(candidate.id))
+        for hook in visual_hooks:
+            hook["preview_url"] = f"hooks/{hook['id']}/preview"
+        if owner_view:
+            await owner_proofs.attach(ws, visual_hooks)
         ideas.append(
             {
                 "candidate_id": str(candidate.id),
@@ -2609,10 +2619,7 @@ async def recording_queue(
                 "packet_format": "v2" if packet.hook_options and packet.beats else "legacy",
                 "active_session_id": str(active.id) if active else None,
                 "active_session_status": active.status if active else None,
-                "visual_hooks": [
-                    {**hook, "preview_url": f"hooks/{hook['id']}/preview"}
-                    for hook in hook_library.for_video(ws, hook_week, str(candidate.id))
-                ],
+                "visual_hooks": visual_hooks,
                 # T-25834: the trend format on this video, step by step for the recording cards
                 "trend_formats": format_library.for_video(ws, hook_week, str(candidate.id), packet.id, packet.script_phrases),
             }
