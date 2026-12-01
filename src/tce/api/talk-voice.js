@@ -106,6 +106,17 @@
   // Design section 6: a note the editor never read still goes to it as he said it.
   var UNCONFIRMED = EDITOR + " has not confirmed this one. It is still made as you said it.";
   var NOT_A_NOTE = "That hold was not kept as a note.";
+  /* 1-Dec: the browser refuses this site the microphone (Angel's Chrome had it blocked).
+     KM BOT's client ends the call with a fatal error carrying `mic` and its own sentence
+     (T-22094). The bar used to read that as a voice that stopped: "Hold to reconnect",
+     and every hold pinned a note, asked for the mic again, was refused, and took the note
+     back as "The voice dropped while you talked". Now the bar says the microphone is
+     blocked, a hold pins nothing until the browser allows it, and the sheet comes back
+     by itself the moment it is allowed. */
+  var MIC_BLOCKED = "This site is not allowed to use the microphone. Click the icon at the left "
+    + "of the address bar and set Microphone to Allow.";
+  var MIC_ALLOWED = "The microphone is allowed now.";
+  var MIC_BUTTON = "Hold to try the microphone again";
   // A client's own login (5-Oct, Ziv: no mic on his login): typed notes only.
   var TYPED_ONLY = "Pause where something is wrong, then tap Type to write a note.";
 
@@ -145,6 +156,14 @@
       if (k !== "last_seen" && k !== "video_step") copy[k] = payload[k];
     });
     return JSON.stringify(copy);
+  }
+
+  // The voice client's fatal error is the microphone refused, not the voice going away.
+  function micRefused(d) {
+    if (!d || !d.fatal) return false;
+    if (d.mic) return true;
+    var t = norm(d.text);
+    return /microphone/i.test(t) && /not allowed|blocked|not letting|no microphone|would not start/i.test(t);
   }
 
   /* An error the voice client reports, as a sentence for him. Live's own errors come
@@ -365,7 +384,8 @@
     var closed = false;
     var closing = null;      // close() was called: {promise, resolve}. His last words still land.
     // loading | signin | unavailable | old (no mute on this box) | idle (no call: the notes
-    // are not taking new ones) | connecting | ready | dropped | failed
+    // are not taking new ones) | connecting | ready | dropped | failed | blocked (the
+    // browser refuses the microphone: no call, and a hold pins nothing)
     // typedOnly (5-Oct): a client's own login. No hold button, no sign-in link, and
     // KM BOT's voice client is never fetched: the voice is "off" for the whole sheet.
     var typedOnly = Boolean(opts.typedOnly);
@@ -399,6 +419,7 @@
     var epoch = 0;           // bumped when the sitting is reopened on a new edit
     var wakeLock = null;
     var shownStatus = "";    // the sitting's own sentence, last said as a notice
+    var micWatch = null;     // the browser's microphone permission, watched while blocked
 
     /* The bar keeps the same height whatever it says (1-Oct review: the words box
        appearing mid-hold moved the button 73 px under his thumb): the status line has
@@ -443,7 +464,7 @@
     var handsFree = !typedOnly && opts.handsFree !== false;
     function listening() {
       return handsFree && !gone() && takingNotes() && NO_HOLD.indexOf(voice) < 0
-        && !(video && !video.paused);
+        && voice !== "blocked" && !(video && !video.paused);
     }
     function listen() {
       if (!listening()) return;
@@ -499,6 +520,7 @@
       }
       if (notice && notice.until > Date.now()) return notice.text;
       if (state === "closed") return CLOSED_ELSEWHERE;
+      if (voice === "blocked") return (voiceWhy || MIC_BLOCKED) + " Typing still works.";
       if (voice === "dropped") return DROPPED;
       if (voice === "failed") return (voiceWhy || EDITOR + "'s voice stopped").replace(/\.$/, "") + ". Hold to try again.";
       if (voice === "connecting") return "Connecting " + EDITOR + "'s voice...";
@@ -535,9 +557,11 @@
       button.disabled = !usable && !hold;
       button.setAttribute("aria-pressed", hold ? "true" : "false");
       button.classList.toggle("is-holding", Boolean(hold));
-      button.hidden = typedOnly || (handsFree && !hold && voice !== "dropped" && voice !== "failed");
+      button.hidden = typedOnly
+        || (handsFree && !hold && voice !== "dropped" && voice !== "failed" && voice !== "blocked");
       button.textContent = handsFree && hold ? "Listening"
         : hold ? "Listening - let go when done"
+        : voice === "blocked" ? MIC_BUTTON
         : voice === "dropped" || voice === "failed" ? "Hold to reconnect"
         : "Hold to talk";
     }
@@ -770,6 +794,64 @@
       speaking = false;
     }
 
+    // ------------------------------------------------------ the microphone
+
+    // The browser's own answer for this site: "granted", "prompt", "denied", or "" when
+    // it will not say (older Safari). Watched, so allowing it brings the sheet back.
+    function micPermission() {
+      var perms = global.navigator && global.navigator.permissions;
+      if (!perms || typeof perms.query !== "function") return Promise.resolve("");
+      try {
+        return Promise.resolve(perms.query({ name: "microphone" })).then(function (status) {
+          watchMic(status);
+          return String(status && status.state || "");
+        }, function () { return ""; });
+      } catch (e) { return Promise.resolve(""); }
+    }
+
+    function watchMic(status) {
+      if (!status || micWatch === status) return;
+      if (micWatch) micWatch.onchange = null;
+      micWatch = status;
+      status.onchange = function () { if (status.state !== "denied") micAllowed(); };
+    }
+
+    function unwatchMic() {
+      if (micWatch) micWatch.onchange = null;
+      micWatch = null;
+    }
+
+    // The call ended on a refused microphone. No call, no pins, until the browser allows it.
+    function micBlocked(why) {
+      lostCall("blocked", why || MIC_BLOCKED);
+      micPermission().then(function (state) {
+        // Allowed between the refusal and this answer (a device that would not start).
+        if (state === "granted" && voice === "blocked") micAllowed(true);
+      });
+    }
+
+    function micAllowed(quietly) {
+      if (gone() || voice !== "blocked") return;
+      unwatchMic();
+      voice = "idle";
+      voiceWhy = "";
+      if (!quietly) say(MIC_ALLOWED + (handsFree ? " Pause the video and just talk." : " Hold to talk."));
+      listen();   // hands-free: the call starts now if it is paused; a hold starts its own
+      paint();
+    }
+
+    // A hold while it is blocked: nothing is pinned. Asked again only once the browser
+    // no longer refuses it, so he is never told it dropped when it was never let in.
+    function tryMicAgain() {
+      micPermission().then(function (state) {
+        if (gone() || voice !== "blocked") return;
+        if (state === "denied") { say((voiceWhy || MIC_BLOCKED) + " Nothing was saved."); return; }
+        voice = "idle";
+        voiceWhy = "";
+        startCall();
+      });
+    }
+
     function onVoice(type, d) {
       // His words, first: they still land on his last note while the sheet closes.
       if (type === "hearing" || type === "said") {
@@ -827,13 +909,14 @@
       if (type === "turn_end") { stopSpeaking(); paint(); refreshSoon(); return; }
       if (type === "tool") { refreshSoon(); return; }
       if (type === "error") {
+        if (micRefused(d)) { micBlocked(norm(d.text)); return; }
         if (d.fatal) { lostCall("failed", plainError(d.text)); return; }
         if (/connection dropped/i.test(d.text || "")) { lostCall("dropped"); return; }
         if (d.text) say(plainError(d.text));
         return;
       }
       if (type === "closed" || type === "stopped") {
-        if (voice !== "failed") lostCall("dropped");
+        if (voice !== "failed" && voice !== "blocked") lostCall("dropped");
         return;
       }
     }
@@ -844,6 +927,7 @@
       // Closed on another screen counts: the pin opens those notes again.
       if (gone() || hold || !takingNotes()) return;
       if (NO_HOLD.indexOf(voice) >= 0) return;
+      if (voice === "blocked") { tryMicAgain(); return; }
       notice = null;
       var t = video ? Number(video.currentTime) || 0 : 0;
       hold = { t: t, at: Date.now(), noteId: null, failed: "", heardReady: voice === "ready" };
@@ -1012,7 +1096,9 @@
            notes open for good, and later typed requests waited in them). */
         if (gone()) return dropQuietly(id);
         dropNote(id);
-        say(h.voiceLost
+        say(voice === "blocked"
+          ? "The microphone is blocked, so nothing was heard at " + clock(h.t) + " and that note was taken back."
+          : h.voiceLost
           ? "The voice dropped while you talked at " + clock(h.t) + ", so that note was taken back. Hold to reconnect and say it again."
           : h.heardReady || voice === "ready"
             ? "No words were caught at " + clock(h.t) + ", so that note was taken back. Hold and say it again."
@@ -1174,6 +1260,12 @@
         paint();
         return;
       }
+      // Already refused for this site: say so now, rather than a call that ends at once.
+      if (await micPermission() === "denied") {
+        if (!gone()) { voice = "blocked"; voiceWhy = MIC_BLOCKED; paint(); }
+        return;
+      }
+      if (gone()) return;
       startCall();
     }
 
@@ -1214,6 +1306,7 @@
       }
       if (opts.notes) opts.notes.removeEventListener("click", onNotesClick);
       document.removeEventListener("visibilitychange", onVisible);
+      unwatchMic();
       if (wakeLock) { wakeLock.release().catch(function () {}); wakeLock = null; }
       root.innerHTML = "";
       if (!settling) finishClose();
@@ -1252,6 +1345,7 @@
     plainError: plainError,
     VOICE_SCRIPT: VOICE_SCRIPT,
     DROPPED: DROPPED,
+    MIC_BLOCKED: MIC_BLOCKED,
     VOICE_PROBLEM: VOICE_PROBLEM,
     OLD_VOICE: OLD_VOICE,
     CLOSED_ELSEWHERE: CLOSED_ELSEWHERE,
