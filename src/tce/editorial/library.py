@@ -60,7 +60,28 @@ LIBRARY_FILTERS: dict[str, tuple[str, ...]] = {
     "published": (),
     "all": (),
     "archived": (),
+    # 1-Dec: the three steps before Published, each a list of its own (STAGES below).
+    "newly_recorded": (),
+    "pending_editing": (),
+    "pending_publishing": (),
 }
+
+# 1-Dec (QC call): "being edited / unedited / unreviewed" confused a new user. The
+# Library shows four steps, left to right, and every video he has not archived sits
+# in exactly one: everything he records lands in Newly recorded; once he has watched
+# it, a fine one moves to Pending publishing and one he asked to change to Pending
+# editing (and on to Pending publishing when the change is made, never back to new);
+# Published is posted or scheduled ("I need to know how many were published").
+STAGES = ("newly_recorded", "pending_editing", "pending_publishing", "published")
+STAGE_LABELS = {
+    "newly_recorded": "Newly recorded",
+    "pending_editing": "Pending editing",
+    "pending_publishing": "Pending publishing",
+    "published": "Published",
+}
+# The chips over the steps. The other filters still answer (Today's "being edited"
+# card links to ?filter=editing), they are just not offered as chips any more.
+SHOWN_FILTERS = ("todo", "all", "archived")
 
 # A post in one of these states has gone out, or will without anyone touching it.
 _OUT_STATUSES = ("posted", "scheduled")
@@ -77,6 +98,9 @@ FILTER_LABELS = {
     "published": "Published",
     "all": "Everything",
     "archived": "Archived",
+    "newly_recorded": STAGE_LABELS["newly_recorded"],
+    "pending_editing": STAGE_LABELS["pending_editing"],
+    "pending_publishing": STAGE_LABELS["pending_publishing"],
 }
 
 # What each stored state means in his words, not the pipeline's.
@@ -513,7 +537,7 @@ async def list_library(
         return {
             "filter": filter_key,
             "filter_label": FILTER_LABELS[filter_key],
-            "filters": [{"key": k, "label": FILTER_LABELS[k]} for k in LIBRARY_FILTERS],
+            "filters": [{"key": k, "label": FILTER_LABELS[k]} for k in SHOWN_FILTERS],
             "items": [],
             "total": 0,
             "counts": dict.fromkeys(COUNT_KINDS, 0),
@@ -582,7 +606,12 @@ async def list_library(
         made_by_upload[made.upload_id] = made
     made_ids = {s.id for s in made_by_upload.values()}
     notes_by_sitting: dict[uuid.UUID, list[EditingRequest]] = {}
+    # 1-Dec: a video he asked a change of (typed, or a note that says something) was
+    # watched, whether or not the player told us so.
+    asked: set[uuid.UUID] = set()
     for req in requests.scalars().all():
+        if req.state != "rejected" and has_words(req):
+            asked.add(req.upload_id)
         if req.session_id in made_ids and req.state != "rejected":
             notes_by_sitting.setdefault(req.session_id, []).append(req)
         if req.session_id is not None and req.state in (*WAITING_NOTE_STATES, "rejected"):
@@ -628,21 +657,23 @@ async def list_library(
         if continuation.is_continuing(u)
     ]
     uploads = [u for u in uploads if not continuation.is_continuing(u)]
-    # 23-Nov (F13): the three numbers over the cards come in this same read, so the page
-    # needs no second one. Counted over the page's own pool (workspace.js libraryCounts):
-    # this list for Still to do and Everything, Still to do for every other filter.
-    pool = [
-        u for u in uploads
-        if u.archived_at is None and (filter_key == "all" or not is_published(u))
-    ]
     # 30-Nov: a note he sent (waiting its turn or being carried out) or his notes being
     # made into a new version: being edited until Jennifer is done with them.
     working = {
-        u.id for u in pool
+        u.id for u in uploads
         if open_by_upload.get(u.id, 0) > 0
         or (u.id in made_by_upload and made_by_upload[u.id].state in SITTING_WORKING_STATES)
     }
-    counts = library_counts(pool, pubs_by_upload, working)
+    # 1-Dec (QC call): each video's step, and the four numbers over the cards, in this
+    # same read (23-Nov, F13). Counted over every video he has not archived, whichever
+    # list he is looking at, so Published always says how many went out.
+    stage_of = {
+        u.id: library_stage(
+            u, published=is_published(u), working=u.id in working, asked=u.id in asked
+        )
+        for u in uploads
+    }
+    counts = library_counts([stage_of[u.id] for u in uploads if u.archived_at is None])
     # 27-Sep: archived recordings live only under the Archived filter.
     if filter_key == "archived":
         uploads = [u for u in uploads if u.archived_at is not None]
@@ -667,7 +698,8 @@ async def list_library(
         if wanted and upload.status not in wanted and not (filter_key == "editing" and upload.id in working):
             continue
         published = is_published(upload)
-        if filter_key == "published" and not published:
+        stage = stage_of[upload.id]
+        if filter_key in STAGES and stage != filter_key:
             continue
         if published and filter_key not in ("published", "all", "archived"):
             continue
@@ -719,6 +751,10 @@ async def list_library(
                 "recent_take": _is_recent_take(upload),
                 "archived": upload.archived_at is not None,
                 "published": published,
+                # 1-Dec: which of the four steps it is on, and whether he has watched it.
+                "stage": stage,
+                "stage_label": STAGE_LABELS[stage],
+                "watched": upload.reviewed_at is not None or upload.id in asked,
                 "has_captions": bool(upload.captions_path),
                 "has_transcript": bool(upload.transcript),
                 "issues": _issues(upload),
@@ -741,7 +777,7 @@ async def list_library(
     return {
         "filter": filter_key,
         "filter_label": FILTER_LABELS[filter_key],
-        "filters": [{"key": k, "label": FILTER_LABELS[k]} for k in LIBRARY_FILTERS],
+        "filters": [{"key": k, "label": FILTER_LABELS[k]} for k in SHOWN_FILTERS],
         "items": items,
         "total": len(items),
         "counts": counts,
@@ -766,37 +802,60 @@ def _with_send_back(
     return [*actions[:at], button, *actions[at:]]
 
 
-# 18-Oct (T-13905): the three tiles over the Library's cards. The rules are the page's
-# countMatch, word for word: never an archived video; "editing" is being edited right
-# now, with or without an edit already (30-Nov: a video turned to Creatorz, edited
-# again, or having his notes made sat under "unreviewed" while it was being made);
-# "unedited" has no edit and is not being edited; "unreviewed" has an edit, is not
-# being edited, and has no post out, scheduled or posting.
-COUNT_KINDS = ("editing", "unedited", "unreviewed")
-_REVIEWED = ("posted", "scheduled", "posting")
+# 1-Dec (QC call): the four steps over the Library's cards replace the 18-Oct tiles
+# ("being edited / unedited / unreviewed": "confusing for a new user").
+COUNT_KINDS = STAGES
 
 
-def library_counts(
-    uploads: list[RecordingUpload],
-    pubs_by_upload: dict[uuid.UUID, dict[str, VideoPublication]],
-    working: set[uuid.UUID] | None = None,
-) -> dict[str, int]:
-    """`working`: videos with a note sent and not yet done, or notes being made into a new
-    version. Both leave the status as it was until the render starts."""
+def library_stage(
+    upload: RecordingUpload, *, published: bool, working: bool = False, asked: bool = False
+) -> str:
+    """Which of the four steps a video is on. Ziv, 1-Dec:
+
+    - Published: a post of it (or of its topic) is posted or scheduled. This is
+      checked first and nothing else is looked at, so a video that went out never falls
+      back into an earlier step, whatever is done to it afterwards.
+    - Newly recorded: everything he records, until he has watched it once (the edit
+      played a few seconds, `reviewed_at`) or asked for a change (`asked`). Jennifer's
+      first automatic edit happens while it sits here.
+    - Pending editing: watched, and something is still to be done to the edit: a change
+      he asked for being made (`working`, or the video is being cut again), no edit yet,
+      or an edit waiting for his decision (needs_review). Asking for a change takes a
+      video back here from Pending publishing.
+    - Pending publishing: watched and edited, nothing being changed. Where a change he
+      asked for lands once it is made; never back to Newly recorded.
+    """
+    if published:
+        return "published"
+    if upload.reviewed_at is None and not asked:
+        return "newly_recorded"
+    if (
+        working
+        or upload.status in _LIVE_STATUSES
+        or upload.status == "needs_review"
+        or not upload.edited_path
+    ):
+        return "pending_editing"
+    return "pending_publishing"
+
+
+def library_counts(stages: list[str]) -> dict[str, int]:
+    """How many videos are on each step. The caller leaves archived videos out."""
     counts = dict.fromkeys(COUNT_KINDS, 0)
-    for upload in uploads:
-        if upload.archived_at is not None:
-            continue
-        if upload.status in _LIVE_STATUSES or upload.id in (working or set()):
-            counts["editing"] += 1
-            continue
-        if not upload.edited_path:
-            counts["unedited"] += 1
-            continue
-        posts = _publishing_json(pubs_by_upload.get(upload.id, {}))
-        if not any(p["status"] in _REVIEWED for p in posts):
-            counts["unreviewed"] += 1
+    for stage in stages:
+        counts[stage] += 1
     return counts
+
+
+async def mark_watched(db: AsyncSession, ws: uuid.UUID, upload_id: uuid.UUID) -> RecordingUpload:
+    """1-Dec: he has watched this video's edit (the page says so after a few seconds of
+    play). Kept from the first time; a video with no edit yet is not marked, since there
+    was nothing of Jennifer's to watch."""
+    upload = await _get_upload(db, ws, upload_id)
+    if upload.reviewed_at is None and upload.edited_path:
+        upload.reviewed_at = _now()
+        await db.flush()
+    return upload
 
 
 async def _post_by_hand(db: AsyncSession, ws: uuid.UUID) -> dict[str, Any]:
@@ -866,6 +925,9 @@ async def create_edit_request(
         state="held" if sitting is not None else "open",
         created_by=created_by,
     )
+    # 1-Dec: asking for a change means he watched it; it never shows as new again.
+    if upload.reviewed_at is None:
+        upload.reviewed_at = _now()
     if sitting is not None:
         # Like a pin, to the microsecond: the batch reads the notes in the order he gave
         # them, and a later note wins over an earlier one.
