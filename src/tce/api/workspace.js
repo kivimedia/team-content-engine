@@ -3781,7 +3781,7 @@
   function pickBackdrop(uploadId, choice, about, max) {
     var on = choice === "on";
     var ask = on
-      ? "Show other parts of the village behind you in every other scene? A paid video model draws them: about $"
+      ? "Show other parts of the village behind you in about half the scenes, a few at a time? A paid video model draws them: about $"
         + Number(about).toFixed(2) + " for this video, never more than $" + Number(max).toFixed(2)
         + ". It adds about 10 minutes. The current edit is replaced when the new one is ready."
       : "Go back to the real backgrounds in this video? It takes about 10 minutes and costs nothing.";
