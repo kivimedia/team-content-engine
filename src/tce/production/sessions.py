@@ -632,6 +632,13 @@ async def finalize_session(
             raise RecordingSessionError(
                 "this video was taken back in the Library, so the rest is not joined to it"
             )
+    # 1-Dec (T-26866): a first part whose file is gone from the server (a disk
+    # cleanup on 9 Nov) failed every join, so the new take never reached the
+    # Library. The new take is built on its own and says why; the first part's row
+    # is left as it was.
+    missing_first: RecordingUpload | None = None
+    if first is not None and not Path(first.storage_path).is_file():
+        missing_first, first = first, None
     recording.status = "finalizing"
     # A rebuild never writes over the file the old video row still points at.
     name = "canonical.mp4" if previous is None else f"canonical-{uuid.uuid4().hex[:8]}.mp4"
@@ -658,6 +665,11 @@ async def finalize_session(
         status="uploaded",
         status_detail="assembled from selected session clips; source clips retained",
     )
+    if missing_first is not None:
+        upload.status_detail = (
+            f"built on its own: the first part ({missing_first.id}) is no longer on the server, "
+            "so the rest could not be joined to it; source clips retained"
+        )
     if previous is not None:
         previous.status = "superseded"
         previous.status_detail = (
