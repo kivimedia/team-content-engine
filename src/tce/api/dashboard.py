@@ -38,6 +38,9 @@ _TALK_VOICE_CSS_PATH = Path(__file__).parent / "talk-voice.css"
 _I18N_HE_JS_PATH = Path(__file__).parent / "i18n-he.js"
 _I18N_HE_CSS_PATH = Path(__file__).parent / "i18n-he.css"
 _CACHE: str | None = None
+# These files previously had Last-Modified without a freshness policy. The new
+# URLs in workspace.html leave those still-fresh browser entries behind.
+_STUDIO_ASSET_HEADERS = {"Cache-Control": "private, no-cache"}
 
 # 5-Oct: a Hebrew workspace's own login gets its screens right to left, with a
 # Hebrew-capable face and the Hebrew UI layer, loaded before the page's scripts.
@@ -279,21 +282,24 @@ async def workspace_rules(request: Request):
 async def creator_studio_js():
     from fastapi.responses import FileResponse
 
-    return FileResponse(Path(__file__).with_name("creator-studio.js"), media_type="application/javascript")
+    return FileResponse(Path(__file__).with_name("creator-studio.js"), media_type="application/javascript",
+                        headers=_STUDIO_ASSET_HEADERS)
 
 
 @router.get("/creator-research.js", include_in_schema=False)
 async def creator_research_js():
     from fastapi.responses import FileResponse
 
-    return FileResponse(Path(__file__).with_name("creator-research.js"), media_type="application/javascript")
+    return FileResponse(Path(__file__).with_name("creator-research.js"), media_type="application/javascript",
+                        headers=_STUDIO_ASSET_HEADERS)
 
 
 @router.get("/creator-studio.css", include_in_schema=False)
 async def creator_studio_css():
     from fastapi.responses import FileResponse
 
-    return FileResponse(Path(__file__).with_name("creator-studio.css"), media_type="text/css")
+    return FileResponse(Path(__file__).with_name("creator-studio.css"), media_type="text/css",
+                        headers=_STUDIO_ASSET_HEADERS)
 
 
 @router.get("/workspace.css", include_in_schema=False)
