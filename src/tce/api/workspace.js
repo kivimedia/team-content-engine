@@ -1110,7 +1110,17 @@
     var id = window.location.hash.slice(1);
     var picker = document.querySelector('[data-studio-picker]');
     var card = id && document.getElementById(id);
+    if (card && card.classList.contains('owner-proof-index')) {
+      card.open = true;
+      card.querySelector('summary').focus({preventScroll: true});
+      card.scrollIntoView({block: 'start'});
+      return;
+    }
     if (!picker || !card || !card.matches('[data-hook-card],[data-trend-card]')) return;
+    if (card.querySelector('.owner-proof-needed')) {
+      var filming = card.querySelector('[data-format-filming]');
+      if (filming) filming.open = true;
+    }
     picker.value = id;
     card.focus({preventScroll: true});
     card.scrollIntoView({block: 'start'});
@@ -1124,6 +1134,20 @@
   });
   window.addEventListener('hashchange', openStudioCard);
 
+  function ownerProofIndex(items, isTrend) {
+    var listed = items.filter(function (item) { return item.owner_proof && !window.TCE_SCOPED; });
+    if (!listed.length) return '';
+    var id = isTrend ? 'my-trend-proofs' : 'my-hook-proofs';
+    var title = isTrend ? 'Trend formats on your footage' : 'New hooks on your footage';
+    var base = prefix + (isTrend ? '/trends#format-' : '/hooks#recipe-');
+    var labels = {verified: 'Ready to compare', partial: 'Partial edit', needs_footage: 'Needs a matching take'};
+    return '<details class="owner-proof-index" id="' + id + '"><summary>' + title + '</summary><ul>'
+      + listed.map(function (item) {
+        return '<li><a href="' + esc(base + encodeURIComponent(item.id)) + '">' + esc(item.name)
+          + '</a> <span>' + esc(labels[item.owner_proof.status] || labels.needs_footage) + '</span></li>';
+      }).join('') + '</ul></details>';
+  }
+
   function paintHooks(data) {
     state.hooks = data;
     var html = '<div class="page">';
@@ -1131,6 +1155,7 @@
     html += "<h1>Hooks</h1>";
     html += studioPicker('recipe', 'hook recipes', data.hooks);
     html += '<p class="lede">Choose an opening and try it on your clip. <a href="week" data-go="/week">Back to this week</a></p></div>';
+    html += ownerProofIndex(data.hooks, false);
     html += '<p class="hooks-tally" id="hooksTally">' + esc(hookTally(data)) + "</p>";
     var nextVideo = (data.videos || [])[0];
     var best = data.hooks.find(function (h) { return h.pick && nextVideo && h.pick.candidate_id === nextVideo.candidate_id; }) || data.hooks.find(function (h) { return h.id === 'whip-in'; });
@@ -1162,6 +1187,7 @@
     state.painted = "hooks";
     status(hookTally(data));
     startHookClips();
+    startOwnerPreviews();
     refreshStudioWriting('hooks', data);
   }
 
@@ -1197,6 +1223,7 @@
     html += '<div class="page-head"><div class="studio-trends-head"><h1>Trends</h1><button type="button" class="btn" data-research-toggle aria-controls="trendResearch" aria-expanded="false">Research trends</button></div>';
     html += studioPicker('format', 'trend formats', list);
     html += '</div><section id="trendResearch" class="studio-research" data-studio-research hidden></section>';
+    html += ownerProofIndex(list, true);
     html += '<section class="card big-ideas" aria-labelledby="bigIdeasTitle"><h2 id="bigIdeasTitle">Your big ideas</h2>';
     if (ideas.length) {
       html += '<ul class="big-ideas-list">';
@@ -1231,6 +1258,7 @@
         window.TCEStudioResearch(research, { api: api, esc: esc, go: go, status: status, formats: list });
       }
     };
+    startOwnerPreviews();
     refreshStudioWriting('trends', data);
     status(ideas.length ? ideas.length + " " + plural(ideas.length, "trend") + " on your big ideas list" : "Trends");
   }
@@ -1242,7 +1270,7 @@
     if (!waiting) return;
     studioPoll = setTimeout(async function check() {
       if (state.route !== route) return;
-      if (document.hidden || document.querySelector('[data-studio-research]:not([hidden])') || document.activeElement.matches('input,select,textarea') || document.querySelector('details[open] :focus')) { studioPoll = setTimeout(check, 3500); return; }
+      if (document.hidden || document.querySelector('[data-studio-research]:not([hidden]),[data-owner-comparison]:focus-within') || document.activeElement.matches('input,select,textarea') || document.querySelector('details[open] :focus')) { studioPoll = setTimeout(check, 3500); return; }
       try {
         var fresh = await api('/hooks', { retry: false });
         if (state.route !== route) return;
@@ -1286,10 +1314,12 @@
     var id = esc(fmt.id);
     var real = fmt.real || [];
     var decided = fmt.decision;
-    var html = '<article class="card trend-card' + (decided === "want" ? " is-wanted" : decided === "pass" ? " is-passed" : "")
+    var proof = !window.TCE_SCOPED && fmt.owner_proof;
+    var hasPair = proof && (proof.status === 'verified' || proof.status === 'partial');
+    var html = '<article class="card trend-card' + (hasPair ? ' owner-trend-card' : '') + (decided === "want" ? " is-wanted" : decided === "pass" ? " is-passed" : "")
          + '" data-trend-card="' + id + '" id="format-' + id + '" tabindex="-1">';
     html += '<div class="trend-top">';
-    html += trendExampleHtml(fmt);
+    html += hasPair ? ownerComparison(fmt, proof, true) : trendExampleHtml(fmt);
     html += '<div class="trend-head"><h2>' + esc(fmt.name) + "</h2>";
     html += '<p class="trend-what">' + esc(fmt.what) + "</p>";
     html += '<div class="trend-decide" role="group" aria-label="Your choice on ' + esc(fmt.name) + '">';
@@ -1305,10 +1335,21 @@
     }
     html += "</div></div>";
     html += '<div class="trend-about">';
-    if (real[0] && real[0].watch) html += '<p class="trend-line"><strong>In the example: </strong>' + esc(real[0].watch) + "</p>";
+    if (hasPair) {
+      html += '<p><strong>' + esc(proof.source_label) + '</strong></p><p>' + esc(proof.observation) + '</p>'
+           + '<p><strong>How it was edited</strong><br>' + esc(proof.mechanism) + '</p>'
+           + (proof.remaining ? '<p><strong>Still to finish</strong><br>' + esc(proof.remaining) + '</p>' : '');
+    }
+    if (!hasPair && real[0] && real[0].watch) html += '<p class="trend-line"><strong>In the example: </strong>' + esc(real[0].watch) + "</p>";
     html += '<p class="trend-line"><strong>Why people watch it: </strong>' + esc(fmt.why) + "</p>";
     html += "</div></div>";
-    if (fmt.studio_example_url) {
+    if (hasPair) {
+      if (real.length) html += '<details class="format-steps-box"><summary>Creator reference</summary>'
+           + trendExampleHtml(fmt) + '<p>' + esc(real[0].watch || '') + '</p></details>';
+    } else if (proof) {
+      html += '<p class="owner-proof-needed">Needs a matching take</p>';
+    }
+    if (!hasPair && fmt.studio_example_url) {
       html += '<details class="format-steps-box studio-film"><summary>Watch TCE edit this format</summary>'
            + '<video controls playsinline preload="none" aria-label="' + esc(fmt.name) + ' editing example" src="'
            + esc(apiV1 + '/' + fmt.studio_example_url) + '"></video>'
@@ -1321,7 +1362,7 @@
       }).join(", ");
       html += "</p>";
     }
-    html += '<details class="format-steps-box"><summary>How you would film it, in ' + fmt.steps.length + " steps</summary>";
+    html += '<details class="format-steps-box" data-format-filming><summary>How you would film it, in ' + fmt.steps.length + " steps</summary>";
     html += '<p class="trend-line">' + esc(fmt.edit) + " " + esc(fmt.song) + "</p>";
     html += '<ol class="format-steps">';
     fmt.steps.forEach(function (step) {
@@ -1334,6 +1375,68 @@
     html += "</ol></details>";
     html += "</article>";
     return html;
+  }
+
+  function ownerComparison(item, proof, isFormat) {
+    function choice(text, path, selected) {
+      return '<button class="btn quiet" type="button" data-owner-version="' + esc(apiV1 + '/' + path) + '" aria-pressed="'
+        + String(selected) + '">' + text + '</button>';
+    }
+    return '<div class="owner-grid-preview" data-owner-comparison>'
+      + '<video controls muted loop playsinline preload="none" aria-label="' + esc(item.name) + '" src="'
+      + esc(apiV1 + '/' + proof.edited_url) + '#t=0.01"></video>'
+      + '<div class="trend-versions" role="group" aria-label="Choose a version">'
+      + choice(isFormat ? 'With this format' : 'With this hook', proof.edited_url, true)
+      + choice(isFormat ? 'Original excerpt' : 'Original take', proof.source_url, false) + '</div></div>';
+  }
+
+  function showOwnerVersion(button) {
+    var comparison = button.closest('[data-owner-comparison]');
+    var video = comparison.querySelector('video');
+    var source = button.dataset.ownerVersion + '#t=0.01';
+    if (video.getAttribute('src') === source) return;
+    var playing = !video.paused;
+    video.pause();
+    video.preload = 'metadata';
+    video.src = source;
+    if (playing) video.play().catch(function () { /* Native controls remain available. */ });
+    comparison.querySelectorAll('[data-owner-version]').forEach(function (item) {
+      item.setAttribute('aria-pressed', String(item === button));
+    });
+  }
+
+  document.addEventListener('click', function (event) {
+    var button = event.target.closest('[data-owner-version]');
+    if (button) showOwnerVersion(button);
+  });
+
+  var ownerClipWatch = null;
+  function startOwnerPreviews() {
+    if (ownerClipWatch) ownerClipWatch.disconnect();
+    var videos = document.querySelectorAll('[data-owner-comparison] video');
+    if (!videos.length) return;
+    var reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!('IntersectionObserver' in window)) {
+      videos.forEach(function (video) { video.preload = 'metadata'; });
+      return;
+    }
+    ownerClipWatch = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        var video = entry.target;
+        if (entry.isIntersecting) {
+          var firstView = video.preload === 'none';
+          if (firstView) { video.preload = 'metadata'; video.load(); }
+          if ((firstView || video.dataset.resume === 'yes') && video.muted && !reducedMotion) {
+            video.play().catch(function () { /* The first frame and native Play control remain visible. */ });
+          }
+          delete video.dataset.resume;
+        } else if (!video.paused) {
+          video.dataset.resume = 'yes';
+          video.pause();
+        }
+      });
+    });
+    videos.forEach(function (video) { ownerClipWatch.observe(video); });
   }
 
   async function trendDecide(id, choice) {
@@ -1540,12 +1643,15 @@
 
   function hookCard(hook, data) {
     var id = esc(hook.id);
-    var html = '<article class="card hook-card' + (hook.pick ? " is-picked" : "") + '" data-hook-card="' + id + '" id="recipe-' + id + '" tabindex="-1">';
+    var ownerExample = hook.owner_proof && !window.TCE_SCOPED;
+    var hasPair = ownerExample && hook.owner_proof.status === 'verified';
+    var html = '<article class="card hook-card' + (ownerExample && !hasPair ? ' missing-owner-take' : '') + (hook.pick ? " is-picked" : "") + '" data-hook-card="' + id + '" id="recipe-' + id + '" tabindex="-1">';
     // T-25911: the example on the left loops on its own on a phone. #t=0.6 paints a real
     // frame while it waits (a dark box read as nothing there), and startHookClips() plays it
     // as it scrolls into view; a phone that refuses gets a Play badge, not a still.
-    html += '<div class="hook-clip" data-hook-clip="' + id + '">'
-         + '<video class="hook-preview" src="' + esc(apiV1 + "/" + (window.TCE_SCOPED ? "hooks/" + encodeURIComponent(hook.id) + "/demo" : hook.preview_url)) + '?v=pinwheel1#t=0.6"'
+    if (hasPair) html += ownerComparison(hook, hook.owner_proof, false);
+    else if (!ownerExample) html += '<div class="hook-clip" data-hook-clip="' + id + '">'
+         + '<video class="hook-preview" src="' + esc(apiV1 + "/" + (window.TCE_SCOPED ? "hooks/" + encodeURIComponent(hook.id) + "/demo" : hook.preview_url)) + '?v=pinwheel2#t=0.6"'
          + ' muted loop playsinline autoplay preload="auto" aria-label="Moving example of '
          + esc(hook.name) + '"></video>'
          + '<span class="hook-clip-play" aria-hidden="true">&#9654; Play</span></div>';
@@ -1555,10 +1661,13 @@
          + (hook.favorite ? "Remove from favorites" : "Add to favorites") + '">'
          + (hook.favorite ? "&#9733;" : "&#9734;") + "</button></div>";
     html += '<p class="hook-what">' + esc(hook.what) + "</p>";
-    if (!window.TCE_SCOPED && hook.has_example_footage) {
+    if (hasPair) html += '<p><strong>Your footage</strong> · ' + esc(hook.owner_proof.source_label)
+         + '</p><p>' + esc(hook.owner_proof.observation) + '</p>';
+    else if (ownerExample) html += '<p class="owner-proof-needed">Needs a matching take</p>';
+    if (!ownerExample && !window.TCE_SCOPED && hook.has_example_footage) {
       html += '<details class="format-steps-box studio-film"><summary>Watch TCE edit the practice clip</summary>'
            + '<video controls playsinline preload="none" aria-label="' + esc(hook.name) + ' practice example" src="'
-           + esc(apiV1 + '/hooks/' + encodeURIComponent(hook.id) + '/demo?v=pinwheel1') + '"></video></details>';
+           + esc(apiV1 + '/hooks/' + encodeURIComponent(hook.id) + '/demo?v=pinwheel2') + '"></video></details>';
     }
     html += '<p class="hook-record"><strong>On camera: </strong>' + esc(hook.record) + "</p>";
     html += '<a class="btn" href="make?hook=' + encodeURIComponent(id) + (hook.pick && hook.pick.candidate_id ? '&amp;candidate=' + encodeURIComponent(hook.pick.candidate_id) : '') + '">' + (hook.pick ? 'Open my video' : 'Try on my clip') + '</a>';

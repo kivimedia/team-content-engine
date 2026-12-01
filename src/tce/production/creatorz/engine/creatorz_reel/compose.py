@@ -6,6 +6,7 @@ import os
 import subprocess
 
 from . import compose_plan as cp
+from . import replay
 from . import draw
 from . import layout
 
@@ -492,7 +493,9 @@ def run(plan, stills=None):
                     for img, cx, cy, e0, en in parts(it, t):
                         place(frame, img, cx, cy, t, e0, en)
                 if not active_labels and opener.id not in {'hands-sound-first', 'word-by-word', 'proof-pop'}:
-                    paint_caption(frame, t, scene)
+                    caption_at = replay.source_time(opener.plan, t) if opener.id == 'mistake-replay' else t
+                    if caption_at is not None:
+                        paint_caption(frame, caption_at, scene)
                 if question:
                     frame = opener.draw(frame, t)
         if want is not None:
@@ -514,6 +517,8 @@ def run(plan, stills=None):
     if opener.id:
         events['studio_opening'] = opener.receipt()
         if opener.receipt()['state'] == 'applied':
+            if opener.id == 'mistake-replay':
+                events['captions'] = replay.captions(opener.plan, edit['duration'], events['captions'])
             if opener.id == 'hands-sound-first':
                 events['sfx'] = [s for s in events['sfx'] if s[0] >= 1.25]
             if opener.id == 'big-number':
