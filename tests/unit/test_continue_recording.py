@@ -280,3 +280,22 @@ async def test_a_take_set_for_a_video_taken_back_is_not_joined(editorial_session
     with pytest.raises(sessions.RecordingSessionError, match="taken back"):
         await sessions.finalize_session(db, ws, rest.id, [clip.id], tmp_path, assembler=joined)
     assert upload.status == "edited"
+
+
+async def test_today_lists_videos_to_finish_for_the_record_card(editorial_session):
+    # 1-Dec (QC call): the owner's Record card and batch put videos to finish first.
+    db, ws = editorial_session, uuid.uuid4()
+    candidate, _packet, upload = await seed(db, ws, heard=LINES[:2])
+    await continuation.send_back(db, ws, upload.id)
+    await db.commit()
+
+    rows = today._continuing_rows(await continuation.waiting_list(db, ws))
+    assert rows == [
+        {
+            "continue_upload_id": str(upload.id),
+            "candidate_id": str(candidate.id),
+            "title": candidate.title,
+            "repeat_line": LINES[1],
+            "building": False,
+        }
+    ]

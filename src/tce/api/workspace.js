@@ -507,13 +507,25 @@
     }
 
     var ready = ((data.week || {}).primary || []).filter(toFilmNow);
+    /* 1-Dec (QC call), Ziv: "most of the time I go to today and click the record this.
+       So it should prioritize in the queue stuff that you need to finalize a video over
+       new stuff". A video sent back to be finished comes before any new script, here
+       and in the batch. One still being joined to its first part cannot be opened. */
+    var unfinished = (data.continuing || []).filter(function (c) { return !c.building; });
     var first = ready[0];
     var slot = $("creatorScript");
-    if (first) {
+    if (unfinished.length) {
+      var rest = unfinished[0];
+      slot.innerHTML = '<p class="creator-label">Finish this video first</p><h2>' + esc(rest.title) + '</h2>'
+        + (rest.repeat_line ? '<p class="creator-resume">Starts again from: "' + esc(rest.repeat_line) + '"</p>' : "")
+        + '<a class="creator-primary" href="' + prefix + '/record?continue='
+        + encodeURIComponent(rest.continue_upload_id) + '"><span aria-hidden="true"></span>Finish recording</a>';
+      if (unfinished.length + ready.length >= 2) addBatchPicker(slot, unfinished, ready);
+    } else if (first) {
       slot.innerHTML = '<p class="creator-label">Next script</p><h2>' + esc(first.title) + '</h2>'
         + '<a class="creator-primary" href="' + prefix + '/record?candidate='
         + encodeURIComponent(first.candidate_id) + '"><span aria-hidden="true"></span>Record this script</a>';
-      if (ready.length >= 2) addBatchPicker(slot, ready);
+      if (ready.length >= 2) addBatchPicker(slot, [], ready);
     } else {
       slot.innerHTML = '<p class="creator-empty">No scripts ready to film.</p>';
       shell.querySelector(".creator-solo").classList.add("creator-primary");
@@ -533,26 +545,34 @@
     showDetails();
   }
 
-  function addBatchPicker(slot, ready) {
+  /* 1-Dec (QC call), Ziv: "Instead of start two videos ... This should say start a batch",
+     and Angel asked "can it already include the unfinished videos, the batch? So it will
+     be as priority" - "yes". Videos to finish come first, ticked; then new scripts. A
+     batch keeps him in the recording page from one video to the next (recording.js). */
+  function addBatchPicker(slot, unfinished, ready) {
+    var rows = unfinished.map(function (c) {
+      return { id: c.candidate_id, title: c.title, continue: c.continue_upload_id };
+    }).concat(ready.map(function (idea) { return { id: idea.candidate_id, title: idea.title }; }));
     var picker = document.createElement("details");
     picker.className = "batch-picker";
-    picker.innerHTML = '<summary>Record a batch</summary><fieldset><legend>Choose scripts in filming order</legend>'
-      + ready.map(function (idea, index) {
+    picker.innerHTML = '<summary>Record a batch</summary><fieldset><legend>Choose videos in filming order</legend>'
+      + rows.map(function (row, index) {
         return '<label><input type="checkbox" value="' + index + '"' + (index < 2 ? " checked" : "")
-          + '><span>' + esc(idea.title) + '</span></label>';
-      }).join("") + '</fieldset><button class="creator-primary" type="button">Start 2 videos</button><p role="status"></p>';
+          + '><span>' + (row.continue ? '<b class="batch-finish">Finish: </b>' : "") + esc(row.title) + '</span></label>';
+      }).join("") + '</fieldset><button class="creator-primary" type="button">' + batchLabel(Math.min(2, rows.length))
+      + '</button><p role="status"></p>';
     slot.appendChild(picker);
     var start = picker.querySelector("button");
     function selected() {
       return Array.from(picker.querySelectorAll("input:checked"), function (input) {
-        var idea = ready[Number(input.value)];
-        return { id: idea.candidate_id, title: idea.title };
+        return rows[Number(input.value)];
       });
     }
+    function batchLabel(count) { return count < 2 ? "Choose at least 2 videos" : "Start a batch (" + count + " videos)"; }
     picker.addEventListener("change", function () {
       var count = selected().length;
       start.disabled = count < 2;
-      start.textContent = count < 2 ? "Choose at least 2 videos" : "Start " + count + " videos";
+      start.textContent = batchLabel(count);
     });
     start.addEventListener("click", function () {
       var items = selected();
