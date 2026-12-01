@@ -312,3 +312,22 @@ async def test_a_first_part_gone_from_the_server_builds_the_rest_on_its_own(edit
     assert "first part" in (video.status_detail or "") and "no longer on the server" in video.status_detail
     assert upload.status == "edited", "the first part's row is left as it was"
     assert video.continuation is None or video.continuation.get("state") != "joined_result"
+
+
+async def test_today_lists_videos_to_finish_for_the_record_card(editorial_session):
+    # 1-Dec (QC call): the owner's Record card and batch put videos to finish first.
+    db, ws = editorial_session, uuid.uuid4()
+    candidate, _packet, upload = await seed(db, ws, heard=LINES[:2])
+    await continuation.send_back(db, ws, upload.id)
+    await db.commit()
+
+    rows = today._continuing_rows(await continuation.waiting_list(db, ws))
+    assert rows == [
+        {
+            "continue_upload_id": str(upload.id),
+            "candidate_id": str(candidate.id),
+            "title": candidate.title,
+            "repeat_line": LINES[1],
+            "building": False,
+        }
+    ]

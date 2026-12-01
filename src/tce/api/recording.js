@@ -211,15 +211,33 @@ function rebindIdeas(ideas, next) {
     renderBatch();
   }
 
+  /* 1-Dec (QC call): a batch item may be a video sent back to be finished
+     (`item.continue`, its upload id), found in the "To continue recording" list, or a
+     new script, found in the ready list. */
+  function batchMatch(item, idea) {
+    if (!idea) return false;
+    return item.continue ? idea.continue_upload_id === item.continue
+      : idea.candidate_id === item.id && !idea.continue_upload_id;
+  }
+
   function batchIdea(item) {
-    return state.ideas.find(idea => idea.candidate_id === item.id && idea.active_session_status !== "finalizing");
+    const pool = item.continue ? state.continueItems : state.ideas;
+    return pool.find(idea => batchMatch(item, idea) && idea.active_session_status !== "finalizing");
+  }
+
+  /* The next video of the batch. 1-Dec (QC call), Ziv: "start a batch should literally
+     not get out of the camera mode, record mode, recording page". It no longer waits
+     for the take before it to be saved: that save carries on in the background
+     (recording-resume.js), and the list below says when it lands. */
+  function batchNextItem() {
+    return batchQueueReady && batch.items.find(item => !item.saved && !item.session && batchIdea(item));
   }
 
   function renderBatch() {
     if (!batch) return;
     const saved = batch.items.filter(item => item.saved).length;
     const pending = batch.items.find(item => item.session && !item.saved);
-    const next = batchQueueReady && !pending && batch.items.find(item => !item.saved && batchIdea(item));
+    const next = batchNextItem();
     $("batchPanel").hidden = false;
     $("finishNext").hidden = true;
     $("finishStatusClose").hidden = !!pending;
@@ -676,8 +694,10 @@ function rebindIdeas(ideas, next) {
   function showNextScript() {
     if (batch) { renderBatch(); return; }
     const button = $("finishNext");
-    const next = !window.TCE_SCOPED && state.finishedCandidate && state.ideas.find(idea =>
-      idea.candidate_id !== state.finishedCandidate && idea.active_session_status !== "finalizing");
+    // 1-Dec (QC call): a video waiting to be finished is offered before a new script.
+    const open = idea => idea.candidate_id !== state.finishedCandidate && idea.active_session_status !== "finalizing";
+    const next = !window.TCE_SCOPED && state.finishedCandidate
+      && (state.continueItems.find(open) || state.ideas.find(open));
     button.hidden = !next;
     if (!next) return;
     button.textContent = `Record next: ${next.title}`;
@@ -692,7 +712,13 @@ function rebindIdeas(ideas, next) {
       const named = new URLSearchParams(window.location.search).get("candidate");
       const data = await earlyOrAsk("/recording-queue" + (named ? `?candidate=${encodeURIComponent(named)}` : ""));
       state.ideas = data.ideas || [];
-      state.continueItems = batch ? [] : (data.continue || []);
+      // 1-Dec (QC call): a batch can hold videos to finish, so it keeps this list too
+      // (its tabs stay hidden in a batch). Outside a batch, the first visit opens on
+      // the videos to finish: they come before new scripts.
+      const firstLoad = !state.queueLoaded;
+      state.queueLoaded = true;
+      state.continueItems = data.continue || [];
+      if (firstLoad && !batch && state.continueItems.length) state.queueTab = "continue";
       state.continueLabel = data.continue_label;
       batchQueueReady = true;
       renderQueue();
@@ -1370,8 +1396,8 @@ function rebindIdeas(ideas, next) {
 
   function chooseIdea(idea) {
     if (batch) {
-      const index = batch.items.findIndex(item => item.id === idea.candidate_id);
-      $("studioName").textContent = `Video ${index + 1} of ${batch.items.length}`;
+      const index = batch.items.findIndex(item => batchMatch(item, idea));
+      if (index >= 0) $("studioName").textContent = `Video ${index + 1} of ${batch.items.length}`;
     }
     if (state.idea?.packet_id === idea.packet_id
         && (state.idea?.continue_upload_id || null) === (idea.continue_upload_id || null)) { openIdea(idea); return; }
@@ -2033,7 +2059,7 @@ function rebindIdeas(ideas, next) {
     const title = state.idea?.title || "";
     state.finishedCandidate = state.idea?.candidate_id;
     state.rewardSession = session.id;
-    const batchItem = batch?.items.find(item => item.id === state.finishedCandidate && !item.saved);
+    const batchItem = batch?.items.find(item => batchMatch(item, state.idea) && !item.saved);
     if (batchItem) { batchItem.session = session.id; keepBatch(); }
     window.TCEResume.rememberFinish({ sessionId: session.id, candidateId: state.finishedCandidate, title });
     finishNote("send", "Sending the last clip in the background. You can leave this page.");
@@ -2047,6 +2073,13 @@ function rebindIdeas(ideas, next) {
     if (dialog.open) dialog.close();
     resetTimer();
     state.finishing = false;
+    // 1-Dec (QC call): in a batch, Finish goes straight on to the next video, camera
+    // still open; only the last one (or one that cannot open) goes back to the list.
+    const next = batch && batchNextItem();
+    if (next) {
+      chooseIdea(batchIdea(next));
+      return;
+    }
     showQueue();
     if (window.TCEResume.owes(session.id)) paintSaving({ kind: "sending" }, title);
   }
