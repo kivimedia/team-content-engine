@@ -111,6 +111,9 @@ async def test_a_thin_idea_is_read_with_why_now_evidence_angle_takeaway_and_poin
     assert "The video would make these points:" in text and "  3. Third point." in text, text
     assert "Ready to decide" in text, text
     assert "Not ready" not in text, text
+    # T-22810: what making it takes is said too (the seeded script is 'ready').
+    assert "What it takes: The script is written (" in text and "so it can be recorded." in text, text
+    assert "the takeaway and what it takes before asking" in text, text
 
 
 async def test_an_idea_with_nothing_on_record_is_named_not_ready(
@@ -168,3 +171,37 @@ def test_a_closing_question_to_the_viewer_is_not_offered_as_the_takeaway():
     pack = decision_pack.build(detail, [])
     assert pack["takeaway"] == "Silence is information, so ask again."
     assert pack["takeaway_proposed"] is True
+
+
+def test_what_it_takes_says_script_length_hold_and_research():
+    """18 Nov call (T-22810): nothing said what an idea would take to make."""
+    none = decision_pack.build({"brief": {"values": {}}, "script": None}, [])
+    assert none["takes"] == "No script yet: once it is chosen, one takes a few minutes to write."
+
+    lines = ["word " * 25, "word " * 25, "word " * 25]  # 75 words, 30 seconds at 150 a minute
+    ready = decision_pack.build(
+        {"brief": {"values": {}}, "script": {"status": "ready", "script_phrases": lines, "points": []}}, []
+    )
+    assert ready["takes"] == "The script is written (3 lines, about 30 seconds on camera), so it can be recorded."
+
+    held = decision_pack.build(
+        {
+            "brief": {"values": {}},
+            "script": {"status": "draft", "script_phrases": ["A short line."], "points": []},
+            "research": {"state": "running"},
+        },
+        [],
+    )
+    assert held["takes"] == (
+        "A script is written (1 line, about 5 seconds on camera) but the safety check is "
+        "holding it, so it needs a look before recording; research on it is still running."
+    )
+
+
+def test_the_owner_brief_says_what_each_choice_does_once_a_call():
+    from pathlib import Path
+
+    brief = (Path(__file__).resolve().parents[2] / "deploy/voice-seat/tce-brief.md").read_text()
+    assert "say the big\n   idea, why now, what the source said, the takeaway and what it takes" in brief
+    assert "The first time on a call you ask him to decide" in brief
+    assert "good puts it on this week's list" in brief and "bad puts it away" in brief

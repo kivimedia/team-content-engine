@@ -602,10 +602,12 @@ export function register(server, call, { reply, failure, shortId }) {
           lines.push('The video would make these points:');
           p.points.forEach((x, n) => lines.push(`  ${n + 1}. ${x}`));
         }
+        // 18 Nov: what making it takes was never said (script, length, a hold).
+        if (p.takes) lines.push(`What it takes: ${p.takes}`);
         if (p.missing?.length) lines.push(`Still missing: ${p.missing.join(', ')}.`);
         if (!p.ready) lines.push('Not ready to decide yet: say what is missing before asking him to decide.');
         else if (!t.decision && !t.in_this_week && !isAway(t)) {
-          lines.push('Ready to decide: read him why now, what the source said and the takeaway before asking.');
+          lines.push('Ready to decide: read him why now, what the source said, the takeaway and what it takes before asking.');
         }
       } else if (b.takeaway) {
         lines.push(`Takeaway: ${b.takeaway}`);
