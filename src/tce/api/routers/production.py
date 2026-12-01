@@ -2579,7 +2579,7 @@ async def recording_queue(
     ideas: list[dict[str, Any]] = []
     # T-25711: the visual hook picked for each video in the hook library, so the
     # studio coaches it without a second request. A workspace with no library has none.
-    from tce.hooks import format_library, owner_proofs
+    from tce.hooks import format_library, hook_number, owner_proofs
     from tce.hooks import library as hook_library
 
     hook_week = lineup_service.week_start_for(None).date().isoformat()
@@ -2601,6 +2601,9 @@ async def recording_queue(
         visual_hooks = hook_library.for_video(ws, hook_week, str(candidate.id))
         for hook in visual_hooks:
             hook["preview_url"] = f"hooks/{hook['id']}/preview"
+        # 1-Dec (QC call): the number taken from this script (he can change it) and a short
+        # menu of other hooks to swap to before he presses record.
+        hook_number.attach(visual_hooks, packet)
         if owner_view:
             await owner_proofs.attach(ws, visual_hooks)
         ideas.append(

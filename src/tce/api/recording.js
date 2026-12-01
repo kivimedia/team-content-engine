@@ -37,6 +37,31 @@ function visualHookModel(payload, apiV1 = "/api/v1") {
       ? (first.owner_proof.edited_url ? apiV1 + "/" + first.owner_proof.edited_url : null)
       : `${apiV1}/hooks/${encodeURIComponent(first.id)}/${typeof window !== "undefined" && window.TCE_SCOPED ? "demo?v=pinwheel2" : "preview"}`,
     tip: `Visual hook: ${first.name}. ${coach[0] || ""}`.trim(),
+    number: visualHookNumberModel(first.number),
+    // 1-Dec (QC call): "like a fancy restaurant: point at a dish, send it back, get another".
+    menu: (Array.isArray(first.menu) ? first.menu : []).filter((item) => item && item.id && item.name).slice(0, 3),
+  };
+}
+
+/* 1-Dec (QC call): the number a number hook shows comes from the script ("we
+   recommend the number is X, it's in the script, would you like to change it?"),
+   he can type another, and with no number that fits it says so and offers a
+   rewrite or another hook. Never his fingers. Pure, so it is tested in Node. */
+function visualHookNumberModel(number) {
+  if (!number || typeof number !== "object") return null;
+  const value = String(number.value || "");
+  return {
+    value,
+    recommended: String(number.recommended || ""),
+    say: String(number.say || ""),
+    source: number.source || "none",
+    missing: !value,
+    attention: Boolean(number.needs_attention),
+    // A rewrite is offered whenever the opening itself does not say the number.
+    offerRewrite: !number.in_opening && number.source !== "owner",
+    // Back to the script's number, when he typed his own over it.
+    offerReset: number.source === "owner" && Boolean(number.recommended),
+    badge: value ? `Number: ${value}` : "No number yet",
   };
 }
 
@@ -367,10 +392,104 @@ function rebindIdeas(ideas, next) {
     tip.textContent = model.tip;
     tip.hidden = false;
     box.hidden = false;
+    const live = state.recorder && state.recorder.state !== "inactive";
+    paintVisualHookNumber(model.number);
+    paintVisualHookMenu(model, live);
     let seen = false;
     try { seen = localStorage.getItem(visualHookSeenKey(asked, model.hooks[0].id)) === "1"; } catch { /* private mode */ }
-    const live = state.recorder && state.recorder.state !== "inactive";
-    if (!seen && !live) openVisualHookSheet();
+    // A number hook with no number in its opening asks him once more, even if seen.
+    if ((!seen || model.number?.attention) && !live) openVisualHookSheet();
+  }
+
+  /* 1-Dec (QC call): "we recommend the number is X, it's in the script, would you
+     like to change it?" The number is the system's, shown and editable here. */
+  function paintVisualHookNumber(number) {
+    const box = $("visualHookNumber");
+    const badge = $("visualHookBadge");
+    box.hidden = !number;
+    badge.hidden = !number;
+    $("visualHookNumberState").textContent = "";
+    if (!number) return;
+    badge.textContent = number.badge;
+    badge.classList.toggle("is-missing", number.missing);
+    $("visualHookNumberSay").textContent = number.say;
+    $("visualHookNumberInput").value = number.value;
+    $("visualHookNumberReset").hidden = !number.offerReset;
+    $("visualHookRewrite").hidden = !number.offerRewrite;
+    $("visualHookSwapTitle").textContent = number.missing
+      ? "Are you sure you want the number hook on this one? Maybe one of these"
+      : "Swap it for another hook";
+  }
+
+  function paintVisualHookMenu(model, live) {
+    const list = $("visualHookSwapList");
+    list.replaceChildren(...model.menu.map((item) => {
+      const card = document.createElement("article");
+      card.className = "visual-hook-swap-item";
+      const name = document.createElement("strong");
+      name.textContent = item.name;
+      const why = document.createElement("span");
+      why.textContent = item.why || item.what || "";
+      const use = document.createElement("button");
+      use.type = "button";
+      use.className = "visual-hook-how";
+      use.textContent = "Use this hook";
+      use.disabled = Boolean(live);
+      use.addEventListener("click", () => swapVisualHook(item, use));
+      card.append(name, why, use);
+      return card;
+    }));
+    $("visualHookSwap").hidden = !model.menu.length;
+    $("visualHookSwapOpen").hidden = !model.menu.length || Boolean(live);
+  }
+
+  async function hooksApi(path, body) {
+    return answer(await fetch(`${apiV1}/hooks${path}`, {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    }));
+  }
+
+  async function saveVisualHookNumber(body, button) {
+    const idea = state.idea;
+    const hook = idea?.visual_hooks?.[0];
+    if (!idea || !hook) return;
+    const status = $("visualHookNumberState");
+    button.disabled = true;
+    status.textContent = body.action === "rewrite" ? "Asking TCE to rewrite the opening" : "Saving";
+    try {
+      const data = await hooksApi(`/${encodeURIComponent(hook.id)}/number`, { candidate_id: idea.candidate_id, ...body });
+      hook.number = data.number;
+      state.visualHook.number = visualHookNumberModel(data.number);
+      paintVisualHookNumber(state.visualHook.number);
+      status.textContent = data.detail || "Saved. The edit puts this number on the screen.";
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  // Point at a dish, send it back, get another: the hook changes on this video and
+  // the opening is rewritten for it, the same as moving it in the Hook Studio.
+  async function swapVisualHook(item, button) {
+    const idea = state.idea;
+    if (!idea || (state.recorder && state.recorder.state !== "inactive")) return;
+    button.disabled = true;
+    button.textContent = "Switching";
+    try {
+      await hooksApi(`/${encodeURIComponent(item.id)}/pick`, { candidate_id: idea.candidate_id });
+      const data = await api(`/recording-queue?candidate=${encodeURIComponent(idea.candidate_id)}`);
+      const fresh = (data.ideas || []).find((one) => one.candidate_id === idea.candidate_id);
+      idea.visual_hooks = fresh ? fresh.visual_hooks : [];
+      closeVisualHookSheet();
+      paintVisualHook(idea);
+      showNotice(`Swapped to ${item.name}. TCE is rewriting the opening for it; reopen the script in a minute to see it.`, 7000);
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = "Use this hook";
+      showNotice(error.message);
+    }
   }
 
   function formatSeenKey(candidateId, formatId) {
@@ -444,6 +563,18 @@ function rebindIdeas(ideas, next) {
 
   $("visualHookHow").addEventListener("click", () => openVisualHookSheet());
   $("visualHookReady").addEventListener("click", () => closeVisualHookSheet());
+  $("visualHookSwapOpen").addEventListener("click", () => {
+    openVisualHookSheet();
+    $("visualHookSwap").scrollIntoView({ block: "start", behavior: "smooth" });
+  });
+  $("visualHookNumberForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    saveVisualHookNumber({ action: "set", number: $("visualHookNumberInput").value.trim() || null }, $("visualHookNumberSave"));
+  });
+  $("visualHookNumberReset").addEventListener("click", (event) =>
+    saveVisualHookNumber({ action: "set", number: null }, event.currentTarget));
+  $("visualHookRewrite").addEventListener("click", (event) =>
+    saveVisualHookNumber({ action: "rewrite" }, event.currentTarget));
 
   function showNotice(message, timeout = 4200) {
     const notice = $("notice");

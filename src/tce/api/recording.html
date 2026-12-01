@@ -115,6 +115,25 @@
         <h2 id="visualHookSheetTitle"></h2>
         <video id="visualHookClip" class="visual-hook-clip" muted loop playsinline preload="metadata"></video>
         <p id="visualHookWhat" class="visual-hook-what"></p>
+        <!-- 1-Dec (QC call): the number comes from the script and he can change it; never his fingers. -->
+        <div id="visualHookNumber" class="visual-hook-number" hidden>
+          <strong class="visual-hook-label">Your number</strong>
+          <p id="visualHookNumberSay" class="visual-hook-number-say"></p>
+          <form id="visualHookNumberForm" class="visual-hook-number-form">
+            <input id="visualHookNumberInput" type="text" maxlength="24" autocomplete="off" aria-label="The number on screen" placeholder="80% or 7 million">
+            <button id="visualHookNumberSave" type="submit" class="visual-hook-how">Use this number</button>
+          </form>
+          <div class="visual-hook-number-actions">
+            <button id="visualHookNumberReset" type="button" class="visual-hook-how" hidden>Use the script's number</button>
+            <button id="visualHookRewrite" type="button" class="visual-hook-how" hidden>Rewrite the opening around a number</button>
+          </div>
+          <p id="visualHookNumberState" class="visual-hook-number-state" role="status"></p>
+        </div>
+        <!-- 1-Dec (QC call): "like a fancy restaurant: point at a dish, send it back, get another". -->
+        <div id="visualHookSwap" class="visual-hook-swap" hidden>
+          <strong id="visualHookSwapTitle" class="visual-hook-label">Swap it for another hook</strong>
+          <div id="visualHookSwapList" class="visual-hook-swap-list"></div>
+        </div>
         <strong class="visual-hook-label">Before you press record</strong>
         <ul id="visualHookCoach" class="visual-hook-coach"></ul>
         <button id="visualHookReady" type="button" class="visual-hook-ready">Ready to record</button>
@@ -157,8 +176,9 @@
         <p id="bigIdea"></p>
         <div id="hookPanel" class="hook-panel"></div>
         <div id="visualHook" class="visual-hook" hidden>
-          <span class="visual-hook-line">Visual hook: <strong id="visualHookTitle"></strong></span>
+          <span class="visual-hook-line">Visual hook: <strong id="visualHookTitle"></strong> <span id="visualHookBadge" class="visual-hook-badge" hidden></span></span>
           <button id="visualHookHow" type="button" class="visual-hook-how">How to film it</button>
+          <button id="visualHookSwapOpen" type="button" class="visual-hook-how" hidden>Swap hook</button>
         </div>
         <div id="trendFormat" class="visual-hook trend-format-line" hidden>
           <span class="visual-hook-line">Format: <strong id="trendFormatTitle"></strong></span>

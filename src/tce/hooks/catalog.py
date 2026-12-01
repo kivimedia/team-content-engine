@@ -127,13 +127,16 @@ HOOKS: tuple[Hook, ...] = (
         "big-number",
         "Big number",
         "Your number fills the screen on the word, with a ding, then you are back.",
-        "Say the number out loud and clearly, for example eighty percent.",
+        "Say your number out loud and clearly. TCE takes it from your script, and you can change it.",
         fits=(r"\d[\d,.]*(?:\s?%|\s?percent)?", r"\b(two|three|four|five|six|seven|eight|nine|ten|hundred|thousand|million|percent)\b"),
         fit_reason="it has a number to put on the screen",
+        # 1-Dec (QC call): "If 80 is the number, what if the number is 7 million? What does it
+        # have to do with my hands?" No finger counting here: the number comes from the script
+        # (hook_number.py), he can type another, and the edit puts it on the screen.
         coach=(
             "Stand at arm's length, eyes on the lens.",
-            "Hold up the number with your fingers if it is small, otherwise hands low.",
-            "Say the number out loud and clearly, for example eighty percent.",
+            "Hands relaxed. The number fills the screen on its own; you do not show it.",
+            "Say your number out loud and clearly, on its own beat.",
         ),
         script_need="a specific number said out loud in the first line, taken from the evidence, never invented",
     ),
@@ -388,3 +391,26 @@ def matches(hook: Hook, text: str) -> str | None:
         if found:
             return found.group(0).strip()
     return None
+
+
+def menu(text: str, current: str | None = None, limit: int = 3) -> list[dict[str, str]]:
+    """A short menu of other hooks for one video (1-Dec QC call): "like a fancy
+    restaurant: point at a dish, send it back, get another".
+
+    Hooks whose rule fits words in `text` come first, each with why; then hooks that
+    fit any opening. Hooks that need a picture, a marked moment or a viewer comment
+    are left out, so every dish on the menu is one tap."""
+    fitted: list[dict[str, str]] = []
+    open_any: list[dict[str, str]] = []
+    for hook in HOOKS:
+        if hook.id == current or PREREQUISITES.get(hook.id):
+            continue
+        item = {"id": hook.id, "name": hook.name, "what": hook.what}
+        if hook.fits:
+            word = matches(hook, text)
+            if word:
+                reason = hook.fit_reason or "it fits this script"
+                fitted.append({**item, "why": f"{reason[:1].upper()}{reason[1:]} (“{word}”)."})
+        else:
+            open_any.append({**item, "why": "It fits any opening."})
+    return (fitted + open_any)[:limit]

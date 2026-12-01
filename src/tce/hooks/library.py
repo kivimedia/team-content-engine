@@ -284,6 +284,29 @@ async def set_script(
     return False
 
 
+async def set_input(
+    ws: uuid.UUID, week: str, hook_id: str, candidate_id: str, key: str, value: Any
+) -> str | None:
+    """Set (or clear, with None) one input on the pick of this hook on this video
+    (1-Dec QC call: the number he types for a number hook). Looks back from `week`
+    like for_video does; returns the week the pick lives in, or None when there is
+    no such pick."""
+    async with _LOCK:
+        data = read_store(ws)
+        for key_week in sorted((k for k in data["weeks"] if k <= week), reverse=True):
+            for entry in reversed(data["weeks"][key_week]):
+                if entry.get("hook_id") == hook_id and entry.get("candidate_id") == candidate_id:
+                    inputs = dict(entry.get("inputs") or {})
+                    if value is None:
+                        inputs.pop(key, None)
+                    else:
+                        inputs[key] = value
+                    entry["inputs"] = inputs
+                    write_store(ws, data)
+                    return key_week
+    return None
+
+
 async def unpick(ws: uuid.UUID, week: str, hook_id: str) -> None:
     async with _LOCK:
         data = read_store(ws)

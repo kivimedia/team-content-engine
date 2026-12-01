@@ -135,6 +135,22 @@ main { width: min(100%, 980px); margin: 0 auto; }
 .visual-hook-what { margin: 0; font-size: 1rem; line-height: 1.45; }
 .visual-hook-coach { margin: 0; padding-inline-start: 20px; font-size: 1rem; line-height: 1.45; }
 .visual-hook-coach li + li { margin-top: 4px; }
+/* 1-Dec (QC call): the number from the script, his to change, and the swap menu. */
+.visual-hook .visual-hook-how[hidden] { display: none; }
+.visual-hook-badge { color: var(--ink); font-weight: 700; }
+.visual-hook-badge.is-missing { color: #b3261e; }
+.visual-hook-number, .visual-hook-swap { justify-self: stretch; display: grid; gap: 8px; padding: 10px 12px; border: 2px solid var(--lake); border-radius: 12px; }
+.visual-hook-number[hidden], .visual-hook-swap[hidden] { display: none; }
+.visual-hook-number-say { margin: 0; font-size: 1rem; line-height: 1.45; }
+.visual-hook-number-form { display: flex; gap: 8px; flex-wrap: wrap; }
+.visual-hook-number-form input { flex: 1 1 140px; min-width: 0; min-height: 44px; padding: 0 10px; border: 2px solid var(--ink); border-radius: 10px; font-size: 1.1rem; font-weight: 800; }
+.visual-hook-number-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.visual-hook-number-actions [hidden] { display: none; }
+.visual-hook-number-state { margin: 0; font-size: 0.95rem; }
+.visual-hook-number-state:empty { display: none; }
+.visual-hook-swap-list { display: grid; gap: 8px; }
+.visual-hook-swap-item { display: grid; gap: 4px; justify-items: start; padding: 8px 0; border-top: 1px solid rgba(0, 0, 0, 0.12); }
+.visual-hook-swap-item span { font-size: 0.95rem; line-height: 1.4; }
 .visual-hook-ready { justify-self: stretch; min-height: 52px; border: 0; border-radius: 12px; background: var(--lake); color: #fff; font-weight: 900; font-size: 1.05rem; }
 .camera-empty .camera-hook-tip { color: #ffffff; font-weight: 800; }
 /* T-25834: a trend format on this video, one step per screen with its drawing */
