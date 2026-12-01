@@ -8,6 +8,9 @@ POST   /hooks/{id}/pick            {"candidate_id": optional} pick it for this w
                                    no video named, TCE puts it on the one it fits. The
                                    script is then rewritten to open on it (T-25711)
 DELETE /hooks/{id}/pick            take it out of this week
+POST   /hooks/{id}/number          {"candidate_id", "number": "7 million" | null, "action": "set" |
+                                   "rewrite"} a number hook's number on one video: his own, or
+                                   back to the script's, or the opening rewritten around one (1-Dec)
 POST   /hooks/style                {"accent": "#2EA3F2" | null} his color for the edit
 GET    /hooks/trending?again=1     the trending video studio: this week's most watched
                                    short videos in his field (YouTube, once a day)
@@ -46,7 +49,7 @@ from tce.api.private_access import require_private_workspace, scoped_editor_work
 from tce.api.routers.editorial import get_editorial_sessionmaker
 from tce.editorial import lineup as lineup_service
 from tce.editorial.common import open_session
-from tce.hooks import ai_match, format_library, format_script, formats, library, owner_proofs, script_fit, trend_idea, trending
+from tce.hooks import ai_match, format_library, format_script, formats, hook_number, library, owner_proofs, script_fit, trend_idea, trending
 from tce.hooks.catalog import BY_ID
 
 EditorKey = Annotated[str | None, Header(alias="X-TCE-Editor-Key")]
@@ -81,11 +84,19 @@ def _opening_inputs(hook_id, inputs):
     from tce.hooks.catalog import PREREQUISITES
     import math
     allowed = {"title", "keyword", "spoken_hook", *PREREQUISITES.get(hook_id, ())}
+    if hook_id in hook_number.NUMBER_HOOKS:
+        allowed.add("number")  # 1-Dec (QC call): the number on screen, his to change
     values = {}
     for key, v in (inputs or {}).items():
         if key not in allowed or v is None or v == "":
             if key not in allowed:
                 raise HTTPException(422, detail="Unknown input for this opening: " + key[:64])
+            continue
+        if key == "number":
+            try:
+                values[key] = hook_number.clean_number(v)
+            except ValueError as error:
+                raise HTTPException(422, detail=str(error)) from None
             continue
         if key.endswith("_s"):
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 <= v <= 86400:
@@ -538,6 +549,55 @@ async def pick_hook(
         else:
             background.add_task(script_fit.fit_script, sm, ws, week, entry["candidate_id"], hook_id)
     return await _page(ws, week, lineup, editor_key)
+
+
+class NumberRequest(BaseModel):
+    candidate_id: str
+    number: str | None = None
+    action: str = "set"  # "set": his number (None goes back to the script's); "rewrite"
+
+
+@router.post("/{hook_id}/number")
+async def hook_number_for_video(
+    hook_id: str,
+    body: NumberRequest,
+    background: BackgroundTasks,
+    ws: uuid.UUID = Depends(require_owner),
+    sm: Any = Depends(get_editorial_sessionmaker),
+) -> dict[str, Any]:
+    """1-Dec (QC call): "we recommend the number is X, it's in the script; would you like
+    to change it?" Sets the number a number hook shows on one video, or (action
+    "rewrite") has the opening rewritten around a real number from the evidence."""
+    if hook_id not in hook_number.NUMBER_HOOKS:
+        raise HTTPException(status_code=404, detail="That hook shows no number")
+    if body.action not in {"set", "rewrite"}:
+        raise HTTPException(status_code=422, detail="Use set or rewrite")
+    from tce.hooks import edit_open
+
+    if edit_open.selected(ws, body.candidate_id) != hook_id:
+        raise HTTPException(status_code=409, detail="That hook is no longer on this video. Reload the page.")
+    week = _week_key()
+    detail = ""
+    if body.action == "set":
+        try:
+            number = hook_number.clean_number(body.number)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
+        found = await library.set_input(ws, week, hook_id, body.candidate_id, "number", number)
+    else:
+        found = await library.set_input(ws, week, hook_id, body.candidate_id, "number", None)
+    if found is None:
+        raise HTTPException(status_code=404, detail="That hook is not picked for this video")
+    if body.action == "rewrite":
+        detail = "Rewriting the opening around a real number from your evidence. Open the script again in a minute to see it."
+        background.add_task(script_fit.fit_script, sm, ws, found, body.candidate_id, hook_id)
+    hooks = library.for_video(ws, week, body.candidate_id)
+    packet = await script_fit._current_packet(sm, ws, body.candidate_id)
+    if packet is not None:
+        hook_number.attach(hooks, packet)
+    hook = next((h for h in hooks if h["id"] == hook_id), {})
+    return {"candidate_id": body.candidate_id, "hook_id": hook_id,
+            "number": hook.get("number"), "rewriting": body.action == "rewrite", "detail": detail}
 
 
 @router.delete("/{hook_id}/pick")

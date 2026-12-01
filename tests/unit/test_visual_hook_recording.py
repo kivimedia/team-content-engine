@@ -91,7 +91,10 @@ def test_api_hooks_for_a_video(monkeypatch, store):
 
 def _model(payload):
     source = (API / "recording.js").read_text(encoding="utf-8")
-    fn = re.search(r"^function visualHookModel\(.*?^\}\r?$", source, re.M | re.S).group(0)
+    fn = "\n".join(
+        re.search(rf"^function {name}\(.*?^\}}\r?$", source, re.M | re.S).group(0)
+        for name in ("visualHookModel", "visualHookNumberModel")
+    )
     script = fn + f"\nprocess.stdout.write(JSON.stringify(visualHookModel({json.dumps(payload)}, '/tce/api/v1')));"
     return json.loads(subprocess.run([NODE, "-e", script], check=True, capture_output=True, text=True, timeout=30).stdout)
 
