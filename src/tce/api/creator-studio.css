@@ -50,14 +50,17 @@
 .owner-proof-index ul { margin: .3rem 0; padding-inline-start: 1.25rem; }
 .owner-proof-index li { margin: .35rem 0; }
 .owner-proof-index li span { color: var(--helper); font-size: .88rem; }
-.card.hook-card.owner-proof-card { display: block; }
+.card.hook-card.missing-owner-take { display: block; }
 .owner-hook-proof p { margin: .45rem 0; overflow-wrap: anywhere; }
 .owner-proof-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .owner-proof-pair figure { margin: 0; }
 .owner-proof-pair figcaption, .owner-proof-needed { font-weight: 650; color: var(--ink); }
 .owner-proof-pair video { display: block; width: 100%; max-height: 300px; background: var(--ink); border-radius: 6px; }
-.owner-trend-card .trend-top { display: block; }
-.owner-trend-comparison video { display: block; max-height: min(62vh, 440px); max-width: 100%; width: auto; background: var(--ink); border-radius: 6px; }
-.owner-trend-comparison p { overflow-wrap: anywhere; }
+.owner-grid-preview { min-width: 0; }
+.trend-top > .owner-grid-preview { grid-area: ex; }
+.owner-grid-preview video { display: block; width: 100%; aspect-ratio: 9/16; object-fit: contain; background: var(--ink); }
+.owner-trend-card p { overflow-wrap: anywhere; }
 .trend-versions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.owner-grid-preview .trend-versions { margin: 6px; }
+.owner-grid-preview .trend-versions button { flex: 1 1 auto; min-width: 0; padding: 5px; white-space: normal; }
 .trend-versions [aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--white); }

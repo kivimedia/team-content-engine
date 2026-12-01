@@ -35,6 +35,22 @@ def publish(folder):
     return manifest, source, edited
 
 
+def assert_visible_edited_frame(page, panel):
+    """Scroll normally and measure the video bitmap before any playback interaction."""
+    video = panel.locator("video")
+    video.scroll_into_view_if_needed()
+    page.wait_for_function("""v => {
+        if (v.readyState < 2 || !v.currentSrc.includes('/edited#')) return false;
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 24;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(v, 0, 0, 24, 24);
+        const pixels = ctx.getImageData(0, 0, 24, 24).data;
+        const red = pixels.filter((_, i) => i % 4 === 0);
+        return Math.max(...red) - Math.min(...red) > 24;
+    }""", arg=video.element_handle())
+
+
 def test_full_owner_pair_scoped_fence_and_missing_media(store, monkeypatch):
     client = _client(monkeypatch, store)
     monkeypatch.setattr(settings, "owner_workspace_ids", str(WS))
@@ -100,6 +116,16 @@ def test_owner_phone_reaches_the_edited_pair_and_the_missing_take(store, monkeyp
             page.route(
                 "**/api/v1/hooks/studio/clips", lambda route: route.fulfill(json={"clips": []})
             )
+            page.goto("http://tce.test/hooks", wait_until="domcontentloaded")
+            card = page.locator("#recipe-comment-answer")
+            leading = card.locator(":scope > [data-owner-comparison]")
+            leading.wait_for(timeout=5000)
+            assert leading.locator("video").get_attribute("src").split("#")[0].endswith("/edited")
+            assert card.locator('video[src*="/demo"]').count() == 0
+            assert_visible_edited_frame(page, leading)
+            leading.get_by_role("button", name="Original take").click()
+            assert leading.locator("video").get_attribute("src").split("#")[0].endswith("/source")
+            leading.get_by_role("button", name="With this hook").click()
             page.goto("http://tce.test/hooks#my-hook-proofs", wait_until="domcontentloaded")
             index = page.locator("#my-hook-proofs")
             index.get_by_role("link", name="Answer a viewer comment").wait_for()
@@ -109,10 +135,7 @@ def test_owner_phone_reaches_the_edited_pair_and_the_missing_take(store, monkeyp
             card = page.locator("#recipe-comment-answer")
             assert page.url.endswith("/hooks#recipe-comment-answer")
             assert "An owner take" in card.inner_text()
-            videos = card.locator(".owner-proof-pair video")
-            assert videos.count() == 2
-            assert videos.nth(0).get_attribute("src").split("#")[0].endswith("/source")
-            assert videos.nth(1).get_attribute("src").split("#")[0].endswith("/edited")
+            assert card.locator("video").count() == 1
 
             page.wait_for_function(
                 """() => [...document.querySelectorAll('#recipe-comment-answer video')].every(
@@ -197,24 +220,32 @@ def test_owner_phone_switches_between_format_edits_without_fetching_all_media(st
         browser, page = _in_process_page(pw, client)
         try:
             page.route("https://**/*", lambda route: route.abort())
+            page.goto("http://tce.test/trends", wait_until="domcontentloaded")
+            card = page.locator("#format-beat-montage")
+            panel = card.locator(".trend-top > [data-owner-comparison]")
+            panel.wait_for(timeout=5000)
+            assert panel.locator("video").get_attribute("src").split("#")[0].endswith("/edited")
+            assert card.locator('video[src*="/demo"]').count() == 0
+            assert not panel.locator("video").evaluate("v => Boolean(v.closest('details'))")
+            assert_visible_edited_frame(page, panel)
             page.goto("http://tce.test/trends#my-trend-proofs", wait_until="domcontentloaded")
             index = page.locator("#my-trend-proofs[open]")
             index.wait_for()
             assert index.get_by_role("link").count() == 12
             assert index.get_by_text("Partial edit", exact=True).count() == 1
             assert index.get_by_text("Needs a matching take", exact=True).count() == 11
-            assert page.locator("[data-trend-comparison] video[src]").count() == 0
+            # The first frame comes from the edit; original versions load only on request.
+            assert not page.locator('[data-owner-comparison] video[src*="/source"]').count()
             index.locator('a[href$="#format-beat-montage"]').click()
-            panel = page.locator("#format-beat-montage [data-trend-comparison][open]")
             panel.wait_for()
-            assert panel.get_by_text("Cuts align with the original clicks.").is_visible()
-            assert panel.get_by_text("Add the licensed song.").is_visible()
+            assert card.get_by_text("Cuts align with the original clicks.").is_visible()
+            assert card.get_by_text("Add the licensed song.").is_visible()
             for label, suffix in (("With this format", "edited"), ("Original excerpt", "source")):
                 button = panel.get_by_role("button", name=label)
                 button.click()
                 assert button.get_attribute("aria-pressed") == "true"
                 page.wait_for_function("""suffix => {
-                    const v = document.querySelector('[data-trend-comparison][open] video');
+                    const v = document.querySelector('#format-beat-montage [data-owner-comparison] video');
                     return v.currentSrc.includes('/' + suffix + '#') && v.videoWidth > 0 && v.duration > 0;
                 }""", arg=suffix)
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
