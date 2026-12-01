@@ -238,12 +238,18 @@ def recipe(hook: Hook, shots, pictures=(), inputs=None):
         return need("Transcribe the opening so the effect can follow the spoken words.")
     if hid == "big-number":
         number, index = _spoken_number(tokens)
+        # 1-Dec (QC call): the number on screen is the one in the system (his, when he
+        # typed one in the studio), never guessed; the spoken word only times it.
+        typed = str(inputs.get("number") or "").strip()
+        if index is None and typed and key:
+            index = next((i for i, w in enumerate(words) if w is key), 0)
         if index is None:
             return need(
                 "Record or select an opening with the real number in its first four seconds."
             )
         out.update(
-            number=number, cue_s=words[index]["s"], end_s=min(duration, words[index]["s"] + 1.2)
+            number=typed or number, cue_s=words[index]["s"],
+            end_s=min(duration, words[index]["s"] + 1.2),
         )
     if hid in {"proof-pop", "background-jump"}:
         field = "proof_picture" if hid == "proof-pop" else "background_picture"

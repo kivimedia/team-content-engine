@@ -96,6 +96,24 @@
     "Loading your scripts": "טוען את התסריטים שלך",
     "This recording sitting": "ההקלטה של עכשיו",
     "Ready to record": "מוכן להקלטה",
+    // 1-Dec (QC call): the number from the script, his to change, and the hook swap menu.
+    "Your number": "המספר שלך",
+    "Use this number": "להשתמש במספר הזה",
+    "Use the script's number": "להשתמש במספר מהתסריט",
+    "Rewrite the opening around a number": "לכתוב מחדש את הפתיחה סביב מספר",
+    "No number yet": "עדיין אין מספר",
+    "Swap hook": "להחליף פתיח",
+    "Swap it for another hook": "להחליף לפתיח אחר",
+    "Are you sure you want the number hook on this one? Maybe one of these":
+      "בטוח שמתאים כאן פתיח של מספר? אולי אחד מאלה",
+    "Use this hook": "להשתמש בפתיח הזה",
+    "Switching": "מחליף",
+    "It fits any opening.": "מתאים לכל פתיחה.",
+    "Saved. The edit puts this number on the screen.": "נשמר. העריכה תציג את המספר הזה על המסך.",
+    "Your script has no number that fits this hook. Type one you can stand behind, let TCE rewrite the opening around a real number, or pick another hook.":
+      "בתסריט אין מספר שמתאים לפתיח הזה. אפשר להקליד מספר שאפשר לעמוד מאחוריו, לתת ל-TCE לכתוב מחדש את הפתיחה סביב מספר אמיתי, או לבחור פתיח אחר.",
+    "Rewriting the opening around a real number from your evidence. Open the script again in a minute to see it.":
+      "כותב מחדש את הפתיחה סביב מספר אמיתי מהחומר שלך. פותחים שוב את התסריט בעוד דקה כדי לראות.",
     "Choose a script to open the camera.": "בוחרים תסריט כדי לפתוח את המצלמה.",
     "Tap one and the camera opens. Each idea keeps its own clips, so you can move between scripts without losing a take.":
       "בוחרים אחד והמצלמה נפתחת. לכל רעיון יש קליפים משלו, אז אפשר לעבור בין תסריטים בלי לאבד אף טייק.",
@@ -877,6 +895,13 @@
   };
 
   var PATTERNS = [
+    // 1-Dec (QC call): the number hook's number, and swapping hooks before recording.
+    [/^Number: (.+)$/, "המספר: $1"],
+    [/^You set the number to (.+?)\. Say it out loud when you record\.$/, "קבעת את המספר $1. אומרים אותו בקול בזמן ההקלטה."],
+    [/^We recommend (.+?)\. It is in your script: “(.+)”\. Want a different number\? Type it below\.$/,
+      "אנחנו ממליצים על $1. הוא מופיע בתסריט: “$2”. רוצה מספר אחר? מקלידים אותו למטה."],
+    [/^Swapped to (.+?)\. TCE is rewriting the opening for it; reopen the script in a minute to see it\.$/,
+      function (_, name) { return "הוחלף ל" + (EXACT[name] || name) + ". TCE כותב מחדש את הפתיחה בשבילו; פותחים שוב את התסריט בעוד דקה."; }],
     [/^Browse all (\d+) hook recipes$/, "כל $1 מתכוני הפתיחה"],
     [/^Browse all (\d+) trend formats$/, "כל $1 הפורמטים לטרנדים"],
     [/^(.+) editing example$/, function (_, name) { return "דוגמת עריכה: " + (EXACT[name] || name); }],
