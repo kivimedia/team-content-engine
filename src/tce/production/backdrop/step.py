@@ -608,6 +608,8 @@ def run(
         lookset.ids,
         hidden=hidden,
         start_look=int(cfg.get("start_look") or 0),
+        # 1-Dec: random runs of 1-3 by default; a config may still ask for every other scene.
+        alternate=bool(cfg.get("alternate")),
     )
     todo = [s for s in planned if s.swap]
     report["asked"] = len(todo)
