@@ -551,6 +551,16 @@ def run(
     """Runs the step and returns its report (also written to ``<work>/backdrop.json``)."""
     plan, edit, hidden = engine_view(plan_path, cfg["engine_dir"])
     work = Path(plan["work"])
+    if cfg.get("method") == "local":
+        from . import local
+
+        try:
+            report = local.render(plan, edit, hidden, cfg, say=say)
+        except (clips.ClipError, OSError, ValueError, RuntimeError, ImportError) as exc:
+            report = {"method": "local", "asked": 0, "changed": 0, "cost_usd": 0, "scenes": [],
+                      "note": str(exc)[:220]}
+        (work / REPORT).write_text(json.dumps(report, indent=1), encoding="utf-8")
+        return report
     report: dict[str, Any] = {
         "version": VERSION,
         "model": cfg.get("model"),

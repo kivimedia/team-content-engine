@@ -426,3 +426,17 @@ async def test_a_creatorz_video_without_the_switch_tells_the_engine_nothing(
     row = await load(wired["sm"], uid)
     assert "backgrounds" not in row.status_detail
     assert "backdrop" not in prod._read_render_sidecar(row.edited_path)
+
+
+async def test_new_places_on_a_pill_edit_queues_the_local_renderer_without_a_paid_key(
+    offered, client, editorial_sessionmaker, tmp_path, monkeypatch
+):
+    (offered / "lane.webp").write_bytes(b"private test plate")
+    monkeypatch.setattr(settings, "production_backdrop_key", "")
+    src, out = edited_file(tmp_path)
+    uid, _ = await seed(editorial_sessionmaker, src, edited=str(out), status="edited", overrides={})
+    res = await client.post(f"/api/v1/production/uploads/{uid}/backdrop", json={"on":True}, headers=AUTH)
+    assert res.status_code == 202, res.text
+    row = await load(editorial_sessionmaker,uid)
+    assert row.edit_plan["overrides"] == {"backdrop":"local","style":"creatorz"}
+    assert len(client.spawned) == 1

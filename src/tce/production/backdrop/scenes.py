@@ -184,7 +184,9 @@ def rhythm(count: int, seed: int, *, opening_real: bool = True) -> list[bool]:
     if count <= 0:
         return []
     rng = random.Random(seed)
-    low, high = math.floor(SHARE_LOW * count), math.ceil(SHARE_HIGH * count)
+    low, high = math.ceil(SHARE_LOW * count), math.floor(SHARE_HIGH * count)
+    if low > high:
+        low = high = max(1, round((SHARE_LOW + SHARE_HIGH) * count / 2))
     best: list[bool] | None = None
     best_gap = None
     for _ in range(_RHYTHM_TRIES):
@@ -254,3 +256,33 @@ def plan_scenes(
         s.look = look
         s.reason = "new background"
     return scenes
+
+
+def natural_runs(
+    spans: list[tuple[int, int]], fps: int, looks: list[str],
+    hidden: list[tuple[float, float]], seed: int,
+) -> list[dict]:
+    """Build half-open frame intervals. A run holds a location for one to three shots."""
+    shots = []
+    for a, b in spans:
+        # A continuous walking take still has room for natural changes of place.
+        parts = max(1, int((b - a) / (5 * fps) + 0.5))
+        for i in range(parts):
+            shots.append((a + (b-a)*i//parts, a + (b-a)*(i+1)//parts))
+    visible = [i for i, (a, b) in enumerate(shots) if _hidden_share(a/fps, b/fps, hidden) <= HIDDEN_SHARE]
+    marks = dict(zip(visible, rhythm(len(visible), seed), strict=True))
+    groups = []
+    next_look = seed % len(looks) if looks else 0
+    look = None
+    for i, (a, b) in enumerate(shots):
+        if not looks or not marks.get(i):
+            look = None
+        elif look is None:
+            look = looks[next_look % len(looks)]
+            next_look += 1
+        if groups and groups[-1]["look"] == look and groups[-1]["shots"] < RUN_MAX:
+            groups[-1]["end"] = b
+            groups[-1]["shots"] += 1
+        else:
+            groups.append({"start": a, "end": b, "look": look, "shots": 1})
+    return groups
