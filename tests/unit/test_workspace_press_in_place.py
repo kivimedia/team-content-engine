@@ -548,6 +548,47 @@ def test_week_moves_answer_at_once_and_each_goes_in_order(server, browser, tmp_p
     assert page.errors == [], page.errors
 
 
+@pytest.fixture
+def pickup_upload(server):
+    from tests.unit.test_continue_recording import LINES, seed
+
+    async def take():
+        async with server["sm"]() as db:
+            _cand, _packet, upload = await seed(db, WS, heard=LINES[:2])
+            await db.commit()
+            return str(upload.id)
+    return asyncio.run(take())
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_review_menu_and_continuity_request_on_each_screen(server, pickup_upload, browser, tmp_path, width):
+    uid = pickup_upload
+    page = _page(browser, size={"width": width, "height": 860})
+    page.goto(server["base"] + "/library")
+    pipeline = page.locator(".pipeline button")
+    pipeline.first.wait_for()
+    assert [button.locator("span").inner_text() for button in pipeline.all()] == [
+        "Newly recorded", "Pending editing", "Pending publishing", "Published",
+    ]
+    card = page.locator(f'article[data-upload="{uid}"]')
+    card.wait_for()
+    assert pipeline.count() == 4
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    card.locator(".card-more > summary").click()
+    card.locator("[data-send-back]").click()
+    form = card.locator(".send-back-form")
+    form.wait_for()
+    assert not card.locator(".card-more").evaluate("(el) => el.open")
+    form.locator("[data-continuity-note]").fill("Clean-shaven in the original.")
+    form.locator("[data-full-retake]").check()
+    assert form.locator(".send-back-lines").is_hidden()
+    page.screenshot(path=str(_shots(tmp_path) / f"qc-review-retake-{width}.png"))
+    form.locator("[data-send-back-confirm]").click()
+    page.locator(".continuing").get_by_text("Match the original: Clean-shaven in the original.").wait_for()
+    assert page.locator(".continuing").get_by_text("Full retake from the top").is_visible()
+    page.close()
+
+
 def test_library_cards_answer_in_place(server, browser, tmp_path):
     shots = _shots(tmp_path)
     page = _page(browser)
@@ -569,6 +610,7 @@ def test_library_cards_answer_in_place(server, browser, tmp_path):
     # Rename: the new name is there at once; refused, the old one is back and the box
     # opens again with what he typed.
     renames = Hold(page, "**/api/v1/production/recordings/*/title", "POST")
+    _card(page, "Recording, 22 Nov").locator(".card-more > summary").click()
     _card(page, "Recording, 22 Nov").get_by_role("button", name="Rename").click()
     page.locator(".rename-input").fill("Walk by the river")
     page.locator("[data-rename-save]").click()
@@ -635,7 +677,7 @@ STUB_ITEM = {
 def _stub_library(item):
     return {"filter": "todo", "filter_label": "Still to do", "items": [item], "total": 1,
             "filters": [{"key": "todo", "label": "Still to do"}, {"key": "all", "label": "Everything"}],
-            "counts": {"editing": 0, "unedited": 0, "unreviewed": 1}}
+            "counts": {"newly_recorded": 0, "pending_editing": 0, "pending_publishing": 1, "published": 0}}
 
 
 @pytest.mark.parametrize("size,name", [(PHONE, "phone"), (DESKTOP, "desktop")])

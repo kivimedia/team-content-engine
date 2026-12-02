@@ -85,6 +85,8 @@ def _continuing_rows(continuing: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "candidate_id": item["candidate_id"],
             "title": item["title"],
             "repeat_line": item.get("repeat_line"),
+            "continuity_note": item.get("continuity_note") or "",
+            "full_retake": bool(item.get("full_retake")),
             # Being joined to its first part: it cannot be opened until that is done.
             "building": item.get("active_session_status") == "finalizing",
         }

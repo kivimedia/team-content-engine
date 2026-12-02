@@ -830,9 +830,11 @@ function rebindIdeas(ideas, next) {
       card.querySelector("span").textContent = item.repeat_line
         ? `You stopped after: "${item.repeat_line}". Start by saying it again, then record the rest.`
         : "Start from the top of the script.";
+      if (item.full_retake) card.querySelector("span").textContent = "Full retake. Record the complete script from the top.";
+      if (item.continuity_note) card.querySelector("span").textContent += " Match the original: " + item.continuity_note;
       const building = item.active_session_status === "finalizing";
       card.querySelector(".idea-meta").textContent = building
-        ? "Being joined to the first part for editing"
+        ? (item.full_retake ? "Preparing the new take for editing" : "Being joined to the first part for editing")
         : item.active_session_id ? "Continue your recording" : "Finish this video";
       card.disabled = building;
       card.addEventListener("click", () => chooseIdea(item));
@@ -1551,6 +1553,8 @@ function rebindIdeas(ideas, next) {
         ? `Finishing this video. Start by saying "${idea.repeat_line}" again, then record the rest.`
         : "Finishing this video. Start from the top of the script.")
       : idea.big_idea;
+    if (idea.full_retake) $("bigIdea").textContent = "Full retake. Record the complete script from the top.";
+    if (idea.continuity_note) $("bigIdea").textContent += " Match the original: " + idea.continuity_note;
     $("hookChooser").hidden = true;
     renderHookPanel(idea, lockNote);
     paintVisualHook(idea);

@@ -342,6 +342,11 @@ class RecordingUpload(_PrivateWorkspaceMixin, Base):
     # the studio's "To continue recording" tab. On the video the two parts were joined
     # into: {"state": "joined_result", "from_upload_id", "seam_s", "repeat_line"}.
     continuation: Mapped[dict[str, Any] | None] = mapped_column(JSONType, nullable=True)
+    # 1-Dec (QC call, migration 061): when he first watched the edit through a few
+    # seconds. "As soon as I watched it at least once" it leaves Newly recorded: to
+    # Pending publishing if it is fine, to Pending editing if he asked for a change.
+    # Set once and never cleared, so a video he has seen never goes back to "new".
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class VideoPublication(_PrivateWorkspaceMixin, Base):
