@@ -1410,6 +1410,23 @@ def test_hands_free_listens_while_paused_and_his_words_make_the_note_without_a_b
         browser.close()
 
 
+def test_hands_free_saves_a_final_transcript_without_a_partial():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        browser, page, errors = _bar_page(pw, BASE, before=HANDS_FREE)
+        phone = Phone(page)
+        phone.emit(0, "ear", {"open": True})
+        phone.emit(0, "said", {"text": "Keep the wide shot"})
+        page.wait_for_function(
+            "() => window.__calls.some(c => c.method === 'PATCH' && c.body.heard === 'Keep the wide shot')",
+            timeout=4000,
+        )
+        assert page.evaluate("() => window.__posts") == 1
+        assert not errors
+        browser.close()
+
+
 def test_hands_free_keeps_two_distinct_spoken_notes_with_second_pinned_at_157():
     """Two comments in one sitting must keep their own words and paused seconds."""
     pytest.importorskip("playwright.sync_api")

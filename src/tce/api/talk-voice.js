@@ -772,8 +772,9 @@
 
     function onVoice(type, d) {
       // His words, first: they still land on his last note while the sheet closes.
-      if (type === "hearing") {
-        // Hands-free: his first words while it is paused are the press.
+      if (type === "hearing" || type === "said") {
+        // Some transports deliver the completed utterance without an interim transcript.
+        // Both open a note at the paused frame, before the words are handed to Capture.
         if (handsFree && d.text && !hold && listening()) {
           /* A second pause at a different video second is a new note even if
              the first note is still in its transcript grace period. Finish the
@@ -785,6 +786,8 @@
           }
           if (!settling) press();
         }
+      }
+      if (type === "hearing") {
         capture.hearing(d.text);
         if (settling && capture.owner === settling.h) armQuiet();
         paint();
