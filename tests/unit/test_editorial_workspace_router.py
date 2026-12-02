@@ -1636,6 +1636,8 @@ async def test_published_videos_have_their_own_tab_and_leave_the_to_do_list(
     pub_body, out = await titles("published")
     assert {i["stage"] for i in pub_body["items"]} == {"published"}
     assert out == ["Marked published", "Posted on Instagram"]
+    assert len(pub_body["items"]) == pub_body["counts"]["published"] == 2
+    # The older raw take is available in Everything without adding a published video.
     _, ready = await titles("ready")
     assert ready == ["Edited, not out", "Posts drafted only"]
     body, everything = await titles("all")

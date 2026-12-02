@@ -523,6 +523,8 @@
     if (unfinished.length) {
       var rest = unfinished[0];
       slot.innerHTML = '<p class="creator-label">Finish this video first</p><h2>' + esc(rest.title) + '</h2>'
+        + (rest.full_retake ? '<p class="creator-resume">Full retake from the top</p>' : "")
+        + (rest.continuity_note ? '<p class="creator-resume">Match the original: ' + esc(rest.continuity_note) + '</p>' : "")
         + (rest.repeat_line ? '<p class="creator-resume">Starts again from: "' + esc(rest.repeat_line) + '"</p>' : "")
         + '<a class="creator-primary" href="' + prefix + '/record?continue='
         + encodeURIComponent(rest.continue_upload_id) + '"><span aria-hidden="true"></span>Finish recording</a>';
@@ -2839,7 +2841,7 @@
             + "A recording you archive, or choose not to edit after a talk, waits here.</div>";
     } else if (!items.length && data.filter === "published") {
       html += '<div class="empty"><strong>Nothing published yet</strong>'
-            + "A video moves here once one of its posts goes out or is scheduled.</div>";
+            + "A video moves here once one of its posts goes out.</div>";
     } else if (!items.length) {
       html += '<div class="empty"><strong>Nothing recorded yet</strong>'
             + "Recordings appear here as soon as the studio finishes uploading them.</div>";
@@ -2857,12 +2859,13 @@
     if (!rows.length) return "";
     var html = '<section class="continuing" aria-label="Sent back to finish recording">'
       + '<h2>Sent back to finish recording</h2>'
-      + '<p class="section-hint">Waiting in the studio under "To continue recording". When the rest is recorded, Jennifer joins both parts into one video and it comes back here.</p><ul>';
+      + '<p class="section-hint">Waiting in the studio under "To continue recording". Completed recordings return here for review.</p><ul>';
     rows.forEach(function (r) {
       html += '<li><strong>' + esc(r.title) + "</strong>"
         + (r.state === "recording" ? " <span class=\"tag\">Recording the rest now</span>" : "")
+        + (r.continuity_note ? '<span class="continuing-line">Match the original: ' + esc(r.continuity_note) + "</span>" : "")
         + (r.repeat_line ? '<span class="continuing-line">Starts again from: "' + esc(r.repeat_line) + '"</span>'
-                         : '<span class="continuing-line">Starts again from the top of the script</span>')
+                         : '<span class="continuing-line">' + (r.full_retake ? "Full retake from the top" : "Starts again from the top of the script") + "</span>")
         + (r.state === "waiting"
           ? '<button class="btn quiet" type="button" data-take-back="' + esc(r.upload_id) + '">Take it back</button>'
           : "")
@@ -2874,6 +2877,12 @@
   /* 25-Nov: the confirm panel. Every line of the script, the one we read as the last
      he said already chosen; a tap on another changes it. "Nothing yet" starts him at
      the top. */
+  function showLibraryForm(button, form) {
+    var menu = button.closest(".card-more");
+    if (menu) menu.open = false;
+    button.closest(".card").querySelector(".player").before(form);
+  }
+
   async function sendBackOpen(button) {
     var card = button.closest(".card");
     if (!card || card.querySelector(".send-back-form")) return;
@@ -2896,22 +2905,34 @@
         + "> " + esc(line) + "</label></li>";
     });
     html += "</ol><p class=\"section-hint\">They will start by saying the chosen line again, then record the rest. Jennifer joins both parts into one video.</p>"
+      + '<label class="send-back-note">Appearance to match <span class="source">(optional)</span>'
+      + '<textarea data-continuity-note maxlength="500" rows="2" placeholder="For example, clean-shaven and wearing a blue shirt"></textarea></label>'
+      + '<label><input type="checkbox" data-full-retake> Record the whole video again and use only the new take</label>'
       + '<div class="actions"><button class="btn primary" type="button" data-send-back-confirm="' + esc(uploadId) + '">Send it back</button>'
       + '<button class="btn quiet" type="button" data-send-back-cancel>Cancel</button></div>';
     form.innerHTML = html;
-    button.insertAdjacentElement("afterend", form);
-    var picked = form.querySelector("input:checked");
+    showLibraryForm(button, form);
+    form.querySelector("[data-full-retake]").addEventListener("change", function (event) {
+      form.querySelector(".send-back-lines").hidden = event.target.checked;
+      form.querySelector(".send-back-lead").hidden = event.target.checked;
+      form.querySelector(".section-hint").hidden = event.target.checked;
+    });
+    var picked = form.querySelector("input[type=radio]:checked");
     if (picked) picked.closest("li").scrollIntoView({ block: "nearest" });
   }
 
   async function sendBackConfirm(button) {
     var form = button.closest(".send-back-form");
-    var picked = form && form.querySelector("input:checked");
+    var picked = form && form.querySelector("input[type=radio]:checked");
     if (!picked) { toast("Tap the last line they said.", true); return; }
     button.disabled = true;
     try {
       await api("/production/recordings/" + encodeURIComponent(button.dataset.sendBackConfirm) + "/send-back", {
-        method: "POST", body: { last_said_index: Number(picked.value) }
+        method: "POST", body: {
+          last_said_index: Number(picked.value),
+          continuity_note: form.querySelector("[data-continuity-note]").value.trim(),
+          full_retake: form.querySelector("[data-full-retake]").checked
+        }
       });
       toast('Sent back. It is in the studio under "To continue recording".');
       await refreshLibrary();
@@ -2935,7 +2956,7 @@
      has its own chip. The line under the heading says which list this is. */
   var LIBRARY_LEDE = {
     todo: "What still needs you: recorded, being edited, or waiting to go out.",
-    published: "Videos that have gone out, or are scheduled to.",
+    published: "Videos that have gone out on at least one platform.",
     all: "Everything you have recorded, and what happened to it.",
     // 4-Oct: a talk he chose to archive after Stop lands here, unedited.
     archived: "Recordings you set aside. Nothing here is edited or posted. Edit this now starts the edit of one that was never edited.",
@@ -2980,7 +3001,7 @@
     catch (error) { state.libraryPoll = setTimeout(pollLibrary, 8000); return; }
     var playing = document.querySelector(".player:not([hidden])");
     var typing = document.activeElement && document.activeElement.closest
-      && document.activeElement.closest(".publish, .rename-form");
+      && document.activeElement.closest(".publish, .rename-form, .send-back-form");
     if (JSON.stringify(data.items || []) !== before && !playing && !typing) {
       // 23-Nov (B8): drawn in place, so a card he just pressed keeps its answer.
       var counts = await libraryCounts(data);
@@ -3868,7 +3889,7 @@
     form.className = "rename-form";
     form.innerHTML = '<label>New name <input type="text" maxlength="120" class="rename-input"></label>'
       + '<button class="btn primary" type="button" data-rename-save="' + esc(button.dataset.rename) + '">Save</button>';
-    button.insertAdjacentElement("afterend", form);
+    showLibraryForm(button, form);
     var input = form.querySelector(".rename-input");
     input.value = button.dataset.title || "";
     input.focus();
@@ -4083,6 +4104,8 @@
     var card = button.closest("article");
     var box = card && card.querySelector(".player");
     if (!box) return;
+    var menu = button.closest(".card-more");
+    if (menu) menu.open = false;
     var src = button.getAttribute("data-watch");
     if (!box.hidden && box.getAttribute("data-src") === src) { putPlayerAway(box); return; }
     document.querySelectorAll(".player").forEach(function (other) { if (other !== box) closePlayer(other); });
@@ -5136,17 +5159,19 @@
     var fresh = document.createElement("div");
     fresh.innerHTML = html;
     // A name he is typing is not part of any read: it stays under its own button.
-    var typing = Array.prototype.map.call(view.querySelectorAll(".rename-form"), function (form) {
-      var save = form.querySelector("[data-rename-save]");
+    var typing = Array.prototype.map.call(view.querySelectorAll(".rename-form, .send-back-form"), function (form) {
+      var rename = form.querySelector("[data-rename-save]");
+      var key = rename ? "rename" : "send-back";
+      var id = rename ? rename.dataset.renameSave : form.querySelector("[data-send-back-confirm]").dataset.sendBackConfirm;
       var had = form.contains(document.activeElement) ? document.activeElement : null;
       form.remove();
-      return { form: form, id: save && save.getAttribute("data-rename-save"), focus: had };
+      return { form: form, key: key, id: id, focus: had };
     });
     morphChildren(view, fresh);
     typing.forEach(function (t) {
-      var button = t.id && view.querySelector('[data-rename="' + t.id + '"]');
+      var button = t.id && view.querySelector('[data-' + t.key + '="' + t.id + '"]');
       if (!button) return;
-      button.insertAdjacentElement("afterend", t.form);
+      showLibraryForm(button, t.form);
       if (t.focus) t.focus.focus();
     });
   }

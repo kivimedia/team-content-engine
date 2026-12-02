@@ -71,7 +71,7 @@ LIBRARY_FILTERS: dict[str, tuple[str, ...]] = {
 # in exactly one: everything he records lands in Newly recorded; once he has watched
 # it, a fine one moves to Pending publishing and one he asked to change to Pending
 # editing (and on to Pending publishing when the change is made, never back to new);
-# Published is posted or scheduled ("I need to know how many were published").
+# Published counts a delivered upload or a manually recorded publication.
 STAGES = ("newly_recorded", "pending_editing", "pending_publishing", "published")
 STAGE_LABELS = {
     "newly_recorded": "Newly recorded",
@@ -82,9 +82,6 @@ STAGE_LABELS = {
 # The chips over the steps. The other filters still answer (Today's "being edited"
 # card links to ?filter=editing), they are just not offered as chips any more.
 SHOWN_FILTERS = ("todo", "all", "archived")
-
-# A post in one of these states has gone out, or will without anyone touching it.
-_OUT_STATUSES = ("posted", "scheduled")
 
 # 3-Oct: "checking" is Jennifer's check of a finished render (it may re-render once).
 _LIVE_STATUSES = ("transcribing", "transcribed", "proofreading", "planned", "rendering", "checking")
@@ -632,18 +629,22 @@ async def list_library(
     for pub in pubs.scalars().all():
         pubs_by_upload.setdefault(pub.upload_id, {})[pub.platform] = pub
 
-    # 28-Sep: a video is published once any of its posts went out or is scheduled.
-    # The other takes of that topic are finished with it, so they leave "Still to do"
-    # too rather than sitting there for ever.
-    out_uploads = {
-        upload_id
-        for upload_id, by_platform in pubs_by_upload.items()
-        if any(p.status in _OUT_STATUSES for p in by_platform.values())
-    }
-    out_candidates |= {u.candidate_id for u in uploads if u.id in out_uploads and u.candidate_id}
-
-    def is_published(upload: RecordingUpload) -> bool:
-        return upload.id in out_uploads or upload.candidate_id in out_candidates
+    # Count a posted video once across platforms. Manual receipts historically identify
+    # the topic, so choose one current take for that topic, never all of its recordings.
+    posted_ids = {uid for uid, platforms in pubs_by_upload.items()
+                  if any(p.status == "posted" for p in platforms.values())}
+    scheduled_ids = {uid for uid, platforms in pubs_by_upload.items()
+                     if any(p.status in ("scheduled", "posting") for p in platforms.values())}
+    published_topics = {u.candidate_id for u in uploads if u.id in posted_ids}
+    manual_topics = out_candidates - published_topics
+    current_takes = [u for u in uploads if u.status != "superseded" and not continuation.is_continuing(u)]
+    # Uploads are already newest first. Prefer a finished, unarchived take for the receipt.
+    for u in sorted(current_takes, key=lambda u: (u.archived_at is not None, not bool(u.edited_path))):
+        if u.candidate_id in manual_topics:
+            posted_ids.add(u.id)
+            manual_topics.remove(u.candidate_id)
+    closed_topics = out_candidates | published_topics
+    earlier_ids = {u.id for u in current_takes if u.candidate_id in closed_topics and u.id not in posted_ids}
 
     wanted = LIBRARY_FILTERS[filter_key]
     # "I need a way to find the edited video" (25-Sep): a replaced take is kept on
@@ -669,11 +670,12 @@ async def list_library(
     # list he is looking at, so Published always says how many went out.
     stage_of = {
         u.id: library_stage(
-            u, published=is_published(u), working=u.id in working, asked=u.id in asked
+            u, published=u.id in posted_ids, working=u.id in working, asked=u.id in asked,
+            queued=u.id in scheduled_ids
         )
         for u in uploads
     }
-    counts = library_counts([stage_of[u.id] for u in uploads if u.archived_at is None])
+    counts = library_counts([stage_of[u.id] for u in uploads if u.archived_at is None and u.id not in earlier_ids])
     # 27-Sep: archived recordings live only under the Archived filter.
     if filter_key == "archived":
         uploads = [u for u in uploads if u.archived_at is not None]
@@ -697,7 +699,9 @@ async def list_library(
         # 30-Nov: "Being edited" also lists a video whose notes are being made, as its tile counts.
         if wanted and upload.status not in wanted and not (filter_key == "editing" and upload.id in working):
             continue
-        published = is_published(upload)
+        if upload.id in earlier_ids and filter_key not in ("all", "archived"):
+            continue
+        published = upload.id in posted_ids
         stage = stage_of[upload.id]
         if filter_key in STAGES and stage != filter_key:
             continue
@@ -752,7 +756,7 @@ async def list_library(
                 "archived": upload.archived_at is not None,
                 "published": published,
                 # 1-Dec: which of the four steps it is on, and whether he has watched it.
-                "stage": stage,
+                "stage": None if upload.id in earlier_ids else stage,
                 "stage_label": STAGE_LABELS[stage],
                 "watched": upload.reviewed_at is not None or upload.id in asked,
                 "has_captions": bool(upload.captions_path),
@@ -768,7 +772,7 @@ async def list_library(
                     if upload.id in made_by_upload
                     else None
                 ),
-                "actions": _with_send_back(_actions(upload, open_count), upload, published),
+                "actions": _with_send_back(_actions(upload, open_count), upload, published or upload.id in scheduled_ids or upload.id in earlier_ids),
                 # 3-Oct: "Agent talk" and who it was with, for a filmed voice call.
                 **source_json(upload),
             }
@@ -808,11 +812,11 @@ COUNT_KINDS = STAGES
 
 
 def library_stage(
-    upload: RecordingUpload, *, published: bool, working: bool = False, asked: bool = False
+    upload: RecordingUpload, *, published: bool, working: bool = False, asked: bool = False, queued: bool = False
 ) -> str:
     """Which of the four steps a video is on. Ziv, 1-Dec:
 
-    - Published: a post of it (or of its topic) is posted or scheduled. This is
+    - Published: a platform delivered a post or the owner recorded publication. This is
       checked first and nothing else is looked at, so a video that went out never falls
       back into an earlier step, whatever is done to it afterwards.
     - Newly recorded: everything he records, until he has watched it once (the edit
@@ -827,8 +831,10 @@ def library_stage(
     """
     if published:
         return "published"
-    if upload.reviewed_at is None and not asked:
+    if upload.reviewed_at is None and not asked and not queued:
         return "newly_recorded"
+    if queued and not working:
+        return "pending_publishing"
     if (
         working
         or upload.status in _LIVE_STATUSES

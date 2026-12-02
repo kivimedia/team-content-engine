@@ -7,6 +7,7 @@ import hashlib
 import shutil
 import subprocess
 import uuid
+from pathlib import Path
 from datetime import datetime
 
 import pytest
@@ -120,6 +121,34 @@ async def test_the_team_can_correct_the_line(editorial_session):
         await continuation.send_back(db, ws, upload.id)  # already waiting
 
 
+async def test_pickup_note_reaches_the_recorder_and_a_full_retake_starts_at_the_top(editorial_session, tmp_path):
+    db, ws = editorial_session, uuid.uuid4()
+    candidate, packet, upload = await seed(db, ws, heard=LINES)
+    note = "Original was clean-shaven in a blue shirt."
+    await continuation.send_back(db, ws, upload.id, continuity_note=note, full_retake=True)
+    item, = await continuation.waiting_list(db, ws)
+    assert item["continuity_note"] == note and item["full_retake"]
+    assert item["resume_index"] == 0 and item["repeat_line"] is None
+    original = tmp_path / "old.mp4"
+    original.write_bytes(b"old take must stay out of the retake")
+    upload.storage_path = str(original)
+    rec = await sessions.create_session(db, ws, candidate.id, packet.id, continues_upload_id=upload.id)
+    clip = await _ready_clip(db, ws, rec, tmp_path, 8)
+
+    async def assemble(paths, output):
+        assert paths == [Path(clip.assembled_path)]
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(b"new retake")
+        return {"duration_s": 8}
+
+    finished, replacement = await sessions.finalize_session(db, ws, rec.id, [clip.id], tmp_path, assembler=assemble)
+    assert finished.timeline_map[0]["timeline_start_s"] == 0
+    assert original.is_file() and upload.status == "superseded"
+    assert replacement.continuation["state"] == "retake_result"
+    assert not await continuation.waiting_list(db, ws)
+
+
+
 async def test_every_line_said_leaves_nothing_to_record(editorial_session):
     db, ws = editorial_session, uuid.uuid4()
     _, _, upload = await seed(db, ws, heard=LINES)
@@ -133,7 +162,7 @@ async def test_a_posted_video_never_comes_back(editorial_session):
     db.add(VideoPublication(workspace_id=ws, upload_id=upload.id, candidate_id=candidate.id,
                             platform="instagram", status="scheduled", copy={}))
     await db.commit()
-    listing = await library.list_library(db, ws, filter_key="published")
+    listing = await library.list_library(db, ws, filter_key="pending_publishing")
     assert "send_back" not in keys(listing["items"][0])
     with pytest.raises(continuation.ContinuationError, match="posted or scheduled"):
         await continuation.send_back(db, ws, upload.id)
@@ -328,6 +357,7 @@ async def test_today_lists_videos_to_finish_for_the_record_card(editorial_sessio
             "candidate_id": str(candidate.id),
             "title": candidate.title,
             "repeat_line": LINES[1],
+            "continuity_note": "", "full_retake": False,
             "building": False,
         }
     ]

@@ -9,7 +9,7 @@ Pending editing -> Pending publishing -> Published.
   Pending publishing; one he asked to change is Pending editing, and Pending publishing
   again once the change is made, never back to Newly recorded.
 - Asking for a change takes a video from Pending publishing back to Pending editing.
-- Published is posted or scheduled, and a video that went out never falls back into an
+- Published requires an actual publication, and a video that went out never falls back into an
   earlier step (the owner's standing rule), whatever is asked of it afterwards.
 
 The steps and their counts run on SQLite through library.list_library; the page's
@@ -127,7 +127,7 @@ EXPECTED = {
     "Watched, posting now": "pending_publishing",
     "A note Jennifer finished": "pending_publishing",
     "Out on Instagram": "published",
-    "Scheduled": "published",
+    "Scheduled": "pending_publishing",
     "Receipt by hand": "published",
     "Published, then asked again": "published",
     "Posted, one failed later": "published",
@@ -168,7 +168,7 @@ async def _seed(sm) -> None:
     take("Scheduled", "edited", edited=True, pub={"youtube": "scheduled"})
     take("Receipt by hand", "uploaded", hand_published=True)
     take("Published, then asked again", "rendering", edited=True, watched=True,
-         pub={"youtube": "scheduled"}, note="open")
+         pub={"youtube": "posted"}, note="open")
     take("Posted, one failed later", "edited", edited=True, pub={"instagram": "posted", "facebook": "failed"})
     # Never counted: archived, replaced, the pipeline's own proof, another workspace.
     take("Archived mid-edit", "transcribing", archived=True)
@@ -191,7 +191,7 @@ async def test_every_video_is_on_one_step_and_the_counts_say_how_many(editorial_
     every = {i["title"]: i["stage"] for i in responses["all"]["items"]}
     assert every == EXPECTED
     want = {k: list(EXPECTED.values()).count(k) for k in library.STAGES}
-    assert want == {"newly_recorded": 5, "pending_editing": 3, "pending_publishing": 4, "published": 5}
+    assert want == {"newly_recorded": 5, "pending_editing": 3, "pending_publishing": 5, "published": 4}
     # The same four numbers whichever list is open, so Published always says how many went out.
     for f, body in responses.items():
         assert body["counts"] == want, f

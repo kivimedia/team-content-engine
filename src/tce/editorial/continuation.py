@@ -240,7 +240,8 @@ async def preview(db: AsyncSession, ws: uuid.UUID, upload_id: uuid.UUID) -> dict
 
 
 async def send_back(
-    db: AsyncSession, ws: uuid.UUID, upload_id: uuid.UUID, *, last_said_index: int | None = None
+    db: AsyncSession, ws: uuid.UUID, upload_id: uuid.UUID, *, last_said_index: int | None = None,
+    continuity_note: str = "", full_retake: bool = False,
 ) -> RecordingUpload:
     """Out of the Library, into the studio's "To continue recording" tab.
 
@@ -254,6 +255,8 @@ async def send_back(
     point = resume_point(lines, upload.transcript)
     detected = point["last_said_index"]
     last = detected if last_said_index is None else int(last_said_index)
+    if full_retake:
+        last = -1
     if last < -1 or last >= len(lines):
         raise ContinuationError("bad_line", "That line is not in the script.", status=422)
     if last == len(lines) - 1:
@@ -264,6 +267,8 @@ async def send_back(
         )
     upload.continuation = {
         "state": "waiting",
+        "continuity_note": continuity_note.strip(),
+        "full_retake": full_retake,
         "sent_at": _now().isoformat(),
         "resume_index": last + 1,
         "repeat_line": lines[last] if last >= 0 else None,
@@ -301,6 +306,8 @@ def library_json(upload: RecordingUpload, title: str) -> dict[str, Any]:
         "sent_at": cont.get("sent_at"),
         "state": cont.get("state"),
         "repeat_line": cont.get("repeat_line"),
+        "continuity_note": cont.get("continuity_note") or "",
+        "full_retake": bool(cont.get("full_retake")),
     }
 
 
@@ -346,6 +353,8 @@ async def waiting_list(db: AsyncSession, ws: uuid.UUID) -> list[dict[str, Any]]:
                 "packet_format": "v2" if packet.hook_options and packet.beats else "legacy",
                 "resume_index": int(cont.get("resume_index") or 0),
                 "repeat_line": cont.get("repeat_line"),
+                "continuity_note": cont.get("continuity_note") or "",
+                "full_retake": bool(cont.get("full_retake")),
                 "sent_at": cont.get("sent_at"),
                 "recorded_s": upload.duration_s,
                 "active_session_id": str(active.id) if active else None,

@@ -1049,6 +1049,8 @@ class SendBackBody(BaseModel):
     # The last script line he said, as the team confirmed it: -1 for none. Left out,
     # the line read from the transcript is used.
     last_said_index: int | None = None
+    continuity_note: str = Field(default="", max_length=500)
+    full_retake: bool = False
 
 
 @production_router.get("/recordings/{upload_id}/send-back")
@@ -1078,7 +1080,8 @@ async def send_back_recording(
     async with open_session(sm) as db:
         try:
             row = await continuation_service.send_back(
-                db, ws, uid, last_said_index=body.last_said_index
+                db, ws, uid, last_said_index=body.last_said_index,
+                continuity_note=body.continuity_note, full_retake=body.full_retake
             )
             await db.commit()
         except ServiceError as error:

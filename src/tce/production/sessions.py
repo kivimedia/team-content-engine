@@ -637,6 +637,9 @@ async def finalize_session(
     # Library. The new take is built on its own and says why; the first part's row
     # is left as it was.
     missing_first: RecordingUpload | None = None
+    retaken = first if first is not None and (first.continuation or {}).get("full_retake") else None
+    if retaken is not None:
+        first = None
     if first is not None and not Path(first.storage_path).is_file():
         missing_first, first = first, None
     recording.status = "finalizing"
@@ -665,6 +668,8 @@ async def finalize_session(
         status="uploaded",
         status_detail="assembled from selected session clips; source clips retained",
     )
+    if retaken is not None:
+        upload.status_detail = "Full retake recorded from the top; original retained in history."
     if missing_first is not None:
         upload.status_detail = (
             f"built on its own: the first part ({missing_first.id}) is no longer on the server, "
@@ -678,6 +683,11 @@ async def finalize_session(
         )
     db.add(upload)
     await db.flush()
+    if retaken is not None:
+        retaken.status = "superseded"
+        retaken.status_detail = f"Full retake {upload.id} replaced this recording; original retained."
+        retaken.continuation = {**retaken.continuation, "state": "joined", "joined_upload_id": str(upload.id)}
+        upload.continuation = {"state": "retake_result", "from_upload_id": str(retaken.id)}
     recording.selected_clip_ids = [str(value) for value in selected_clip_ids]
     offset = 0.0
     timeline: list[dict[str, Any]] = []

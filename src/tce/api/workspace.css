@@ -945,3 +945,6 @@ input,textarea,select { font-size:max(16px,1rem); }
 /* Nothing under 15px on these two new surfaces (the shared hint and tag sizes are smaller). */
 .room-hook .section-hint, .room-hook .tag, .trend-card .tag { font-size: 1rem; }
 .room-hook .tag, .trend-card .tag { margin-top: 0; }
+
+.send-back-note { display: grid; gap: .35rem; margin-block: .75rem; }
+.send-back-note textarea { width: 100%; box-sizing: border-box; font: inherit; }
