@@ -361,11 +361,22 @@ async def waiting_list(db: AsyncSession, ws: uuid.UUID) -> list[dict[str, Any]]:
                 "full_retake": bool(cont.get("full_retake")),
                 "sent_at": cont.get("sent_at"),
                 "recorded_s": upload.duration_s,
+                # 2-Dec (T-27128): Today says when the first part was filmed.
+                "first_recorded_at": _iso_utc(upload.created_at),
                 "active_session_id": str(active.id) if active else None,
                 "active_session_status": active.status if active else None,
             }
         )
     return items
+
+
+def _iso_utc(value: datetime | None) -> str | None:
+    """A stored time as ISO with its zone, so the phone shows the right day."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value.isoformat()
 
 
 def jennifer_context(upload: RecordingUpload) -> str:
