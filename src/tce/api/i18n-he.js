@@ -96,6 +96,34 @@
     "Loading your scripts": "טוען את התסריטים שלך",
     "This recording sitting": "ההקלטה של עכשיו",
     "Ready to record": "מוכן להקלטה",
+    // 1-Dec (QC call): the number from the script, his to change, and the hook swap menu.
+    "Your number": "המספר שלך",
+    "Use this number": "להשתמש במספר הזה",
+    "Use the script's number": "להשתמש במספר מהתסריט",
+    "Rewrite the opening around a number": "לכתוב מחדש את הפתיחה סביב מספר",
+    "No number yet": "עדיין אין מספר",
+    "Swap hook": "להחליף פתיח",
+    "Swap it for another hook": "להחליף לפתיח אחר",
+    "Are you sure you want the number hook on this one? Maybe one of these":
+      "בטוח שמתאים כאן פתיח של מספר? אולי אחד מאלה",
+    "Use this hook": "להשתמש בפתיח הזה",
+    "Switching": "מחליף",
+    "It fits any opening.": "מתאים לכל פתיחה.",
+    "Saved. The edit puts this number on the screen.": "נשמר. העריכה תציג את המספר הזה על המסך.",
+    "Your script has no number that fits this hook. Type one you can stand behind, let TCE rewrite the opening around a real number, or pick another hook.":
+      "בתסריט אין מספר שמתאים לפתיח הזה. אפשר להקליד מספר שאפשר לעמוד מאחוריו, לתת ל-TCE לכתוב מחדש את הפתיחה סביב מספר אמיתי, או לבחור פתיח אחר.",
+    "Checking the source and rewriting your opening.": "בודק את המקור וכותב מחדש את הפתיח.",
+    "Your script and its attached sources have no figure for this opening. Choose another hook or enter a number you can verify.":
+      "בתסריט ובמקורות שצורפו אליו אין מספר שמתאים לפתיח הזה. אפשר לבחור פתיח אחר או להקליד מספר שאפשר לאמת.",
+    "The writer added a figure outside this video's script and sources. Choose another hook or enter a number you can verify.":
+      "הכותב הוסיף מספר שלא מופיע בתסריט או במקורות של הסרטון. אפשר לבחור פתיח אחר או להקליד מספר שאפשר לאמת.",
+    "Checking the source for the opening.": "בודק את המקור לפתיח.",
+    "Say the number and its unit clearly in your opening line.": "אמרו את המספר ואת יחידת המידה שלו בבירור במשפט הפתיחה.",
+    "TCE puts the figure on screen when you say it.": "המספר יופיע על המסך כשתגידו אותו.",
+    "The opening is ready.": "הפתיח מוכן.",
+    "Your current take keeps its script. The new opening is ready for a new take.": "התסריט נשמר לטייק הנוכחי. הפתיח החדש מוכן לטייק הבא.",
+    "This video has left the recording queue.": "הסרטון כבר לא בתור ההקלטה.",
+    "The writer is still working. Your current take is saved.": "כתיבת הפתיח עדיין נמשכת. הטייק הנוכחי נשמר.",
     "Choose a script to open the camera.": "בוחרים תסריט כדי לפתוח את המצלמה.",
     "Tap one and the camera opens. Each idea keeps its own clips, so you can move between scripts without losing a take.":
       "בוחרים אחד והמצלמה נפתחת. לכל רעיון יש קליפים משלו, אז אפשר לעבור בין תסריטים בלי לאבד אף טייק.",
@@ -412,6 +440,24 @@
     "Published": "פורסם",
     "Everything": "הכול",
     "Archived": "בארכיון",
+    // 1-Dec (QC call): the Library's four steps, and the card's icons and more menu.
+    "Newly recorded": "הוקלטו עכשיו",
+    "Pending editing": "מחכים לעריכה",
+    "Pending publishing": "מחכים לפרסום",
+    "Where your videos are": "איפה הסרטונים שלך",
+    "Everything you recorded that you have not watched yet. Watch the edit: if it is fine it moves to Pending publishing.":
+      "כל מה שהקלטת ועוד לא צפית בו. צופים בעריכה: אם היא בסדר, הסרטון עובר למחכים לפרסום.",
+    "Videos you asked to change. When the change is made they move to Pending publishing.":
+      "סרטונים שביקשת לשנות. כשהשינוי מוכן הם עוברים למחכים לפרסום.",
+    "Watched and ready. Post or schedule them. To change one, ask Jennifer and it goes back to Pending editing.":
+      "נצפו ומוכנים. מפרסמים או מתזמנים. כדי לשנות אחד, מבקשים מג'ניפר והוא חוזר למחכים לעריכה.",
+    "None right now": "אין כרגע",
+    "Nothing new to watch.": "אין משהו חדש לצפייה.",
+    "No change is being made.": "אין שינוי בעבודה.",
+    "Nothing is waiting to go out.": "שום דבר לא מחכה לצאת.",
+    "Download the video": "להוריד את הסרטון",
+    "Download the original": "להוריד את המקור",
+    "More": "עוד",
     "Videos a week": "סרטונים בשבוע",
     "Open this week": "לפתוח את השבוע",
     "How your posts read": "איך הפוסטים שלך נשמעים",
@@ -592,6 +638,14 @@
     "Nothing archived": "אין כלום בארכיון",
     "A recording you archive, or choose not to edit after a talk, waits here.": "הקלטה שהעברת לארכיון, או שבחרת לא לערוך, מחכה כאן.",
     "Nothing published yet": "עוד לא פורסם כלום",
+    "A video moves here once one of its posts goes out.": "סרטון עובר לכאן אחרי שאחד הפוסטים שלו פורסם.",
+    "Videos that have gone out on at least one platform.": "סרטונים שפורסמו לפחות בפלטפורמה אחת.",
+    "Appearance to match": "המראה שצריך להתאים",
+    "(optional)": "(לא חובה)",
+    "For example, clean-shaven and wearing a blue shirt": "למשל, פנים מגולחות וחולצה כחולה",
+    "Record the whole video again and use only the new take": "להקליט מחדש את כל הסרטון ולהשתמש רק בהקלטה החדשה",
+    "Full retake from the top": "הקלטה חדשה מההתחלה",
+    "Full retake. Record the complete script from the top.": "יש להקליט מחדש את כל התסריט מההתחלה.",
     "A video moves here once one of its posts goes out or is scheduled.": "סרטון עובר לכאן ברגע שאחד הפוסטים שלו יוצא או מתוזמן.",
     "Nothing recorded yet": "עוד לא הוקלט כלום",
     "Recordings appear here as soon as the studio finishes uploading them.": "הקלטות מופיעות כאן ברגע שהאולפן מסיים להעלות אותן.",
@@ -877,8 +931,16 @@
   };
 
   var PATTERNS = [
+    // 1-Dec (QC call): the number hook's number, and swapping hooks before recording.
+    [/^Number: (.+)$/, "המספר: $1"],
+    [/^You set the number to (.+?)\. Say it out loud when you record\.$/, "קבעת את המספר $1. אומרים אותו בקול בזמן ההקלטה."],
+    [/^We recommend (.+?)\. It is in your script: “(.+)”\. Want a different number\? Type it below\.$/,
+      "אנחנו ממליצים על $1. הוא מופיע בתסריט: “$2”. רוצה מספר אחר? מקלידים אותו למטה."],
+    [/^Swapped to (.+?)\. TCE is rewriting the opening for it; reopen the script in a minute to see it\.$/,
+      function (_, name) { return "הוחלף ל" + (EXACT[name] || name) + ". TCE כותב מחדש את הפתיחה בשבילו; פותחים שוב את התסריט בעוד דקה."; }],
     [/^Browse all (\d+) hook recipes$/, "כל $1 מתכוני הפתיחה"],
     [/^Browse all (\d+) trend formats$/, "כל $1 הפורמטים לטרנדים"],
+    [/^Checking the source and writing the opening \((\d+)s\)\.$/, "בודק את המקור וכותב את הפתיח ($1 שניות)."],
     [/^(.+) editing example$/, function (_, name) { return "דוגמת עריכה: " + (EXACT[name] || name); }],
     [/^(.+) practice example$/, function (_, name) { return "דוגמה מקליפ התרגול: " + (EXACT[name] || name); }],
     [/^Moving example of (.+)$/, function (_, name) { return "דוגמה בווידאו: " + (EXACT[name] || name); }],

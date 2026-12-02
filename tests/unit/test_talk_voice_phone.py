@@ -735,6 +735,191 @@ def test_a_voice_that_asks_for_its_own_sign_in_links_to_it_and_typing_still_work
         browser.close()
 
 
+MIC_STUB = """
+window.__mic = { state: window.__micStart || "prompt", status: null, asked: 0 };
+(function () {
+  var perms = navigator.permissions;
+  var real = perms && perms.query ? perms.query.bind(perms) : null;
+  Object.defineProperty(navigator, "permissions", { configurable: true, value: {
+    query: function (d) {
+      if (d && d.name === "microphone") {
+        window.__mic.asked += 1;
+        var s = { onchange: null };
+        Object.defineProperty(s, "state", { get: function () { return window.__mic.state; } });
+        window.__mic.status = s;
+        return Promise.resolve(s);
+      }
+      return real ? real(d) : Promise.reject(new Error("no permissions"));
+    }
+  }});
+})();
+window.__setMic = function (state) {
+  window.__mic.state = state;
+  var s = window.__mic.status;
+  if (s && s.onchange) s.onchange();
+};
+"""
+
+MIC_SENTENCE = ("This site is not allowed to use the microphone. Click the icon at the left of the "
+                "address bar and set Microphone to Allow.")
+
+
+def _mic_page(browser, start: str = "prompt"):
+    page, errors = _phone(browser)
+    page.context.add_init_script(f"window.__micStart = {start!r};")
+    page.context.add_init_script(MIC_STUB)
+    pins: list[str] = []
+    page.on("request", lambda r: pins.append(r.url) if _is_pin(r) else None)
+    return page, errors, pins
+
+
+def _is_pin(request) -> bool:
+    return request.url.endswith("/notes") and request.method == "POST"
+
+
+def test_a_blocked_microphone_says_so_pins_nothing_and_comes_back_once_allowed(host):
+    """1-Dec (Angel): the site's microphone was blocked in Chrome. The bar said "Hold to
+    reconnect", and every hold pinned a note, asked for the mic again, was refused, and
+    took the note back as "The voice dropped while you talked"."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        browser = _launch(pw)
+        page, errors, pins = _mic_page(browser)
+        phone = Phone(page)
+        page.goto(f"{host['base']}/talk-host")
+        page.wait_for_function("() => !!window.TceTalkVoice")
+        sitting = page.evaluate("(id) => window.__openSheet(id)", host["upload"])
+        sid = sitting["session_id"]
+        page.wait_for_function("() => window.__voice && window.__voice.starts.length === 1")
+        phone.emit(0, "ear", {"open": True})
+        phone.wait_status("Pause where something is wrong")
+
+        # The wifi went; his hold starts a new call, and the browser refuses it the mic.
+        phone.emit(0, "error", {"text": "The voice connection dropped."})
+        phone.wait_status("Voice dropped - hold to reconnect")
+        page.mouse.move(*phone.hold_point())
+        with page.expect_response(_pinned) as held:
+            page.mouse.down()
+        page.wait_for_function("() => window.__voice.starts.length === 2")
+        page.evaluate("() => window.__setMic('denied')")
+        phone.emit(1, "error", {"text": MIC_SENTENCE, "fatal": True, "mic": "NotAllowedError"})
+        page.wait_for_timeout(450)
+        page.mouse.up()
+        clock = held.value.json()["clock"]
+        phone.wait_status(f"The microphone is blocked, so nothing was heard at {clock}", timeout=10_000)
+        assert "dropped" not in phone.status()
+        assert [n["id"] for n in phone.notes_in(sid, "rejected", 1)] == [held.value.json()["note_id"]]
+
+        # Blocked: the fix is on the bar, and a hold pins nothing and starts no call.
+        phone.wait_status(MIC_SENTENCE + " Typing still works.", timeout=10_000)
+        assert page.locator(".tv-hold").inner_text() == "Hold to try the microphone again"
+        assert page.locator(".tv-hold").is_enabled()
+        page.wait_for_timeout(100)  # the refused call's own "stopped" must not change anything
+        assert "Voice dropped" not in phone.status()
+        before = len(pins)
+        page.mouse.move(*phone.hold_point())
+        page.mouse.down()
+        phone.wait_status("Nothing was saved.")
+        page.wait_for_timeout(500)
+        page.mouse.up()
+        assert len(pins) == before, "a blocked microphone must not pin a note"
+        assert len(phone.voice()) == 2, "a blocked microphone must not start a call"
+
+        # He sets Microphone to Allow: the sheet comes back without a reload.
+        page.evaluate("() => window.__setMic('granted')")
+        phone.wait_status("The microphone is allowed now. Hold to talk.")
+        assert page.locator(".tv-hold").inner_text() == "Hold to talk"
+        page.mouse.move(*phone.hold_point())
+        with page.expect_response(_pinned) as again:
+            page.mouse.down()
+        assert f"/talk/{sid}/notes" in again.value.url
+        page.wait_for_function("() => window.__voice.starts.length === 3")
+        phone.emit(2, "ear", {"open": True})
+        phone.wait_status("Listening at")
+        phone.emit(2, "hearing", {"text": "Tighten the gap here"})
+        page.wait_for_timeout(400)
+        with page.expect_response(_patched) as heard:
+            page.mouse.up()
+            phone.emit(2, "said", {"text": "Tighten the gap here"})
+        assert heard.value.request.post_data_json == {"heard": "Tighten the gap here"}
+
+        page.evaluate("() => window.talk.close()")
+        assert errors == [], errors
+        browser.close()
+
+
+def test_a_microphone_already_blocked_never_starts_a_call(host):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        browser = _launch(pw)
+        page, errors, pins = _mic_page(browser, start="denied")
+        phone = Phone(page)
+        page.goto(f"{host['base']}/talk-host")
+        page.wait_for_function("() => !!window.TceTalkVoice")
+        page.evaluate("(id) => window.__openSheet(id)", host["upload"])
+        phone.wait_status(MIC_SENTENCE + " Typing still works.")
+        assert page.evaluate("() => window.__voice.starts.length") == 0
+        assert page.locator(".tv-hold").inner_text() == "Hold to try the microphone again"
+
+        # A hold while it is still refused: the sentence again, nothing pinned.
+        page.mouse.move(*phone.hold_point())
+        page.mouse.down()
+        phone.wait_status("Nothing was saved.")
+        page.mouse.up()
+        assert pins == [] and page.evaluate("() => window.__voice.starts.length") == 0
+
+        # Still refused, but the browser now asks (he reset the site's permissions):
+        # the hold starts the call, which asks for the microphone.
+        page.evaluate("() => { window.__mic.state = 'prompt'; }")
+        page.mouse.move(*phone.hold_point())
+        page.mouse.down()
+        page.wait_for_function("() => window.__voice.starts.length === 1")
+        page.mouse.up()
+        assert pins == [], "the hold that asks for the microphone is not a note"
+
+        page.evaluate("() => window.talk.close()")
+        assert errors == [], errors
+        browser.close()
+
+
+def test_hands_free_with_a_blocked_microphone_shows_the_button_and_never_redials(host):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        browser = _launch(pw)
+        page, errors, _pins = _mic_page(browser)
+        phone = Phone(page)
+        page.goto(f"{host['base']}/talk-host")
+        page.wait_for_function("() => !!window.TceTalkVoice")
+        page.evaluate("""async (id) => {
+          var r = await fetch("/api/v1/production/recordings/" + id + "/talk", { method: "POST" });
+          window.talk = TceTalkVoice.open({ root: document.getElementById("bar"),
+            video: document.getElementById("player"), sitting: await r.json(),
+            notes: document.getElementById("notes") });
+        }""", host["upload"])
+        page.wait_for_function("() => window.__voice && window.__voice.starts.length === 1")
+        page.evaluate("() => window.__setMic('denied')")
+        phone.emit(0, "error", {"text": MIC_SENTENCE, "fatal": True, "mic": "NotAllowedError"})
+        phone.wait_status(MIC_SENTENCE)
+        assert page.locator(".tv-hold").is_visible()
+        # Play and pause: hands-free would open the mic on pause; blocked, it asks nothing.
+        phone.video("v.play()")
+        page.wait_for_timeout(200)
+        phone.video("v.pause()")
+        page.wait_for_timeout(300)
+        assert page.evaluate("() => window.__voice.starts.length") == 1
+
+        page.evaluate("() => window.__setMic('granted')")
+        phone.wait_status("The microphone is allowed now. Pause the video and just talk.")
+        page.wait_for_function("() => window.__voice.starts.length === 2")  # paused: it listens again
+
+        page.evaluate("() => window.talk.close()")
+        assert errors == [], errors
+        browser.close()
+
+
 def test_his_words_for_a_note_are_what_came_after_the_press():
     """The voice client's buffer can still hold the last note's words, and Live can
     flush it mid-sentence (when it hands the words to the editor)."""
@@ -1407,6 +1592,24 @@ def test_hands_free_listens_while_paused_and_his_words_make_the_note_without_a_b
 
         page.evaluate("() => window.talk.close()")
         assert errors == [], errors
+        browser.close()
+
+
+def test_hands_free_saves_a_final_transcript_without_a_partial():
+    pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        browser, page, errors = _bar_page(pw, BASE, before=HANDS_FREE)
+        phone = Phone(page)
+        phone.emit(0, "ear", {"open": True})
+        phone.emit(0, "said", {"text": "Keep the wide shot"})
+        page.wait_for_function(
+            "() => window.__calls.some(c => c.method === 'PATCH' && c.body.heard === 'Keep the wide shot')",
+            timeout=4000,
+        )
+        assert page.evaluate("() => window.__posts") == 1
+        assert not errors
         browser.close()
 
 

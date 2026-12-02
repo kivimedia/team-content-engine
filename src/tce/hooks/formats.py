@@ -31,7 +31,6 @@ class Step:
     coach: tuple[str, ...]  # on camera: where to sit or stand, where to look, hands
     screen: str = ""  # what the edit shows on this step, in plain words
     word: str = ""  # the spoken word the edit puts on screen ("" for none)
-    fingers: int = 0  # the drawing: fingers held up
     lean: bool = False  # the drawing: leaning in toward the lens
 
 
@@ -109,7 +108,7 @@ GOOD_BETTER_BEST = Format(
             (
                 "Sit or stand at arm's length, centered, with a little room above your head.",
                 "Look straight into the lens.",
-                "Hands low and still. Say the topic in one breath.",
+                "Name what you are comparing in one breath.",
             ),
             screen="Your words as captions.",
         ),
@@ -118,40 +117,40 @@ GOOD_BETTER_BEST = Format(
             "The way most people do it. It works, but only just. Start the line with the word good.",
             (
                 "Stay in your spot, eyes on the lens.",
-                "Hold up one finger as you say good.",
+                "Start with “Good” and name the first option.",
                 "One short line, then a beat of pause.",
             ),
             screen="GOOD in big letters on the word.",
-            word="good", fingers=1,
+            word="good",
         ),
         Step(
             "better", "Better",
             "A step up: what people who care do. Start the line with the word better.",
             (
-                "Lean in a little toward the lens.",
-                "Two fingers up as you say better.",
+                "Use the same framing as the first option.",
+                "Say “Better” and show what improved.",
                 "One short line, then a beat of pause.",
             ),
             screen="BETTER in big letters on the word.",
-            word="better", fingers=2, lean=True,
+            word="better",
         ),
         Step(
             "best", "Best",
             "The one you would choose, and why it wins. Start the line with the word best.",
             (
                 "Look up into the lens and slow down: this is the one they waited for.",
-                "Three fingers up as you say best.",
+                "Say “Best” and show the result you prefer.",
                 "Say why it wins in one line.",
             ),
             screen="BEST in your color on the word.",
-            word="best", fingers=3, lean=True,
+            word="best",
         ),
         Step(
             "close", "The close",
             "One line: which one you use, or what to do next. Then stop.",
             (
-                "Back to where you started.",
-                "Hands down.",
+                "Look into the lens.",
+                "Tell the viewer which option you use.",
                 "Say it in one line and stop; no goodbye.",
             ),
             screen="Your words as captions.",
@@ -489,41 +488,41 @@ NEVER_AGAIN = Format(
             "one", "One",
             "The first thing you stopped, and what it cost you, in one line. Start the line with the word one.",
             (
-                "Hold up one finger as you say one.",
+                "Say “One” and name the first mistake.",
                 "Eyes on the lens.",
                 "One short line, then a beat of pause.",
             ),
             screen="ONE in big letters on the word.",
-            word="one", fingers=1,
+            word="one",
         ),
         Step(
             "two", "Two",
             "The second thing, and what you do instead. Start the line with the word two.",
             (
-                "Two fingers up as you say two.",
-                "Lean in a little.",
+                "Say “Two” and explain what you do differently now.",
+                "Give one concrete example.",
                 "One short line, then a beat of pause.",
             ),
             screen="TWO in big letters on the word.",
-            word="two", fingers=2, lean=True,
+            word="two",
         ),
         Step(
             "three", "Three",
             "The one that mattered most, and the lesson. Start the line with the word three.",
             (
                 "Slow down: this is the one they waited for.",
-                "Three fingers up as you say three.",
+                "Say “Three” before the final mistake.",
                 "Say the lesson in one line.",
             ),
             screen="THREE in your color on the word.",
-            word="three", fingers=3, lean=True,
+            word="three",
         ),
         Step(
             "close", "The close",
             "One line asking which one they still do. Then stop.",
             (
-                "Back to where you started.",
-                "Hands down.",
+                "Look into the lens.",
+                "Ask which habit the viewer wants to change.",
                 "Say it in one line and stop; no goodbye.",
             ),
             screen="Your words as captions.",
@@ -733,25 +732,10 @@ def drawing(fmt: Format, step_id: str) -> str | None:
         f'<path d="M{cx - 10} {head_y + 13} Q{cx} {head_y + 20} {cx + 10} {head_y + 13}" fill="none" '
         f'stroke="{_INK}" stroke-width="2.5" stroke-linecap="round"/>'
     )
-    hand = ""
-    if step.fingers:
-        hx, hy = 150, 182
-        hand = (
-            f'<path d="M{cx + 42} 258 L{hx} {hy + 26}" stroke="{_INK}" stroke-width="12" stroke-linecap="round"/>'
-            f'<path d="M{cx + 42} 258 L{hx} {hy + 26}" stroke="#dfe9f3" stroke-width="7" stroke-linecap="round"/>'
-            f'<rect x="{hx - 13}" y="{hy + 6}" width="26" height="24" rx="8" fill="{_SKIN}" stroke="{_INK}" stroke-width="2.5"/>'
-        )
-        for n in range(step.fingers):
-            fx = hx - 8 + n * 8
-            hand += (
-                f'<rect x="{fx - 3}" y="{hy - 16}" width="7" height="26" rx="3.5" fill="{_SKIN}" '
-                f'stroke="{_INK}" stroke-width="2"/>'
-            )
-    else:
-        hand = (
-            f'<path d="M{cx - 40} 300 Q{cx} 290 {cx + 40} 300" fill="none" stroke="{_INK}" stroke-width="3" '
-            'stroke-linecap="round"/>'
-        )
+    hand = (
+        f'<path d="M{cx - 40} 300 Q{cx} 290 {cx + 40} 300" fill="none" stroke="{_INK}" stroke-width="3" '
+        'stroke-linecap="round"/>'
+    )
     word = ""
     if step.word:
         color = _ACCENT if step is fmt.beats[-1] else "#ffffff"

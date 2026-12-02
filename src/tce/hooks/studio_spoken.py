@@ -10,13 +10,15 @@ from sqlalchemy import select
 from tce import llm
 from tce.editorial import packets
 from tce.editorial.common import open_session
-from tce.hooks import edit_open, studio_research
+from tce.hooks import edit_open, hook_number, studio_research
 from tce.llm import LLMRequest
 from tce.models.editorial import RecordingPacket, TopicCandidate
 from tce.models.recording_session import RecordingSession
 
 
-async def fit(sm, ws, packet, hook, binding):
+async def fit(sm, ws, packet, hook, binding, *, number=None):
+    if hook.id == "big-number" and number is None:
+        return {"state": "kept", "detail": hook_number.NO_SOURCE}
     async with open_session(sm) as db:
         candidate = (
             await db.execute(
@@ -60,6 +62,11 @@ async def fit(sm, ws, packet, hook, binding):
         "opening_direction": hook.script_need,
         "steps": list((draft.get("lines") or {}).keys()),
     }
+    inputs = binding.get("inputs") or {}
+    if hook.id == "big-number" and inputs.get("number"):
+        prompt["creator_confirmed_number"] = inputs["number"]
+    if number and number.source == "evidence":
+        prompt["opening_source"] = number.source_line
     result = await llm.complete(
         LLMRequest(
             job_type="format_script",
@@ -72,7 +79,9 @@ async def fit(sm, ws, packet, hook, binding):
             idempotency_key=f"studio-spoken:{ws}:{packet.id}:{binding['opening_version']}",
             system=(
                 "Adapt the creator's approved spoken draft for the chosen opening, in its original language. "
-                "Use only facts in approved_lines. Recording context and the example in the opening direction "
+                "Use only facts in approved_lines and any opening_source, preserving its attribution. "
+                "A creator_confirmed_number is an explicit correction for the opening claim. "
+                "Recording context and the example in the opening direction "
                 "guide wording only. Never import their numbers, names, claims or stories. Write one spoken "
                 "line per original line and keep each trend step's purpose. Make the following lines flow "
                 "from the opening. If a result or fact is missing, keep the original facts and never invent it."
@@ -92,6 +101,8 @@ async def fit(sm, ws, packet, hook, binding):
             "detail": "The draft did not match the confirmed recording steps. Try fitting it again.",
         }
     lines = [line.strip() for line in lines]
+    if number and (problem := number.problem(lines[0], lines[1:])):
+        return {"state": "kept", "detail": problem}
     async with open_session(sm) as db:
         # Serialize competing fits, then verify the creator has not started a take or accepted another draft.
         await db.execute(

@@ -103,6 +103,18 @@ def _phrase_word(raw: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", raw.casefold()) if c.isalnum())
 
 
+def _word_cue(shots: list[dict[str, Any]], i: int, j: int, raw: str) -> dict[str, Any]:
+    """The compositor scopes each occurrence number to its pick, including earlier shots."""
+    pick = shots[i]["pick"]
+    cue = {"pick": pick, "word": raw}
+    key = re.sub(r"[^\w']", "", raw.lower())
+    nth = sum(re.sub(r"[^\w']", "", word.lower()) == key for k, shot in enumerate(shots[:i + 1])
+              if shot["pick"] == pick for word in str(shot.get("text") or "").split()[:j + 1 if k == i else None])
+    if nth > 1:
+        cue["nth"] = nth
+    return cue
+
+
 def _approved_cue(shots: list[dict[str, Any]], line: str, after: tuple[int, int]) -> tuple[dict[str, Any], tuple[int, int]] | None:
     """Anchor one complete, unique approved utterance in the remaining cut, across shot boundaries."""
     wanted = [word for raw in line.split() if (word := _phrase_word(raw))]
@@ -116,15 +128,7 @@ def _approved_cue(shots: list[dict[str, Any]], line: str, after: tuple[int, int]
         return None
     start = starts[0]
     i, j, raw, _ = tokens[start]
-    pick = shots[i]["pick"]
-    cue = {"pick": pick, "word": raw}
-    # Cue resolution counts identical words within a pick, including words before this utterance.
-    key = re.sub(r"[^\w']", "", raw.lower())
-    nth = sum(re.sub(r"[^\w']", "", word.lower()) == key for k, shot in enumerate(shots[:i + 1])
-              if shot["pick"] == pick for word in str(shot.get("text") or "").split()[:j + 1 if k == i else None])
-    if nth > 1:
-        cue["nth"] = nth
-    return cue, tokens[start + len(wanted) - 1][:2]
+    return _word_cue(shots, i, j, raw), tokens[start + len(wanted) - 1][:2]
 
 
 def finishing(fmt: Format, shots: list[dict[str, Any]], pictures: list[dict[str, Any]],
@@ -172,15 +176,16 @@ _DYNAMIC = {"book-alphabet": (_BOOK, "letters and book titles"), "day-in-the-lif
 def _dynamic_beats(fmt: Format, shots: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
     """Map the actual transcript, across shot boundaries, back to the engine's word anchors."""
     pattern, description = _DYNAMIC[fmt.id]
-    tokens = [(shot["pick"], word) for shot in shots for word in str(shot.get("text") or "").split()]
-    transcript = " ".join(word for _, word in tokens)
+    tokens = [(i, j, word) for i, shot in enumerate(shots)
+              for j, word in enumerate(str(shot.get("text") or "").split())]
+    transcript = " ".join(word for _, _, word in tokens)
     positions = list(re.finditer(r"\S+", transcript))
     beats = []
     for match in pattern.finditer(transcript):
         pos = next((n for n, token in enumerate(positions) if token.end() > match.start()), None)
         if pos is None:
             continue
-        pick, word = tokens[pos]
+        i, j, word = tokens[pos]
         label = match.group().strip()
         if fmt.id == "book-alphabet":
             title = match.group(2).strip()
@@ -194,7 +199,7 @@ def _dynamic_beats(fmt: Format, shots: list[dict[str, Any]]) -> tuple[list[dict[
         if len(label) > 40:
             continue
         beat = {"type": "headline", "text": label, "color": "white", "place": "chest",
-                "at": {"pick": pick, "word": word}}
+                "at": _word_cue(shots, i, j, word)}
         beats.append(beat)
     if beats:
         beats[-1]["color"] = "accent"
@@ -224,8 +229,8 @@ def ensure_beats(
         if match:
             at, after = match
         elif not line and (found := _find(shots, beat.word, after)):
-            pick, raw, after = found
-            at = {"pick": pick, "word": raw}
+            _, raw, after = found
+            at = _word_cue(shots, *after, raw)
         else:
             missing.append(text)
             continue

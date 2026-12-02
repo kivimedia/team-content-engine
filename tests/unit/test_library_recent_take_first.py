@@ -6,16 +6,15 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from tests.unit.test_jennifer_flow import (  # noqa: F401  (fixtures)
-    auth, client, needs_ffmpeg, prod, recording, seed, spoken, wired,
+    auth, client, prod, seed, spoken, wired,
 )
 from tce.editorial import library
 
 
-@needs_ffmpeg
 async def test_a_new_take_sits_above_older_edited_ones(wired, tmp_path):
     text = "Hello there. Few clicks came in no leads."
-    ws, old = await seed(wired["sm"], recording(tmp_path / "a.wav", spoken(text)), spoken(text))
-    ws2, new = await seed(wired["sm"], recording(tmp_path / "b.wav", spoken(text)), spoken(text))
+    ws, old = await seed(wired["sm"], tmp_path / "a.wav", spoken(text))
+    ws2, new = await seed(wired["sm"], tmp_path / "b.wav", spoken(text))
     async with wired["sm"]() as s:
         row = await prod._load(s, old, ws)
         row.edited_path = str(tmp_path / "a-edit.mp4")

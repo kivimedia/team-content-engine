@@ -671,6 +671,7 @@ def test_closing_keeps_the_notes_and_the_card_says_they_wait(host, tmp_path):
         with page.expect_response(
             lambda r: r.url.endswith("/edit-requests") and r.request.method == "POST"
         ) as typed_request:
+            card.locator(".card-more > summary").click()
             card.locator("[data-edit-request]").click()
         assert typed_request.value.status == 200
         page.wait_for_timeout(800)

@@ -72,6 +72,13 @@ def test_good_better_best_is_the_first_format_with_three_beats_in_order():
         assert len(line) <= 200 and "—" not in line and "--" not in line, line
 
 
+def test_voice_triggered_list_labels_do_not_require_finger_signs():
+    for fmt in (GBB, formats.BY_ID["never-again"]):
+        for beat in fmt.beats:
+            assert not any("finger" in line.lower() for line in beat.coach)
+            assert any(beat.word in line.lower() for line in beat.coach)
+
+
 def test_every_step_has_a_drawing_and_the_word_the_edit_shows():
     for step in GBB.steps:
         svg = formats.drawing(GBB, step.id)

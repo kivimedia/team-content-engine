@@ -129,21 +129,35 @@ MEASURE = """
 """
 
 
-def _open(page, base, cid):
+def _open(page, base, cid, version=1):
     # The opening was already chosen for this version, so the studio opens straight away.
-    page.add_init_script(f"localStorage.setItem('tce-hook-chosen-{cid}-v1', '1')")
+    page.add_init_script(f"localStorage.setItem('tce-hook-chosen-{cid}-v{version}', '1')")
     page.goto(f"{base}/record")
     page.wait_for_selector(".idea-card")
     page.click(".idea-card")
     page.wait_for_selector("#studioView:not([hidden])")
 
 
-def test_phone_recording_screen_coaches_the_picked_hook(studio, tmp_path):
+def test_phone_recording_screen_coaches_the_picked_hook(studio, tmp_path, monkeypatch):
     from playwright.sync_api import Error as PlaywrightError
     from playwright.sync_api import sync_playwright
 
     cid = studio["candidate_id"]
     week = hooks_router._week_key()
+    # Supply an already-written fixture opening in place of a metered writer.
+    # Selection, packet versioning, recorder refresh and the actual buttons stay real.
+    written = []
+
+    async def fit_existing(sm, ws, target_week, candidate_id, hook_id):
+        from tce.editorial.packets import choose_hook_with_script
+        packet = await hooks_router.script_fit._current_packet(sm, ws, candidate_id)
+        other = next(h for h in packet.hook_options if h["id"] != packet.selected_hook_id)
+        choice = await choose_hook_with_script(sm, ws, packet.id, other["id"])
+        assert choice.status == "ok" and choice.packet
+        written.append(other["text"])
+        await library.set_script(ws, target_week, hook_id, candidate_id, "fitted", "New opening is ready.")
+
+    monkeypatch.setattr(hooks_router.script_fit, "fit_script", fit_existing)
     lineup = {"primary": [{"candidate_id": cid, "title": "Plan the course", "filmed": False}], "reserve": []}
     asyncio.run(library.pick(WS, week, "big-number", lineup, cid))
     with sync_playwright() as pw:
@@ -168,11 +182,18 @@ def test_phone_recording_screen_coaches_the_picked_hook(studio, tmp_path):
         assert m["clipPaused"] is False, m
         assert m["smallest"] >= 15 and not m["overlaps"] and not m["overflowX"], m
         assert m["readyH"] >= 44, m
+        # The recording sheet is also where he sees, supplies and changes the number.
+        assert page.locator("#visualHookRewrite").is_visible()
+        assert page.locator("#visualHookSwapList button").count() > 0
+        page.fill("#visualHookNumberInput", "7 million")
+        page.tap("#visualHookNumberSave")
+        page.wait_for_function("document.querySelector('#visualHookBadge').textContent === 'Number: 7 million'")
+        assert library.for_video(WS, week, cid)[0]["inputs"]["number"] == "7 million"
         page.tap("#visualHookReady")
         page.wait_for_selector("#visualHookSheet", state="hidden")
         m = page.evaluate(MEASURE)
         page.screenshot(path=str(tmp_path / "visual-hook-studio-390.png"))
-        assert m["lineShown"] and m["lineText"] == "Visual hook: Big number", m
+        assert m["lineShown"] and m["lineText"] == "Visual hook: Big number Number: 7 million", m
         assert m["lineInside"] and m["howH"] >= 44 and m["clipPaused"] is True, m
         assert m["tip"] == "Visual hook: Big number. " + coach[0], m
         # How to film it opens the screen again.
@@ -188,13 +209,23 @@ def test_phone_recording_screen_coaches_the_picked_hook(studio, tmp_path):
         page.wait_for_selector("#visualHook:not([hidden])")
         page.wait_for_timeout(500)
         assert page.evaluate(MEASURE)["sheetOpen"] is False
+        assert page.locator("#visualHookBadge").inner_text() == "Number: 7 million"
+        page.tap("#visualHookSwapOpen")
+        swap = page.locator("#visualHookSwapList article").first
+        new_hook = swap.locator("strong").inner_text()
+        swap.locator("button").tap()
+        page.wait_for_function("name => document.querySelector('#visualHookTitle').textContent === name",
+                               arg=new_hook, timeout=30000)
+        assert written
+        assert written[-1] in page.locator("#reader").text_content()
+        assert not errors, errors
         context.close()
 
         # Another video with no hook picked shows nothing.
         context = browser.new_context(viewport=PHONE, is_mobile=True, has_touch=True, permissions=["camera", "microphone"])
         page = context.new_page()
         library.write_store(WS, {"favorites": [], "weeks": {}})  # sync: playwright holds the loop
-        _open(page, studio["base"], cid)
+        _open(page, studio["base"], cid, version=2)
         page.wait_for_timeout(800)
         m = page.evaluate(MEASURE)
         assert m["lineShown"] is False and m["sheetOpen"] is False and m["tip"] is None, m

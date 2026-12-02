@@ -51,12 +51,13 @@ def test_the_openings_prompt_carries_the_visual_hook():
 
 def _stub(monkeypatch, more_status="ok", choose_status="ok"):
     calls = {}
-    packet = types.SimpleNamespace(id=uuid.uuid4(), hook_options=[{"id": "h1", "text": "Old opening."}])
+    packet = types.SimpleNamespace(id=uuid.uuid4(), hook_options=[{"id": "h1", "text": "Old opening."}],
+                                   citations_private=[{"excerpt_private": "Eighty percent of my clients rebook."}])
 
     async def current(_sm, _ws, _cid):
         return packet
 
-    async def more(_sm, ws, packet_id, *, wanted, visual_hook):
+    async def more(_sm, ws, packet_id, *, wanted, visual_hook, number=None):
         calls["more"] = (packet_id, wanted, visual_hook.id)
         calls["writing_instruction"] = visual_hook.script_need
         if more_status != "ok":
@@ -84,6 +85,24 @@ def test_fit_writes_the_opening_and_rewrites_the_script(monkeypatch, store):
     assert saved["state"] == "fitted" and saved["opening"] == "Eighty percent of my clients rebook."
     page = run(library.library(WS, WEEK, LINEUP, lambda i: i))
     assert next(h for h in page["hooks"] if h["id"] == "big-number")["pick"]["script"]["state"] == "fitted"
+
+
+def test_writer_cannot_replace_explicit_number_when_fitting_the_opening(monkeypatch, store):
+    calls, _ = _stub(monkeypatch)
+    run(library.pick(WS, WEEK, "big-number", LINEUP, CID, {"number": "7 million"}))
+    result = run(script_fit.fit_script(None, WS, WEEK, CID, "big-number"))
+    assert result["state"] == "kept" and "did not use 7 million" in result["detail"]
+    assert "Use the exact figure 7 million" in calls["writing_instruction"]
+    assert "choose" not in calls
+
+
+def test_model_number_without_source_is_never_offered_or_adopted(monkeypatch, store):
+    calls, packet = _stub(monkeypatch)
+    packet.citations_private = [{"span": "00:45", "moment_id": "12345"}]
+    run(library.pick(WS, WEEK, "big-number", LINEUP))
+    outcome = run(script_fit.fit_script(None, WS, WEEK, CID, "big-number"))
+    assert outcome["state"] == "kept" and "Choose another hook" in outcome["detail"]
+    assert "more" not in calls and "choose" not in calls
 
 
 def test_chosen_spoken_shape_and_viewer_question_reach_script_writer(monkeypatch,store):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import uuid
 from datetime import datetime
 
@@ -772,6 +773,49 @@ def one_more_opening() -> dict:
             }
         ]
     }
+
+
+async def test_unverified_second_figure_never_reaches_the_recorders_openings(editorial_sessionmaker, fake_llm):
+    from tce.hooks import catalog, hook_number
+
+    ws = uuid.uuid4()
+    async with editorial_sessionmaker() as db:
+        candidate = await make_candidate(db, ws)
+        fake_llm["output"] = good_output()
+        first = await packets.build_packet(editorial_sessionmaker, ws, candidate.id)
+        packet = await db.get(packets.RecordingPacket, uuid.UUID(first.packet["id"]))
+        number = hook_number.ground_number(packet, {"number": "80%"}, [])
+        suggestion = one_more_opening()
+        option = suggestion["hook_options"][0]
+        option["text"] = "Eighty percent of 900 clients came back."
+        fake_llm["output"] = suggestion
+        result = await packets.more_hook_options(editorial_sessionmaker, ws, packet.id, wanted=1,
+                                                visual_hook=catalog.BY_ID["big-number"], number=number)
+        assert result.status == "invalid" and "outside" in result.detail
+        await db.refresh(packet)
+        assert packet.status == "ready" and packet.version == 1
+        assert not any("900" in h["text"] for h in packet.hook_options)
+        option["text"] = "Eighty percent of the clients came back."
+        result = await packets.more_hook_options(editorial_sessionmaker, ws, packet.id, wanted=1,
+                                                visual_hook=catalog.BY_ID["big-number"], number=number)
+        assert result.status == "ok" and result.packet["hook_options"][-1]["required_number"] == "80%"
+        candidate_packet = uuid.UUID(result.packet["id"])
+        await fill_hook_scripts(editorial_sessionmaker, ws, packet_id=candidate_packet)
+        row = await db.get(RecordingPacket, candidate_packet)
+        option_id = row.hook_options[-1]["id"]
+        original_options = row.hook_options
+        unsafe = copy.deepcopy(original_options)
+        unsafe[-1]["script"]["script_phrases"][1] = "The same 900 clients signed up."
+        row.hook_options = unsafe
+        await db.commit()
+        with pytest.raises(packets.PacketValidationError, match="outside"):
+            await packets.choose_hook(db, ws, row.id, option_id)
+        assert row.status == "ready"
+        row.hook_options = original_options
+        await db.commit()
+        verified = await packets.choose_hook(db, ws, row.id, option_id)
+        assert verified.script_phrases[0] == option["text"]
+        assert verified.hook_options[-1]["required_number"] == "80%"
 
 
 async def test_more_openings_on_an_exported_script_make_a_ready_version(

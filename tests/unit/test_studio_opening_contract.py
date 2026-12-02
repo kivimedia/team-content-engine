@@ -114,6 +114,68 @@ async def test_confirmed_studio_spoken_fit_is_scoped_and_keeps_the_packet_used_f
     assert fitted.status == "ready"
 
 
+async def test_studio_number_hook_keeps_original_when_source_has_no_number(editorial_session, tmp_path, monkeypatch):
+    from tce.hooks import script_fit, studio_research, studio_spoken
+    from tests.unit.test_recording_sessions import packet_fixture
+
+    monkeypatch.setattr(library.settings, "evidence_upload_dir", str(tmp_path))
+    ws = uuid4()
+    candidate, packet = await packet_fixture(editorial_session, ws)
+    candidate.gates = {"_studio_draft": {"origin": "creator"}}
+    packet.prompt_version = "creator-studio.v1"
+    packet.hook_options = []
+    packet.script_phrases = ["I mailed my clients.", "Some people wrote back."]
+    packet.citations_private = [{"observed_on": "2026-12-02", "source_id": "12345"}]
+    await editorial_session.commit()
+    cid = str(candidate.id)
+    await library.pick(ws, "2026-11-30", "big-number", {"primary": [{"candidate_id": cid}]}, cid)
+    requests = []
+    generated_lines = ["Eighty percent wrote back.", "I mailed my clients."]
+
+    async def context(*args):
+        return {"voice": "An unrelated recording mentioned 80%.", "pillars": []}
+
+    async def reply(request):
+        requests.append(request)
+        return SimpleNamespace(structured={"lines": list(generated_lines)}, job_id=None)
+
+    monkeypatch.setattr(studio_research, "creator_context", context)
+    monkeypatch.setattr(studio_spoken.llm, "complete", reply)
+    outcome = await script_fit.fit_script(editorial_session, ws, "2026-11-30", cid, "big-number")
+    assert outcome["state"] == "kept" and "Choose another hook" in outcome["detail"]
+    assert requests == [] and packet.status == "ready"
+    packet.citations_private = [{"excerpt_private": "Eighty percent of my clients wrote back."}]
+    await editorial_session.commit()
+    generated_lines[1] = "I mailed 900 clients."
+    outcome = await script_fit.fit_script(editorial_session, ws, "2026-11-30", cid, "big-number")
+    assert outcome["state"] == "kept" and packet.status == "ready"
+    generated_lines[1] = "I mailed my clients."
+    outcome = await script_fit.fit_script(editorial_session, ws, "2026-11-30", cid, "big-number")
+    assert outcome["state"] == "fitted" and len(requests) == 2
+    assert "Eighty percent of my clients wrote back." in requests[-1].messages[0]["content"]
+
+
+async def test_number_sources_resolve_only_attached_active_moments_in_this_workspace(editorial_session):
+    from tce.hooks import number_sources, studio_drafts
+    from tce.models.editorial import EvidenceMoment
+    from tests.unit.test_recording_sessions import packet_fixture
+    from uuid import UUID
+
+    ws = uuid4()
+    candidate, packet = await packet_fixture(editorial_session, ws)
+    attached = await studio_drafts._approved_text(editorial_session, ws, candidate.id, "Receipt", ["7 million attended."])
+    stale = await studio_drafts._approved_text(editorial_session, ws, uuid4(), "Old", ["63 returned."])
+    foreign = await studio_drafts._approved_text(editorial_session, uuid4(), uuid4(), "Other", ["900 attended."])
+    await studio_drafts._approved_text(editorial_session, ws, uuid4(), "Separate idea", ["250 clients."])
+    old = await editorial_session.get(EvidenceMoment, UUID(stale["moment_id"]))
+    old.status = "stale"
+    candidate.moment_ids = [x["moment_id"] for x in (attached, stale, foreign)]
+    candidate.citations_private = [{**stale, "excerpt_private": "63 returned."},
+                                   {**foreign, "excerpt_private": "900 attended."}]
+    await editorial_session.commit()
+    assert await number_sources.source_lines(editorial_session, ws, packet) == ["7 million attended."]
+
+
 async def test_switching_existing_clip_retains_legacy_export_and_idempotent_revision(
     editorial_session, tmp_path
 ):

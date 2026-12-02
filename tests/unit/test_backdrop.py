@@ -36,7 +36,7 @@ def test_scenes_end_on_a_sentence_and_alternate():
         [2.5, 2.5, 3.0, 2.0, 2.5, 2.5, 5.0],
         ["and", "home.", "then", "right?", "but", "ok!", "bye."],
     )
-    got = scenes.plan_scenes(keep, words, ["a", "b", "c"])
+    got = scenes.plan_scenes(keep, words, ["a", "b", "c"], alternate=True)
     assert [s.keeps for s in got] == [[0, 1], [2, 3], [4, 5], [6]]
     assert [s.swap for s in got] == [False, True, False, True]  # the opening stays real
     assert [s.look for s in got if s.swap] == ["a", "b"]
@@ -52,14 +52,14 @@ def test_no_scene_passes_the_model_limit_even_without_a_sentence_end():
 
 def test_a_scene_under_a_card_is_left_alone_and_does_not_break_the_rhythm():
     keep, words = _cut([5.0] * 5, ["a.", "b.", "c.", "d.", "e."])
-    got = scenes.plan_scenes(keep, words, ["x", "y", "z"], hidden=[(5.0, 9.0)])
+    got = scenes.plan_scenes(keep, words, ["x", "y", "z"], hidden=[(5.0, 9.0)], alternate=True)
     assert [s.swap for s in got] == [False, False, True, False, True]
     assert got[1].reason == "mostly under a card"
 
 
 def test_a_look_is_never_used_twice_in_one_video():
     keep, words = _cut([5.0] * 9, [f"w{n}." for n in range(9)])
-    got = scenes.plan_scenes(keep, words, ["x", "y"])
+    got = scenes.plan_scenes(keep, words, ["x", "y"], alternate=True)
     used = [s.look for s in got if s.swap]
     assert used == ["x", "y"]
     assert [s.reason for s in got if not s.swap and "no look left" in s.reason]
@@ -67,8 +67,50 @@ def test_a_look_is_never_used_twice_in_one_video():
 
 def test_start_look_moves_which_place_comes_first():
     keep, words = _cut([5.0] * 4, ["a.", "b.", "c.", "d."])
-    got = scenes.plan_scenes(keep, words, ["x", "y", "z"], start_look=2)
+    got = scenes.plan_scenes(keep, words, ["x", "y", "z"], start_look=2, alternate=True)
     assert [s.look for s in got if s.swap] == ["z", "x"]
+
+
+def _runs_of(marks: list[bool]) -> list[tuple[bool, int]]:
+    out: list[tuple[bool, int]] = []
+    for m in marks:
+        if out and out[-1][0] == m:
+            out[-1] = (m, out[-1][1] + 1)
+        else:
+            out.append((m, 1))
+    return out
+
+
+def test_new_places_come_in_random_runs_of_one_to_three_about_half_the_scenes():
+    # 1-Dec (QC call): not real/new/real/new, but 1-3 scenes in one place, then another.
+    for count in range(5, 30):
+        for seed in range(30):
+            marks = scenes.rhythm(count, seed)
+            assert marks[0] is False  # the opening stays real
+            assert all(1 <= n <= 3 for _, n in _runs_of(marks)[:-1])  # the last run may be cut short
+            share = sum(marks) / count
+            assert 0.4 - 1 / count <= share <= 0.5 + 1 / count, (count, seed, marks)
+
+
+def test_the_rhythm_is_the_same_for_the_same_cut():
+    keep, words = _cut([5.0] * 12, [f"w{n}." for n in range(12)])
+    a = scenes.plan_scenes(keep, words, ["x", "y", "z", "u", "v"])
+    b = scenes.plan_scenes(keep, words, ["x", "y", "z", "u", "v"])
+    assert [(s.swap, s.look) for s in a] == [(s.swap, s.look) for s in b]
+
+
+def test_a_run_of_new_scenes_shares_one_look_and_the_next_run_gets_another():
+    keep, words = _cut([5.0] * 14, [f"w{n}." for n in range(14)])
+    got = scenes.plan_scenes(keep, words, ["x", "y", "z", "u", "v", "w"])
+    looks_by_run: list[str] = []
+    prev = False
+    for s in got:
+        if s.swap and not prev:
+            looks_by_run.append(s.look)
+        elif s.swap:
+            assert s.look == looks_by_run[-1]
+        prev = s.swap
+    assert looks_by_run and len(set(looks_by_run)) == len(looks_by_run)
 
 
 # ---------------------------------------------------------------- the checks
@@ -432,6 +474,8 @@ def cut(tmp_path, monkeypatch):
     monkeypatch.setattr(checks, "detect_faces", lambda jpegs, model: [(0.5, 0.6, 0.3)] * len(jpegs))
     monkeypatch.setattr(checks, "background_change", lambda real, new, faces: [0.6] * len(real))
     cfg = {
+        # The step tests count scenes on a fixed every-other plan (the 1-Dec runs are random).
+        "alternate": True,
         "looks_dir": str(_look_set(tmp_path / "set")),
         "cache_dir": str(tmp_path / "cache"),
         "engine_dir": str(tmp_path),

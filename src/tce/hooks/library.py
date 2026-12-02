@@ -284,6 +284,31 @@ async def set_script(
     return False
 
 
+async def update_number(
+    ws: uuid.UUID, week: str, hook_id: str, candidate_id: str, value: str | None, *, rewrite: bool = False,
+) -> str | None:
+    """Update this video's number or mark its existing choice for a script rewrite."""
+    async with _LOCK:
+        data = read_store(ws)
+        if data.get("video_openings", {}).get(candidate_id, hook_id) != hook_id:
+            return None
+        for key_week in sorted((k for k in data["weeks"] if k <= week), reverse=True):
+            for entry in reversed(data["weeks"][key_week]):
+                if entry.get("hook_id") == hook_id and entry.get("candidate_id") == candidate_id:
+                    if rewrite:
+                        entry["script"] = {"state": "writing", "detail": "Checking the source for the opening.", "at": _now()}
+                    else:
+                        inputs = dict(entry.get("inputs") or {})
+                        if value is None:
+                            inputs.pop("number", None)
+                        else:
+                            inputs["number"] = value
+                        entry["inputs"] = inputs
+                    write_store(ws, data)
+                    return key_week
+    return None
+
+
 async def unpick(ws: uuid.UUID, week: str, hook_id: str) -> None:
     async with _LOCK:
         data = read_store(ws)

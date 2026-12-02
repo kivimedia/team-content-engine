@@ -6,11 +6,11 @@ import hashlib
 import json
 import math
 import os
-import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from tce.hooks import library
+from tce.hooks import hook_number, library
+from tce.hooks.hook_number import _clean
 from tce.hooks.catalog import BY_ID, Hook
 
 DRAWN = tuple(BY_ID)
@@ -28,16 +28,6 @@ SPEECH_OPTIONAL = {
     "hands-sound-first",
     "beat-the-clock",
 }
-_NUMBER = re.compile(r"^[$£€]?\d[\d,.]*(?:%|x|k|m)?$", re.I)
-_SMALL = dict(
-    zip(
-        "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(),
-        range(20),
-    )
-)
-_TENS = dict(
-    zip("twenty thirty forty fifty sixty seventy eighty ninety".split(), range(20, 100, 10))
-)
 
 
 def selected(ws, candidate_id):
@@ -142,56 +132,6 @@ def directive(hook: Hook | None, pictures=()):
     return f"\n\nThis video opens with the visual hook “{hook.name}”: {hook.what} The editor applies this opening. Start the body moments after the opening."
 
 
-def _clean(token):
-    return str(token).strip(".,;:!?\"'()").casefold()
-
-
-def _spoken_number(tokens):
-    """Return the literal number shown and the index of its first spoken word."""
-    for index, raw in enumerate(tokens):
-        token = _clean(raw)
-        if _NUMBER.fullmatch(token) and len(token) <= 9:
-            value = token
-            if (
-                index + 1 < len(tokens)
-                and _clean(tokens[index + 1]) in {"percent", "percentage"}
-                and not value.endswith("%")
-            ):
-                value += "%"
-            return value, index
-        units = []
-        for candidate in tokens[index:]:
-            split = _clean(candidate).split("-")
-            if not all(
-                p in _SMALL or p in _TENS or p in {"hundred", "thousand", "million", "and"}
-                for p in split
-            ):
-                break
-            units.extend(split)
-        if not units or units[0] == "and":
-            continue
-        total = group = 0
-        for part in units:
-            if part in _SMALL or part in _TENS:
-                group += _SMALL.get(part, _TENS.get(part, 0))
-            elif part == "hundred":
-                group = max(1, group) * 100
-            elif part in {"thousand", "million"}:
-                total += max(1, group) * (1000 if part == "thousand" else 1000000)
-                group = 0
-        end = index
-        while end < len(tokens) and all(
-            p in _SMALL or p in _TENS or p in {"hundred", "thousand", "million", "and"}
-            for p in _clean(tokens[end]).split("-")
-        ):
-            end += 1
-        suffix = (
-            "%" if end < len(tokens) and _clean(tokens[end]) in {"percent", "percentage"} else ""
-        )
-        return str(total + group) + suffix, index
-    return None, None
-
-
 def _timed_words(shots):
     return [
         {"text": str(w["text"]), "s": float(w["s"]), "e": float(w["e"])}
@@ -237,13 +177,19 @@ def recipe(hook: Hook, shots, pictures=(), inputs=None):
     if hid not in SPEECH_OPTIONAL and not words:
         return need("Transcribe the opening so the effect can follow the spoken words.")
     if hid == "big-number":
-        number, index = _spoken_number(tokens)
+        # 1-Dec (QC call): the number on screen is the one in the system (his, when he
+        # typed one in the studio), never guessed; the spoken word only times it.
+        typed = str(inputs.get("number") or "").strip()
+        number, index = hook_number.display_number(tokens, typed)
+        if index is None and typed and key:
+            index = next((i for i, w in enumerate(words) if w is key), 0)
         if index is None:
             return need(
                 "Record or select an opening with the real number in its first four seconds."
             )
         out.update(
-            number=number, cue_s=words[index]["s"], end_s=min(duration, words[index]["s"] + 1.2)
+            number=typed or number, cue_s=words[index]["s"],
+            end_s=min(duration, words[index]["s"] + 1.2),
         )
     if hid in {"proof-pop", "background-jump"}:
         field = "proof_picture" if hid == "proof-pop" else "background_picture"
@@ -333,7 +279,7 @@ def ensure_opening(moments, shots, hook, pictures=()):
     if hook.id == "big-number":
         for shot in (s for s in shots if s.get("out_in", 0) < OPENING_S):
             tokens = str(shot.get("text") or "").split()
-            number, i = _spoken_number(tokens)
+            number, i = hook_number.display_number(tokens)
             if number is None:
                 continue
             existing = next(

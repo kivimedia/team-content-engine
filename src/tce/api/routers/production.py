@@ -1102,6 +1102,10 @@ async def _compute_plan(
         plan = autoedit.apply_overrides(plan, overrides)
     if cleanup is not None:
         plan["first_cut_audio"] = cleanup
+    if (not getattr(row, "edited_path", None) and not getattr(row, "render_ref", None)
+            and row.storage_path and Path(row.storage_path).suffix.lower() not in media.AUDIO_EXTS
+            and creatorz_reels.enabled_for(ws)):
+        backdrop_config.automatic(ws, row.id, plan)
     if previous.get("proofread") is not None:
         plan["proofread"] = previous["proofread"]
     if review:
@@ -1134,9 +1138,11 @@ async def _compute_plan(
     if snapshot is not None and snapshot.get("hook_id"):
         plan["studio_opening"] = snapshot
         # Preserve explicit opening choices on a phrase-level transcript or a freshly computed cut.
-        durable = {k:v for k,v in (previous.get("overrides") or {}).items() if k in {"style","studio_inputs","pictures"}}
+        durable = {k:v for k,v in (previous.get("overrides") or {}).items() if k in {"style","studio_inputs","pictures","backdrop","backdrop_redos"}}
         if durable:
             plan["overrides"] = {**(plan.get("overrides") or {}), **durable}
+    if previous.get("backdrop_delivery"):
+        plan["backdrop_delivery"] = previous["backdrop_delivery"]
     if "studio_revisions" in previous:
         plan["studio_revisions"] = previous["studio_revisions"]
     row.edit_plan = plan
@@ -1630,6 +1636,8 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
                 **({"trend_format": sidecar["trend_format"]} if "trend_format" in sidecar else {}),
                 "file":out.name if studio_revision else None,
             }
+            if sidecar.get("backdrop") or "backdrop_delivery" in (row.edit_plan or {}):
+                row.edit_plan = {**(row.edit_plan or {}), "backdrop_delivery": sidecar.get("backdrop")}
             if studio_revision:
                 row.edit_plan = {**(row.edit_plan or {}), "studio_opening":requested_opening, "studio_revisions":revisions}
             kept_s = sum(e - b for b, e in keep)
@@ -1877,6 +1885,8 @@ async def choose_style(
         # 19-Nov: the live test of new backgrounds. A new video turned to Creatorz takes the
         # next place in it; on a "new places" place this same render already has them.
         test = backdrop_config.join_trial(ws, row.id, row.created_at)
+        if not test and backdrop_config.automatic(ws, row.id, plan):
+            overrides[backdrop_config.KEY] = backdrop_config.LOCAL
         if test and test.get("joined") and test["arm"] == backdrop_trial.NEW:
             overrides[backdrop_config.KEY] = backdrop_config.ON
     else:
@@ -1921,7 +1931,8 @@ async def choose_backdrop(
     await _refuse_while_sitting(db, ws, row.id)
     if row.edit_plan.get("meaning_check", {}).get("status") == "blocked":
         raise HTTPException(status_code=409, detail="The meaning check is holding this edit. Settle that first.")
-    if creatorz_reels.style_of(row.edit_plan) != creatorz_reels.CREATORZ:
+    use_local = bool(backdrop_config.local.plates(backdrop_config.looks_dir(ws)))
+    if creatorz_reels.style_of(row.edit_plan) != creatorz_reels.CREATORZ and not use_local:
         raise HTTPException(status_code=409, detail="New backgrounds are made in the Creatorz style. Choose Creatorz first.")
     if upload_busy(row) or backdrop_config.wanted(row.edit_plan) == body.on:
         return upload_json(row)
@@ -1930,7 +1941,11 @@ async def choose_backdrop(
     plan = dict(row.edit_plan)
     overrides = dict(plan.get("overrides") or {})
     if body.on:
-        overrides[backdrop_config.KEY] = backdrop_config.ON
+        if use_local:
+            overrides["style"] = creatorz_reels.CREATORZ
+        overrides[backdrop_config.KEY] = backdrop_config.LOCAL if use_local else backdrop_config.ON
+    elif use_local:
+        overrides[backdrop_config.KEY] = backdrop_config.OFF
     else:
         overrides.pop(backdrop_config.KEY, None)
     plan["overrides"] = overrides
@@ -2579,7 +2594,7 @@ async def recording_queue(
     ideas: list[dict[str, Any]] = []
     # T-25711: the visual hook picked for each video in the hook library, so the
     # studio coaches it without a second request. A workspace with no library has none.
-    from tce.hooks import format_library, owner_proofs
+    from tce.hooks import format_library, hook_number, owner_proofs
     from tce.hooks import library as hook_library
 
     hook_week = lineup_service.week_start_for(None).date().isoformat()
@@ -2601,6 +2616,9 @@ async def recording_queue(
         visual_hooks = hook_library.for_video(ws, hook_week, str(candidate.id))
         for hook in visual_hooks:
             hook["preview_url"] = f"hooks/{hook['id']}/preview"
+        # 1-Dec (QC call): the number taken from this script (he can change it) and a short
+        # menu of other hooks to swap to before he presses record.
+        hook_number.attach(visual_hooks, packet)
         if owner_view:
             await owner_proofs.attach(ws, visual_hooks)
         ideas.append(
@@ -5015,6 +5033,10 @@ async def _apply_notes(
             got["words"], plan.get("overrides"), answer.structured or {}, len(got["notes"]),
             keep=got.get("keep"), kept=got.get("kept"),
         )
+        if any(backdrop_config.local.background_request(n.get("said", "")) for n in got["notes"]):
+            watched = _read_render_sidecar(row.edited_path) if row.edited_path else {}
+            matching = watched.get("render_ref") == sitting.render_ref == row.render_ref
+            backdrop_config.local.apply_scene_notes(batch, got["notes"], (watched.get("backdrop") or {}) if matching else {})
         outcomes = [
             {**o, "id": str(nid), "caption_only": delivery.caption_only(note["said"])}
             for o, nid, note in zip(batch["notes"], got["note_ids"], got["notes"], strict=True)
@@ -5072,6 +5094,7 @@ def _note_outcome(
             "top_caption": o.get("top_caption"),
             "caption_gap_s": o.get("caption_gap_s"),
             "caption_anchors": o.get("caption_anchors") or [],
+            **({"backdrop_scene": o["backdrop_scene"]} if o.get("backdrop_scene") else {}),
             "file": file_url,
         }
         if stop:
@@ -5138,6 +5161,9 @@ async def _settle_talk(session_id: uuid.UUID, ws: uuid.UUID, *, stopped: str | N
                     at = note.start_s if note.start_s is not None else delivery.request_moment(note.request)
                     receipt = _unmade_receipt(row, at, receipt["question"])
                 res["delivery"] = receipt
+                if receipt["state"] == "verified" and o.get("backdrop_range"):
+                    a, b = o["backdrop_range"]
+                    res["reply"] = f"Replaced the background from {a:g}s to {b:g}s."
                 if receipt["state"] != "verified":
                     state = "needs_you"
                     res["question"] = receipt["question"]
@@ -5247,21 +5273,29 @@ async def run_talk_session(session_id: uuid.UUID, ws: uuid.UUID) -> None:
                     "This video has no edit to change right now. Your notes are kept and nothing was changed.",
                 )
                 return
-            marks = await word_marks_for(got["src"], got["words"], got["keep"])
-            prompt = autoedit.edit_batch_prompt(
-                got["words"], got["keep"], got["context"], got["notes"],
-                kept=got["kept"], marks=marks, history=got["history"], plan_moved=got["plan_moved"],
-                speakers=got.get("speakers"), denoise_now=got.get("denoise"),
-                top_caption_now=got.get("top_caption"), laughs=got.get("laughs"),
-            )
-            system = autoedit.edit_batch_system(await _persona(ws))
-            key = talk_key(session_id, prompt, system, got["attempt"])
-            count = len(got["notes"])
-            reading = f"Reading your {count} note{'s' if count != 1 else ''} on the subscription"
-            await _talk_status(session_id, ws, reading, llm_key=key)
-            answer = await _ask_for_notes(session_id, ws, got, prompt, system, key)
-            if answer is None:
-                return
+            local_redo = all(backdrop_config.local.simple_redo(n.get("said", "")) for n in got["notes"])
+            if local_redo:
+                from types import SimpleNamespace
+
+                answer = SimpleNamespace(model="local-new-places", structured={"notes": [
+                    {"note": i, "reply": "Checking the background at your pinned moment."}
+                    for i in range(1, len(got["notes"]) + 1)]})
+            else:
+                marks = await word_marks_for(got["src"], got["words"], got["keep"])
+                prompt = autoedit.edit_batch_prompt(
+                    got["words"], got["keep"], got["context"], got["notes"],
+                    kept=got["kept"], marks=marks, history=got["history"], plan_moved=got["plan_moved"],
+                    speakers=got.get("speakers"), denoise_now=got.get("denoise"),
+                    top_caption_now=got.get("top_caption"), laughs=got.get("laughs"),
+                )
+                system = autoedit.edit_batch_system(await _persona(ws))
+                key = talk_key(session_id, prompt, system, got["attempt"])
+                count = len(got["notes"])
+                reading = f"Reading your {count} note{'s' if count != 1 else ''} on the subscription"
+                await _talk_status(session_id, ws, reading, llm_key=key)
+                answer = await _ask_for_notes(session_id, ws, got, prompt, system, key)
+                if answer is None:
+                    return
             async with _render_lock(upload_id):
                 applied = await _apply_notes(session_id, ws, got, answer)
                 if applied is None:

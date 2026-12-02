@@ -25,7 +25,7 @@ def main(argv: list[str]) -> int:
     cfg = json.loads(Path(argv[2]).read_text(encoding="utf-8"))
     key = os.environ.pop("TCE_BACKDROP_KEY", "")
     try:
-        api = omni.Api(key)
+        api = None if cfg.get("method") == "local" else omni.Api(key)
     except omni.OmniError as exc:
         print(f"backdrop: kept the real backgrounds ({exc})")
         return 0
