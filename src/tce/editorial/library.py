@@ -38,6 +38,7 @@ from tce.models.editorial import (
     TopicCandidate,
     VideoPublication,
 )
+from tce.models.jennifer import RenderCheck
 from tce.models.editorial_workspace import (
     EDIT_REQUEST_SCOPES,
     EditingRequest,
@@ -605,10 +606,24 @@ async def list_library(
     notes_by_sitting: dict[uuid.UUID, list[EditingRequest]] = {}
     # 1-Dec: a video he asked a change of (typed, or a note that says something) was
     # watched, whether or not the player told us so.
-    asked: set[uuid.UUID] = set()
+    # A reviewer could accept an edit before the Library recorded its first playback.
+    # Keep those human decisions when upgrading. A machine-only render check is not a view.
+    evidence_of_review: set[uuid.UUID] = set()
+    without_watch_time = [u.id for u in uploads if u.reviewed_at is None]
+    if without_watch_time:
+        historical = await db.execute(
+            select(RenderCheck.upload_id, RenderCheck.result["human_reviews"]).where(
+                RenderCheck.workspace_id == ws, RenderCheck.upload_id.in_(without_watch_time)
+            )
+        )
+        for upload_id, reviews in historical:
+            if isinstance(reviews, dict) and any(
+                isinstance(r, dict) and r.get("outcome") in {"accepted", "changes"} for r in reviews.values()
+            ):
+                evidence_of_review.add(upload_id)
     for req in requests.scalars().all():
         if req.state != "rejected" and has_words(req):
-            asked.add(req.upload_id)
+            evidence_of_review.add(req.upload_id)
         if req.session_id in made_ids and req.state != "rejected":
             notes_by_sitting.setdefault(req.session_id, []).append(req)
         if req.session_id is not None and req.state in (*WAITING_NOTE_STATES, "rejected"):
@@ -670,7 +685,7 @@ async def list_library(
     # list he is looking at, so Published always says how many went out.
     stage_of = {
         u.id: library_stage(
-            u, published=u.id in posted_ids, working=u.id in working, asked=u.id in asked,
+            u, published=u.id in posted_ids, working=u.id in working, asked=u.id in evidence_of_review,
             queued=u.id in scheduled_ids
         )
         for u in uploads
@@ -758,7 +773,7 @@ async def list_library(
                 # 1-Dec: which of the four steps it is on, and whether he has watched it.
                 "stage": None if upload.id in earlier_ids else stage,
                 "stage_label": STAGE_LABELS[stage],
-                "watched": upload.reviewed_at is not None or upload.id in asked,
+                "watched": upload.reviewed_at is not None or upload.id in evidence_of_review,
                 "has_captions": bool(upload.captions_path),
                 "has_transcript": bool(upload.transcript),
                 "issues": _issues(upload),

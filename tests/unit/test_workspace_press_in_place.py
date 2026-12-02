@@ -687,10 +687,15 @@ def test_a_paid_step_and_posting_only_say_they_are_starting(server, browser, tmp
     shots = _shots(tmp_path)
     page = _page(browser, size)
     item = json.loads(json.dumps(STUB_ITEM))
+    style = next(a for a in item["actions"] if a["key"] == "style")
+    style["backdrop"]["delivery"] = {"changed": 1, "total": 2, "local": True,
+                                     "ranges": [{"start": 7.5, "end": 12.5, "shots": 2}]}
     page.route("**/api/v1/production/library?*", lambda r: r.fulfill(json=_stub_library(item)))
     page.goto(f"{server['base']}/library")
     page.wait_for_selector("#view article.card h3")
     card = _card(page, "Fire on the pier")
+
+    assert "7.5s to 12.5s (2 shots)" in card.locator(".style-pick-note").first.inner_text()
 
     # A style pick is lit at once; TCE refuses it, and the old one is lit again.
     styles = Hold(page, "**/api/v1/production/uploads/*/style", "POST")

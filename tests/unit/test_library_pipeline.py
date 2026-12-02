@@ -134,6 +134,22 @@ EXPECTED = {
 }
 
 
+async def test_existing_human_approval_remains_reviewed_after_upgrade(editorial_sessionmaker):
+    from tce.models.jennifer import RenderCheck
+
+    candidate = _candidate(WS, "Existing reviewed take")
+    upload = _upload(WS, candidate, "edited", edited=True)
+    async with editorial_sessionmaker() as db:
+        db.add_all([candidate, upload])
+        await db.flush()
+        db.add(RenderCheck(workspace_id=WS, upload_id=upload.id, render_ref="cut1",
+                           result={"human_reviews": {"editor": {"outcome": "accepted"}}}))
+        await db.commit()
+        result = await library.list_library(db, WS, filter_key="all")
+    item, = result["items"]
+    assert item["watched"] and item["stage"] == "pending_publishing"
+
+
 async def _seed(sm) -> None:
     rows: list = []
     pubs: list = []
