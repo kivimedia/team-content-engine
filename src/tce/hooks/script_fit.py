@@ -97,6 +97,19 @@ async def fit_script(
     inputs = selection.get("inputs") or {}
     spoken = spoken_hooks.BY_ID.get(inputs.get("spoken_hook"))
     needs = [hook.script_need]
+    number = None
+    if hook_id == "big-number":
+        from tce.hooks import hook_number
+
+        number = hook_number.number_for(hook_id, inputs, hook_number.opening_text(packet),
+                                        getattr(packet, "script_phrases", None))
+        if number and number["value"]:
+            needs.append(f"Use the exact figure {number['value']} in the first spoken line. "
+                         "Keep its meaning and units unchanged.")
+            if number["source"] == "script":
+                needs.append("The source line is: " + number["from_line"])
+            else:
+                needs.append("The creator supplied this correction. Keep it attached to its original claim.")
     if spoken:
         needs.append("The creator explicitly chose this spoken shape: " + spoken.prompt_entry())
     if hook_id == "comment-answer" and inputs.get("comment"):
@@ -130,6 +143,9 @@ async def fit_script(
             "kept", "The script kept its opening: no new opening came back for this hook."
         )
     opening = fresh[-1]
+    if number and number["value"] and not hook_number.uses_number(str(opening.get("text") or ""), number["value"]):
+        return await say("kept", f"The suggested opening did not use {number['value']}. "
+                         "Your script is unchanged. Choose another hook or try the rewrite again.")
     if not still_selected():
         return {
             "state": "replaced",

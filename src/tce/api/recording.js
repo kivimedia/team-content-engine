@@ -58,9 +58,9 @@ function visualHookNumberModel(number) {
     missing: !value,
     attention: Boolean(number.needs_attention),
     // A rewrite is offered whenever the opening itself does not say the number.
-    offerRewrite: !number.in_opening && number.source !== "owner",
+    offerRewrite: !number.in_opening || (number.source === "owner" && value !== number.recommended),
     // Back to the script's number, when he typed his own over it.
-    offerReset: number.source === "owner" && Boolean(number.recommended),
+    offerReset: number.source === "owner",
     badge: value ? `Number: ${value}` : "No number yet",
   };
 }
@@ -468,6 +468,49 @@ function rebindIdeas(ideas, next) {
     }));
   }
 
+  // Both changing the effect and rewriting a line may produce a new packet.
+  // Keep the active recorder on the packet the writer actually saved.
+  async function refreshFittedOpening(idea, hookId, status) {
+    const started = Date.now();
+    while (state.idea === idea) {
+      const response = await fetch(`${apiV1}/hooks/for/${encodeURIComponent(idea.candidate_id)}`, { credentials: "same-origin" });
+      const result = await answer(response);
+      const pick = result.hooks?.find((item) => item.id === hookId);
+      if (state.idea !== idea || !pick) return;
+      const script = pick.script;
+      if (script?.state && script.state !== "writing") {
+        const data = await api(`/recording-queue?candidate=${encodeURIComponent(idea.candidate_id)}`);
+        if (state.idea !== idea) return;
+        const fresh = data.ideas?.find((row) => row.candidate_id === idea.candidate_id);
+        if (!fresh) throw new Error("This video has left the recording queue.");
+        const locked = hookChooserModel(idea, {
+          sessionStatus: state.session?.status, clipCount: state.session?.clips?.length,
+          recorderActive: Boolean(state.recorder && state.recorder.state !== "inactive"),
+        }).locked;
+        if (locked && fresh.packet_id !== idea.packet_id) {
+          status.textContent = "Your current take keeps its script. The new opening is ready for a new take.";
+          return;
+        }
+        if (fresh.packet_id !== idea.packet_id) state.session = null;
+        Object.assign(idea, fresh);
+        state.ideas = rebindIdeas(state.ideas, idea);
+        renderQueue();
+        paintVisualHook(idea);
+        const verdict = ideaVerdict(idea);
+        if (!verdict.recordable) { showFlagged(idea, verdict); return; }
+        renderHookPanel(idea);
+        renderBeats();
+        setMode(state.mode);
+        showNotice(script.detail || "The opening is ready.", 6500);
+        return;
+      }
+      const seconds = Math.round((Date.now() - started) / 1000);
+      status.textContent = `Checking the source and writing the opening (${seconds}s).`;
+      if (seconds >= 600) throw new Error("The writer is still working. Your current take is saved.");
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+  }
+
   async function saveVisualHookNumber(body, button) {
     const idea = state.idea;
     const hook = idea?.visual_hooks?.[0];
@@ -477,10 +520,12 @@ function rebindIdeas(ideas, next) {
     status.textContent = body.action === "rewrite" ? "Asking TCE to rewrite the opening" : "Saving";
     try {
       const data = await hooksApi(`/${encodeURIComponent(hook.id)}/number`, { candidate_id: idea.candidate_id, ...body });
+      if (state.idea !== idea || state.visualHook?.hooks[0]?.id !== hook.id) return;
       hook.number = data.number;
       state.visualHook.number = visualHookNumberModel(data.number);
       paintVisualHookNumber(state.visualHook.number);
       status.textContent = data.detail || "Saved. The edit puts this number on the screen.";
+      if (data.rewriting) await refreshFittedOpening(idea, hook.id, status);
     } catch (error) {
       status.textContent = error.message;
     } finally {
@@ -497,12 +542,7 @@ function rebindIdeas(ideas, next) {
     button.textContent = "Switching";
     try {
       await hooksApi(`/${encodeURIComponent(item.id)}/pick`, { candidate_id: idea.candidate_id });
-      const data = await api(`/recording-queue?candidate=${encodeURIComponent(idea.candidate_id)}`);
-      const fresh = (data.ideas || []).find((one) => one.candidate_id === idea.candidate_id);
-      idea.visual_hooks = fresh ? fresh.visual_hooks : [];
-      closeVisualHookSheet();
-      paintVisualHook(idea);
-      showNotice(`Swapped to ${item.name}. TCE is rewriting the opening for it; reopen the script in a minute to see it.`, 7000);
+      await refreshFittedOpening(idea, item.id, button);
     } catch (error) {
       button.disabled = false;
       button.textContent = "Use this hook";

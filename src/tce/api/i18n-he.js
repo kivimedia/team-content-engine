@@ -112,8 +112,14 @@
     "Saved. The edit puts this number on the screen.": "נשמר. העריכה תציג את המספר הזה על המסך.",
     "Your script has no number that fits this hook. Type one you can stand behind, let TCE rewrite the opening around a real number, or pick another hook.":
       "בתסריט אין מספר שמתאים לפתיח הזה. אפשר להקליד מספר שאפשר לעמוד מאחוריו, לתת ל-TCE לכתוב מחדש את הפתיחה סביב מספר אמיתי, או לבחור פתיח אחר.",
-    "Rewriting the opening around a real number from your evidence. Open the script again in a minute to see it.":
-      "כותב מחדש את הפתיחה סביב מספר אמיתי מהחומר שלך. פותחים שוב את התסריט בעוד דקה כדי לראות.",
+    "Checking the source and rewriting your opening.": "בודק את המקור וכותב מחדש את הפתיח.",
+    "Checking the source for the opening.": "בודק את המקור לפתיח.",
+    "Say the number and its unit clearly in your opening line.": "אמרו את המספר ואת יחידת המידה שלו בבירור במשפט הפתיחה.",
+    "TCE puts the figure on screen when you say it.": "המספר יופיע על המסך כשתגידו אותו.",
+    "The opening is ready.": "הפתיח מוכן.",
+    "Your current take keeps its script. The new opening is ready for a new take.": "התסריט נשמר לטייק הנוכחי. הפתיח החדש מוכן לטייק הבא.",
+    "This video has left the recording queue.": "הסרטון כבר לא בתור ההקלטה.",
+    "The writer is still working. Your current take is saved.": "כתיבת הפתיח עדיין נמשכת. הטייק הנוכחי נשמר.",
     "Choose a script to open the camera.": "בוחרים תסריט כדי לפתוח את המצלמה.",
     "Tap one and the camera opens. Each idea keeps its own clips, so you can move between scripts without losing a take.":
       "בוחרים אחד והמצלמה נפתחת. לכל רעיון יש קליפים משלו, אז אפשר לעבור בין תסריטים בלי לאבד אף טייק.",
@@ -904,6 +910,7 @@
       function (_, name) { return "הוחלף ל" + (EXACT[name] || name) + ". TCE כותב מחדש את הפתיחה בשבילו; פותחים שוב את התסריט בעוד דקה."; }],
     [/^Browse all (\d+) hook recipes$/, "כל $1 מתכוני הפתיחה"],
     [/^Browse all (\d+) trend formats$/, "כל $1 הפורמטים לטרנדים"],
+    [/^Checking the source and writing the opening \((\d+)s\)\.$/, "בודק את המקור וכותב את הפתיח ($1 שניות)."],
     [/^(.+) editing example$/, function (_, name) { return "דוגמת עריכה: " + (EXACT[name] || name); }],
     [/^(.+) practice example$/, function (_, name) { return "דוגמה מקליפ התרגול: " + (EXACT[name] || name); }],
     [/^Moving example of (.+)$/, function (_, name) { return "דוגמה בווידאו: " + (EXACT[name] || name); }],

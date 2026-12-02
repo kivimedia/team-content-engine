@@ -126,6 +126,7 @@ def test_recording_page_wires_the_panel():
     assert html.index('id="hookPanel"') < html.index('id="visualHook"') < html.index('id="hookChooser"')
     assert html.index('id="visualHookSheet"') < html.index('id="studioView"')
     assert "paintVisualHook(idea);" in js and "idea.visual_hooks" in js and "window.TCE_SCOPED" in js
-    assert "/hooks/for/" not in js  # no second request: the recording list carries it
+    initial_paint = js.split("function paintVisualHook(idea)", 1)[1].split("function paintVisualHookNumber", 1)[0]
+    assert "fetch(" not in initial_paint  # opening the recorder uses the hook already in the recording queue
     assert "tce-visual-hook-seen-" in js
     assert ".visual-hook-sheet { position: fixed; inset: 0;" in css and "background: var(--white)" in css

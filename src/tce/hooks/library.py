@@ -284,24 +284,26 @@ async def set_script(
     return False
 
 
-async def set_input(
-    ws: uuid.UUID, week: str, hook_id: str, candidate_id: str, key: str, value: Any
+async def update_number(
+    ws: uuid.UUID, week: str, hook_id: str, candidate_id: str, value: str | None, *, rewrite: bool = False,
 ) -> str | None:
-    """Set (or clear, with None) one input on the pick of this hook on this video
-    (1-Dec QC call: the number he types for a number hook). Looks back from `week`
-    like for_video does; returns the week the pick lives in, or None when there is
-    no such pick."""
+    """Update this video's number or mark its existing choice for a script rewrite."""
     async with _LOCK:
         data = read_store(ws)
+        if data.get("video_openings", {}).get(candidate_id, hook_id) != hook_id:
+            return None
         for key_week in sorted((k for k in data["weeks"] if k <= week), reverse=True):
             for entry in reversed(data["weeks"][key_week]):
                 if entry.get("hook_id") == hook_id and entry.get("candidate_id") == candidate_id:
-                    inputs = dict(entry.get("inputs") or {})
-                    if value is None:
-                        inputs.pop(key, None)
+                    if rewrite:
+                        entry["script"] = {"state": "writing", "detail": "Checking the source for the opening.", "at": _now()}
                     else:
-                        inputs[key] = value
-                    entry["inputs"] = inputs
+                        inputs = dict(entry.get("inputs") or {})
+                        if value is None:
+                            inputs.pop("number", None)
+                        else:
+                            inputs["number"] = value
+                        entry["inputs"] = inputs
                     write_store(ws, data)
                     return key_week
     return None

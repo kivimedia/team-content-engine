@@ -120,6 +120,25 @@ def test_edit_shows_his_number_not_a_guess():
     unsaid = edit_open.recipe(hook, [_shot("Most people get rebooking wrong")], inputs={"number": "7 million"})
     assert unsaid["state"] == "ready" and unsaid["number"] == "7 million"
     assert edit_open.recipe(hook, [_shot("Most people get rebooking wrong")])["state"] == "needs_input"
+    numbers = _shot("From 80 to seven million viewers")
+    corrected = edit_open.recipe(hook, [numbers], inputs={"number": "7 million"})
+    assert corrected["cue_s"] == numbers["owords"][3]["s"]
+
+
+@pytest.mark.parametrize(("line", "value", "word"), [
+    ("We reached 7 million viewers.", "7 million", "7"),
+    ("In 2026 we booked 45 shows.", "45", "45"),
+    ("One call generated 80 percent of sales.", "80%", "80"),
+])
+def test_recommendation_preview_and_export_agree_on_the_same_spoken_number(line, value, word):
+    shot = _shot(line)
+    hook = catalog.BY_ID["big-number"]
+    assert hook_number.find_number([line])["value"] == value
+    recipe = edit_open.recipe(hook, [shot])
+    assert recipe["number"] == value
+    assert recipe["cue_s"] == next(w["s"] for w in shot["owords"] if w["text"] == word)
+    moments, _ = edit_open.ensure_opening([], [shot], hook)
+    assert moments[0]["text"] == value and moments[0]["at"]["word"] == word
 
 
 @pytest.fixture()
@@ -161,11 +180,12 @@ def test_api_sets_resets_and_rewrites_the_number(monkeypatch, store):
     got = client.post(url, json={"candidate_id": CID, "number": "7 million"})
     assert got.status_code == 200 and got.json()["number"]["value"] == "7 million"
     assert library.for_video(WS, WEEK, CID)[0]["inputs"] == {"number": "7 million"}
+    assert client.post(url, json={"candidate_id": CID, "action": "rewrite"}).json()["number"]["value"] == "7 million"
     assert client.post(url, json={"candidate_id": CID, "number": "lots"}).status_code == 422
     back = client.post(url, json={"candidate_id": CID, "number": None}).json()
     assert back["number"]["value"] == "80%" and back["number"]["source"] == "script"
     redo = client.post(url, json={"candidate_id": CID, "action": "rewrite"}).json()
-    assert redo["rewriting"] and fits == [(WEEK, CID, "big-number")]
+    assert redo["rewriting"] and fits == [(WEEK, CID, "big-number")] * 2
     assert client.post("/api/v1/hooks/whip-in/number", json={"candidate_id": CID}).status_code == 404
     assert client.post(url, json={"candidate_id": "z" * 8, "number": "5"}).status_code == 409
 
@@ -185,7 +205,7 @@ def test_studio_number_model():
     none = _js("visualHookNumberModel", hook_number.number_for("big-number", {}, "Get it right.", []))
     assert none["missing"] and none["offerRewrite"] and none["attention"] and none["badge"] == "No number yet"
     mine = _js("visualHookNumberModel", hook_number.number_for("big-number", {"number": "9"}, "Rebook at 80%.", []))
-    assert mine["offerReset"] and not mine["offerRewrite"]
+    assert mine["offerReset"] and mine["offerRewrite"]
 
 
 def test_studio_page_wires_number_and_swap():

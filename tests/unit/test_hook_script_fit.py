@@ -86,6 +86,15 @@ def test_fit_writes_the_opening_and_rewrites_the_script(monkeypatch, store):
     assert next(h for h in page["hooks"] if h["id"] == "big-number")["pick"]["script"]["state"] == "fitted"
 
 
+def test_writer_cannot_replace_explicit_number_when_fitting_the_opening(monkeypatch, store):
+    calls, _ = _stub(monkeypatch)
+    run(library.pick(WS, WEEK, "big-number", LINEUP, CID, {"number": "7 million"}))
+    result = run(script_fit.fit_script(None, WS, WEEK, CID, "big-number"))
+    assert result["state"] == "kept" and "did not use 7 million" in result["detail"]
+    assert "Use the exact figure 7 million" in calls["writing_instruction"]
+    assert "choose" not in calls
+
+
 def test_chosen_spoken_shape_and_viewer_question_reach_script_writer(monkeypatch,store):
     calls, packet = _stub(monkeypatch)
     run(library.pick(WS,WEEK,"comment-answer",LINEUP,CID,{"spoken_hook":"direct-answer","comment":"Can the guests hear?"}))

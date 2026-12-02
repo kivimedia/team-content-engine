@@ -578,18 +578,15 @@ async def hook_number_for_video(
         raise HTTPException(status_code=409, detail="That hook is no longer on this video. Reload the page.")
     week = _week_key()
     detail = ""
-    if body.action == "set":
-        try:
-            number = hook_number.clean_number(body.number)
-        except ValueError as error:
-            raise HTTPException(status_code=422, detail=str(error)) from None
-        found = await library.set_input(ws, week, hook_id, body.candidate_id, "number", number)
-    else:
-        found = await library.set_input(ws, week, hook_id, body.candidate_id, "number", None)
+    try:
+        number = hook_number.clean_number(body.number)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    found = await library.update_number(ws, week, hook_id, body.candidate_id, number, rewrite=body.action == "rewrite")
     if found is None:
         raise HTTPException(status_code=404, detail="That hook is not picked for this video")
     if body.action == "rewrite":
-        detail = "Rewriting the opening around a real number from your evidence. Open the script again in a minute to see it."
+        detail = "Checking the source and rewriting your opening."
         background.add_task(script_fit.fit_script, sm, ws, found, body.candidate_id, hook_id)
     hooks = library.for_video(ws, week, body.candidate_id)
     packet = await script_fit._current_packet(sm, ws, body.candidate_id)

@@ -134,9 +134,8 @@ HOOKS: tuple[Hook, ...] = (
         # have to do with my hands?" No finger counting here: the number comes from the script
         # (hook_number.py), he can type another, and the edit puts it on the screen.
         coach=(
-            "Stand at arm's length, eyes on the lens.",
-            "Hands relaxed. The number fills the screen on its own; you do not show it.",
-            "Say your number out loud and clearly, on its own beat.",
+            "Say the number and its unit clearly in your opening line.",
+            "TCE puts the figure on screen when you say it.",
         ),
         script_need="a specific number said out loud in the first line, taken from the evidence, never invented",
     ),

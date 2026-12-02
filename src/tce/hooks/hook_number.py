@@ -14,9 +14,19 @@ Pure functions, so the recording queue, the hooks API and the tests share them.
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 from typing import Any
 
-from tce.hooks.edit_open import _clean, _spoken_number
+_NUMBER = re.compile(r"^[$£€]?\d[\d,.]*(?:%|x|k|m)?$", re.I)
+_SMALL = dict(
+    zip(
+        "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(),
+        range(20),
+    )
+)
+_TENS = dict(
+    zip("twenty thirty forty fifty sixty seventy eighty ninety".split(), range(20, 100, 10))
+)
 
 # The hooks whose opening shows a number on screen.
 NUMBER_HOOKS = frozenset({"big-number"})
@@ -33,8 +43,11 @@ _WORDS = {
 }
 # What he may type: digits first, then an optional unit. "80%", "7 million", "$1,200", "3x".
 _TYPED = re.compile(
-    r"^[$£€]?\d[\d,.]*\s?(%|x|k|m|bn|thousand|million|billion)?$", re.IGNORECASE
+    r"^([$£€]?)((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s?(%|x|k|m|bn|thousand|million|billion)?$",
+    re.IGNORECASE,
 )
+_MULTIPLIERS = {"k": 1000, "thousand": 1000, "m": 1000000, "million": 1000000,
+                "bn": 1000000000, "billion": 1000000000}
 _YEAR = re.compile(r"^(19|20)\d\d$")
 
 
@@ -48,6 +61,56 @@ def clean_number(value: Any) -> str | None:
     if len(text) > MAX_LEN or not _TYPED.fullmatch(text):
         raise ValueError("Type the number with digits, for example 80%, 7 million or $1,200.")
     return text
+
+
+def _clean(token):
+    return str(token).strip(".,;:!?\"'()").casefold()
+
+
+def _spoken_number(tokens):
+    """Return the literal number shown and the index of its first spoken word."""
+    for index, raw in enumerate(tokens):
+        token = _clean(raw)
+        if _NUMBER.fullmatch(token) and len(token) <= 9:
+            value = token
+            if (
+                index + 1 < len(tokens)
+                and _clean(tokens[index + 1]) in {"percent", "percentage"}
+                and not value.endswith("%")
+            ):
+                value += "%"
+            return value, index
+        units = []
+        for candidate in tokens[index:]:
+            split = _clean(candidate).split("-")
+            if not all(
+                p in _SMALL or p in _TENS or p in {"hundred", "thousand", "million", "and"}
+                for p in split
+            ):
+                break
+            units.extend(split)
+        if not units or units[0] == "and":
+            continue
+        total = group = 0
+        for part in units:
+            if part in _SMALL or part in _TENS:
+                group += _SMALL.get(part, _TENS.get(part, 0))
+            elif part == "hundred":
+                group = max(1, group) * 100
+            elif part in {"thousand", "million"}:
+                total += max(1, group) * (1000 if part == "thousand" else 1000000)
+                group = 0
+        end = index
+        while end < len(tokens) and all(
+            p in _SMALL or p in _TENS or p in {"hundred", "thousand", "million", "and"}
+            for p in _clean(tokens[end]).split("-")
+        ):
+            end += 1
+        suffix = (
+            "%" if end < len(tokens) and _clean(tokens[end]) in {"percent", "percentage"} else ""
+        )
+        return str(total + group) + suffix, index
+    return None, None
 
 
 def _is_number_word(token: str) -> bool:
@@ -90,13 +153,40 @@ def _fits(value: str) -> bool:
     return True
 
 
+def _quantity(value: str) -> tuple | None:
+    match = _TYPED.fullmatch(value.lower())
+    if not match:
+        return None
+    currency, digits, unit = match.groups()
+    return currency, Decimal(digits.replace(",", "")) * _MULTIPLIERS.get(unit, 1), (unit if unit in {"%", "x"} else "")
+
+
+def display_number(tokens: list[str], preferred: str = "") -> tuple[str | None, int | None]:
+    """The number to recommend, render and time against its original spoken word."""
+    first = (None, None)
+    target = _quantity(preferred) if preferred else None
+    for value, at in _numbers(tokens):
+        if target is not None and _quantity(value) == target:
+            return value, at
+        if first[1] is None and _fits(value):
+            first = value, at
+            if target is None:
+                break
+    return first
+
+
+def uses_number(line: str, expected: str) -> bool:
+    target = _quantity(expected)
+    return target is not None and any(_quantity(value) == target for value, _ in _numbers(line.split()))
+
+
 def find_number(lines: list[str]) -> dict[str, Any] | None:
     """The first number in these lines that fits the hook, with the line it is in."""
     for index, line in enumerate(lines):
         tokens = str(line or "").split()
-        for value, _at in _numbers(tokens):
-            if _fits(value):
-                return {"value": value, "line": str(line).strip(), "line_index": index}
+        value, at = display_number(tokens)
+        if at is not None:
+            return {"value": value, "line": str(line).strip(), "line_index": index}
     return None
 
 
