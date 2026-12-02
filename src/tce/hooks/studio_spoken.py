@@ -16,7 +16,9 @@ from tce.models.editorial import RecordingPacket, TopicCandidate
 from tce.models.recording_session import RecordingSession
 
 
-async def fit(sm, ws, packet, hook, binding):
+async def fit(sm, ws, packet, hook, binding, *, number=None):
+    if hook.id == "big-number" and number is None:
+        return {"state": "kept", "detail": hook_number.NO_SOURCE}
     async with open_session(sm) as db:
         candidate = (
             await db.execute(
@@ -63,6 +65,8 @@ async def fit(sm, ws, packet, hook, binding):
     inputs = binding.get("inputs") or {}
     if hook.id == "big-number" and inputs.get("number"):
         prompt["creator_confirmed_number"] = inputs["number"]
+    if number and number.source == "evidence":
+        prompt["opening_source"] = number.source_line
     result = await llm.complete(
         LLMRequest(
             job_type="format_script",
@@ -75,8 +79,9 @@ async def fit(sm, ws, packet, hook, binding):
             idempotency_key=f"studio-spoken:{ws}:{packet.id}:{binding['opening_version']}",
             system=(
                 "Adapt the creator's approved spoken draft for the chosen opening, in its original language. "
-                "Use only facts in approved_lines and any creator_confirmed_number, which is their explicit "
-                "correction for the opening claim. Recording context and the example in the opening direction "
+                "Use only facts in approved_lines and any opening_source, preserving its attribution. "
+                "A creator_confirmed_number is an explicit correction for the opening claim. "
+                "Recording context and the example in the opening direction "
                 "guide wording only. Never import their numbers, names, claims or stories. Write one spoken "
                 "line per original line and keep each trend step's purpose. Make the following lines flow "
                 "from the opening. If a result or fact is missing, keep the original facts and never invent it."
@@ -96,11 +101,8 @@ async def fit(sm, ws, packet, hook, binding):
             "detail": "The draft did not match the confirmed recording steps. Try fitting it again.",
         }
     lines = [line.strip() for line in lines]
-    if hook.id == "big-number":
-        number = hook_number.number_for(hook.id, inputs, hook_number.opening_text(packet), approved)
-        if number and number["value"] and not hook_number.uses_number(lines[0], number["value"]):
-            return {"state": "kept", "detail": f"The suggested opening did not use {number['value']}. "
-                    "Your script is unchanged. Choose another hook or try the rewrite again."}
+    if number and (problem := number.problem(lines[0], lines[1:])):
+        return {"state": "kept", "detail": problem}
     async with open_session(sm) as db:
         # Serialize competing fits, then verify the creator has not started a take or accepted another draft.
         await db.execute(

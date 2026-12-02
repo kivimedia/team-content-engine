@@ -20,8 +20,8 @@ import structlog
 from sqlalchemy import select
 
 from tce.editorial.common import open_session
-from tce.editorial.packets import choose_hook_with_script, more_hook_options
-from tce.hooks import library
+from tce.editorial.packets import PacketValidationError, choose_hook_with_script, more_hook_options
+from tce.hooks import hook_number, library, number_sources
 from tce.hooks.catalog import BY_ID
 from tce.models.editorial import RecordingPacket
 
@@ -99,17 +99,15 @@ async def fit_script(
     needs = [hook.script_need]
     number = None
     if hook_id == "big-number":
-        from tce.hooks import hook_number
-
-        number = hook_number.number_for(hook_id, inputs, hook_number.opening_text(packet),
-                                        getattr(packet, "script_phrases", None))
-        if number and number["value"]:
-            needs.append(f"Use the exact figure {number['value']} in the first spoken line. "
-                         "Keep its meaning and units unchanged.")
-            if number["source"] == "script":
-                needs.append("The source line is: " + number["from_line"])
-            else:
-                needs.append("The creator supplied this correction. Keep it attached to its original claim.")
+        number = hook_number.ground_number(packet, inputs, await number_sources.source_lines(sm, ws, packet))
+        if number is None:
+            return await say("kept", hook_number.NO_SOURCE)
+        needs.append(f"Use the exact figure {number.value} in the first spoken line. "
+                     "Preserve its meaning, units, speaker and attribution.")
+        if number.source == "owner":
+            needs.append("The creator supplied this correction. Keep it attached to its original claim.")
+        else:
+            needs.append("The source line is: " + number.source_line)
     if spoken:
         needs.append("The creator explicitly chose this spoken shape: " + spoken.prompt_entry())
     if hook_id == "comment-answer" and inputs.get("comment"):
@@ -123,11 +121,11 @@ async def fit_script(
         if getattr(packet, "prompt_version", "") == "creator-studio.v1":
             from tce.hooks import studio_spoken
 
-            result = await studio_spoken.fit(sm, ws, packet, hook, selection)
+            result = await studio_spoken.fit(sm, ws, packet, hook, selection, number=number)
             if result["state"] == "replaced" or not still_selected():
                 return result
             return await say(**result)
-        more = await more_hook_options(sm, ws, packet.id, wanted=1, visual_hook=hook)
+        more = await more_hook_options(sm, ws, packet.id, wanted=1, visual_hook=hook, number=number)
     except Exception as exc:  # the pick stays; only the script is unchanged
         logger.exception("hooks.fit_script_failed", hook=hook_id, candidate=str(candidate_id))
         return await say(
@@ -143,9 +141,8 @@ async def fit_script(
             "kept", "The script kept its opening: no new opening came back for this hook."
         )
     opening = fresh[-1]
-    if number and number["value"] and not hook_number.uses_number(str(opening.get("text") or ""), number["value"]):
-        return await say("kept", f"The suggested opening did not use {number['value']}. "
-                         "Your script is unchanged. Choose another hook or try the rewrite again.")
+    if number and (problem := number.problem(str(opening.get("text") or ""))):
+        return await say("kept", problem)
     if not still_selected():
         return {
             "state": "replaced",
@@ -153,6 +150,8 @@ async def fit_script(
         }
     try:
         chosen = await choose_hook_with_script(sm, ws, more.packet["id"], str(opening["id"]))
+    except PacketValidationError as exc:
+        return await say("kept", str(exc))
     except Exception as exc:
         logger.exception(
             "hooks.fit_script_choose_failed", hook=hook_id, candidate=str(candidate_id)

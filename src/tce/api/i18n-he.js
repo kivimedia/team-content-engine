@@ -113,6 +113,10 @@
     "Your script has no number that fits this hook. Type one you can stand behind, let TCE rewrite the opening around a real number, or pick another hook.":
       "בתסריט אין מספר שמתאים לפתיח הזה. אפשר להקליד מספר שאפשר לעמוד מאחוריו, לתת ל-TCE לכתוב מחדש את הפתיחה סביב מספר אמיתי, או לבחור פתיח אחר.",
     "Checking the source and rewriting your opening.": "בודק את המקור וכותב מחדש את הפתיח.",
+    "Your script and its attached sources have no figure for this opening. Choose another hook or enter a number you can verify.":
+      "בתסריט ובמקורות שצורפו אליו אין מספר שמתאים לפתיח הזה. אפשר לבחור פתיח אחר או להקליד מספר שאפשר לאמת.",
+    "The writer added a figure outside this video's script and sources. Choose another hook or enter a number you can verify.":
+      "הכותב הוסיף מספר שלא מופיע בתסריט או במקורות של הסרטון. אפשר לבחור פתיח אחר או להקליד מספר שאפשר לאמת.",
     "Checking the source for the opening.": "בודק את המקור לפתיח.",
     "Say the number and its unit clearly in your opening line.": "אמרו את המספר ואת יחידת המידה שלו בבירור במשפט הפתיחה.",
     "TCE puts the figure on screen when you say it.": "המספר יופיע על המסך כשתגידו אותו.",

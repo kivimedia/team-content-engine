@@ -411,7 +411,7 @@ function rebindIdeas(ideas, next) {
     tip.hidden = false;
     box.hidden = false;
     const live = state.recorder && state.recorder.state !== "inactive";
-    paintVisualHookNumber(model.number);
+    paintVisualHookNumber(model.number, model.hooks[0].script);
     paintVisualHookMenu(model, live);
     let seen = false;
     try { seen = localStorage.getItem(visualHookSeenKey(asked, model.hooks[0].id)) === "1"; } catch { /* private mode */ }
@@ -421,12 +421,12 @@ function rebindIdeas(ideas, next) {
 
   /* 1-Dec (QC call): "we recommend the number is X, it's in the script, would you
      like to change it?" The number is the system's, shown and editable here. */
-  function paintVisualHookNumber(number) {
+  function paintVisualHookNumber(number, script) {
     const box = $("visualHookNumber");
     const badge = $("visualHookBadge");
     box.hidden = !number;
     badge.hidden = !number;
-    $("visualHookNumberState").textContent = "";
+    $("visualHookNumberState").textContent = number && script?.state === "kept" ? script.detail || "" : "";
     if (!number) return;
     badge.textContent = number.badge;
     badge.classList.toggle("is-missing", number.missing);

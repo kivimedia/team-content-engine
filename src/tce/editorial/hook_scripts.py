@@ -266,8 +266,12 @@ def keep_scripts(raw: list[dict[str, Any]], clean: list[dict[str, Any]]) -> list
     by_id = {str(o.get("id")): o for o in raw if isinstance(o, dict)}
     out = []
     for option in clean:
-        stored = (by_id.get(str(option.get("id"))) or {}).get(SCRIPT_KEY)
-        out.append({**option, SCRIPT_KEY: stored} if isinstance(stored, dict) else dict(option))
+        original = by_id.get(str(option.get("id"))) or {}
+        stored = original.get(SCRIPT_KEY)
+        kept = {**option, SCRIPT_KEY: stored} if isinstance(stored, dict) else dict(option)
+        if original.get("required_number"):
+            kept["required_number"] = original["required_number"]
+        out.append(kept)
     return out
 
 

@@ -14,10 +14,10 @@ Pure functions, so the recording queue, the hooks API and the tests share them.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
-_NUMBER = re.compile(r"^[$£€]?\d[\d,.]*(?:%|x|k|m)?$", re.I)
 _SMALL = dict(
     zip(
         "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(),
@@ -39,7 +39,7 @@ _WORDS = {
     "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
     "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
     "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty", "sixty", "seventy",
-    "eighty", "ninety", "hundred", "thousand", "million", "and", "percent", "percentage",
+    "eighty", "ninety", "hundred", "thousand", "million", "billion", "and", "percent", "percentage",
 }
 # What he may type: digits first, then an optional unit. "80%", "7 million", "$1,200", "3x".
 _TYPED = re.compile(
@@ -64,14 +64,14 @@ def clean_number(value: Any) -> str | None:
 
 
 def _clean(token):
-    return str(token).strip(".,;:!?\"'()").casefold()
+    return str(token).strip(".,;:!?\"'()“”‘’").casefold()
 
 
 def _spoken_number(tokens):
     """Return the literal number shown and the index of its first spoken word."""
     for index, raw in enumerate(tokens):
         token = _clean(raw)
-        if _NUMBER.fullmatch(token) and len(token) <= 9:
+        if _TYPED.fullmatch(token) and len(token) <= MAX_LEN:
             value = token
             if (
                 index + 1 < len(tokens)
@@ -84,7 +84,7 @@ def _spoken_number(tokens):
         for candidate in tokens[index:]:
             split = _clean(candidate).split("-")
             if not all(
-                p in _SMALL or p in _TENS or p in {"hundred", "thousand", "million", "and"}
+                p in _SMALL or p in _TENS or p == "hundred" or p in _SCALE or p == "and"
                 for p in split
             ):
                 break
@@ -97,12 +97,12 @@ def _spoken_number(tokens):
                 group += _SMALL.get(part, _TENS.get(part, 0))
             elif part == "hundred":
                 group = max(1, group) * 100
-            elif part in {"thousand", "million"}:
-                total += max(1, group) * (1000 if part == "thousand" else 1000000)
+            elif part in _SCALE:
+                total += max(1, group) * _MULTIPLIERS[part]
                 group = 0
         end = index
         while end < len(tokens) and all(
-            p in _SMALL or p in _TENS or p in {"hundred", "thousand", "million", "and"}
+            p in _SMALL or p in _TENS or p == "hundred" or p in _SCALE or p == "and"
             for p in _clean(tokens[end]).split("-")
         ):
             end += 1
@@ -178,6 +178,46 @@ def display_number(tokens: list[str], preferred: str = "") -> tuple[str | None, 
 def uses_number(line: str, expected: str) -> bool:
     target = _quantity(expected)
     return target is not None and any(_quantity(value) == target for value, _ in _numbers(line.split()))
+
+
+NO_SOURCE = ("Your script and its attached sources have no figure for this opening. "
+             "Choose another hook or enter a number you can verify.")
+
+
+@dataclass(frozen=True)
+class GroundedNumber:
+    value: str
+    source: str
+    source_line: str
+    allowed: frozenset[tuple]
+
+    def problem(self, opening: str, following=()) -> str | None:
+        if not uses_number(opening, self.value):
+            return (f"The suggested opening did not use {self.value}. "
+                    "Your script is unchanged. Choose another hook or try the rewrite again.")
+        for line in (opening, *following):
+            for value, _ in _numbers(line.split()):
+                if value not in {"0", "1"} and _quantity(value) not in self.allowed:
+                    return ("The writer added a figure outside this video's script and sources. "
+                            "Choose another hook or enter a number you can verify.")
+        return None
+
+
+def ground_number(packet: Any, inputs: dict, sources: list[str]) -> GroundedNumber | None:
+    opening = opening_text(packet)
+    script = list(getattr(packet, "script_phrases", None) or [])
+    selected = number_for("big-number", inputs, opening, script)
+    value, source, source_line = selected["value"], selected["source"], selected["from_line"]
+    if not value:
+        found = find_number(sources)
+        if not found:
+            return None
+        value, source, source_line = found["value"], "evidence", found["line"]
+    allowed = {_quantity(n) for line in [opening, *script, *sources]
+               for n, _ in _numbers(line.split())}
+    allowed.discard(None)
+    allowed.add(_quantity(value))
+    return GroundedNumber(value, source, source_line, frozenset(allowed))
 
 
 def find_number(lines: list[str]) -> dict[str, Any] | None:

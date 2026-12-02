@@ -37,6 +37,7 @@ from tce.editorial.spoken_hooks import CRITIC_RULE as SPOKEN_HOOKS_CRITIC_RULE
 from tce.editorial.spoken_hooks import prompt_rule as spoken_hooks_rule
 from tce.editorial.voice import HOOK_RULE, first_banned
 from tce.llm import LLMRequest, LLMUnavailable
+from tce.hooks import hook_number, number_sources
 from tce.models.editorial import EvidenceSource, RecordingPacket, TopicCandidate
 from tce.models.llm_job import LLMJob
 from tce.models.recording_session import RecordingSession
@@ -1364,6 +1365,7 @@ async def more_hook_options(
     *,
     wanted: int = 3,
     visual_hook: Any = None,
+    number: hook_number.GroundedNumber | None = None,
 ) -> PacketOutcome:
     """Ask for more openings for a packet, as a new immutable version.
 
@@ -1377,6 +1379,8 @@ async def more_hook_options(
     person is reading must not move under them.
     """
     ws = coerce_uuid(workspace_id)
+    if getattr(visual_hook, "id", None) == "big-number" and number is None:
+        return PacketOutcome(status="invalid", detail=hook_number.NO_SOURCE)
     if _lane_profile_for(ws) is not None:
         return PacketOutcome(status="invalid", detail=LANE_OWNER_ONLY)
     async with open_session(sessionmaker_or_session) as session:
@@ -1472,7 +1476,7 @@ async def more_hook_options(
             )
 
         return await _apply_more_hooks(
-            session, ws, packet, cand, llm.structured or llm.text, llm.job_id
+            session, ws, packet, cand, llm.structured or llm.text, llm.job_id, number=number
         )
 
 
@@ -1483,6 +1487,8 @@ async def _apply_more_hooks(
     cand: TopicCandidate,
     payload: Any,
     job_id: uuid.UUID | None,
+    *,
+    number: hook_number.GroundedNumber | None = None,
 ) -> PacketOutcome:
     """Turn one finished job's answer into the next packet version.
 
@@ -1533,6 +1539,8 @@ async def _apply_more_hooks(
                 "being written; finish that session and ask for more openings again"
             ),
         )
+    if number and current.id != packet.id:
+        return PacketOutcome(status="invalid", job_id=job_id, detail="the script changed; check the number again")
     packet = current
     data = payload if isinstance(payload, dict) else None
     if data is None:
@@ -1556,6 +1564,11 @@ async def _apply_more_hooks(
             job_id=job_id,
             detail="the new openings cited evidence outside this idea",
         )
+    if number:
+        for option in fresh:
+            problem = number.problem(str(option.get("text") or ""))
+            if problem:
+                return PacketOutcome(status="invalid", job_id=job_id, detail=problem)
     merged, dropped = merge_hook_options(
         list(packet.hook_options or []), fresh, len(packet.script_phrases or [])
     )
@@ -1567,6 +1580,9 @@ async def _apply_more_hooks(
             detail="; ".join(dropped) or "nothing new came back",
             errors=dropped,
         )
+    if number:
+        for option in merged[-added:]:
+            option["required_number"] = number.value
     maximum = (
         await session.execute(
             select(func.max(RecordingPacket.version)).where(
@@ -2049,6 +2065,11 @@ async def choose_hook(
     )
     phrases = list(target["script_phrases"])
     phrases[0] = str(selected.get("text") or "").strip()
+    if selected.get("required_number"):
+        grounding = hook_number.ground_number(original, {"number": selected["required_number"]},
+                                               await number_sources.source_lines(session, ws, original))
+        if problem := grounding.problem(phrases[0], phrases[1:]):
+            raise PacketValidationError(problem)
     clean = validate_packet_output(
         {
             "bullets": list(target["bullets"]),
@@ -2303,6 +2324,7 @@ async def _apply_hook_scripts(
         fresh.append(item)
     written: dict[str, dict[str, Any]] = {}
     dropped: list[str] = []
+    sources = None
     for entry in hook_scripts.parse_scripts(payload):
         hook_id = str(entry.get("hook_id") or "")
         option = by_id.get(hook_id)
@@ -2313,6 +2335,13 @@ async def _apply_hook_scripts(
         if phrases:
             # The opening is said exactly as chosen.
             phrases[0] = str(option.get("text") or "").strip()
+            if option.get("required_number"):
+                if sources is None:
+                    sources = await number_sources.source_lines(session, ws, current)
+                grounding = hook_number.ground_number(current, {"number": option["required_number"]}, sources)
+                if problem := grounding.problem(phrases[0], phrases[1:]):
+                    dropped.append(problem)
+                    continue
         draft = {
             "bullets": [str(b).strip() for b in (entry.get("bullets") or [])],
             "script_phrases": phrases,
