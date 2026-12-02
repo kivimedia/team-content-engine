@@ -339,8 +339,35 @@ async def test_a_first_part_gone_from_the_server_builds_the_rest_on_its_own(edit
     assert finished.status != "recording"
     assert finished.timeline_map[0]["timeline_start_s"] == 0.0
     assert "first part" in (video.status_detail or "") and "no longer on the server" in video.status_detail
-    assert upload.status == "edited", "the first part's row is left as it was"
     assert video.continuation is None or video.continuation.get("state") != "joined_result"
+    # 2-Dec (T-27126): the first part used to stay "waiting to be finished", so the
+    # studio offered it again after the next video ("do the first one again"). The new
+    # take replaces it, as a full retake does: out of the tab, kept for history.
+    assert not await continuation.waiting_list(db, ws), "a finished video leaves the tab"
+    assert upload.status == "superseded" and str(video.id) in (upload.status_detail or "")
+    assert upload.continuation["state"] == "joined" and upload.continuation["joined_upload_id"] == str(video.id)
+
+
+async def test_a_video_already_stuck_after_a_lone_take_leaves_the_tab(editorial_session, tmp_path):
+    """2-Dec (T-27126): his 1 Nov video was finished twice today, once at 11:19 and once
+    at 14:57, and still showed as waiting both times, because the take was built on its
+    own and the first part kept its "recording" mark. A video whose rest is already in
+    (its take set uploaded) is not offered again, with no data repair needed."""
+    db, ws = editorial_session, uuid.uuid4()
+    candidate, packet, upload = await seed(db, ws, heard=LINES[:2])
+    await continuation.send_back(db, ws, upload.id)
+    rest = await sessions.create_session(db, ws, candidate.id, packet.id, continues_upload_id=upload.id)
+    assert [i["continue_upload_id"] for i in await continuation.waiting_list(db, ws)] == [str(upload.id)]
+    # What the live code left behind on 2 Dec: the take set done, the mark unchanged.
+    rest.status = "uploaded"
+    rest.canonical_upload_id = uuid.uuid4()
+    await db.commit()
+    assert upload.continuation["state"] == "recording"
+    assert not await continuation.waiting_list(db, ws)
+    # A take set that failed still leaves it to be finished.
+    rest.status = "failed"
+    await db.commit()
+    assert [i["continue_upload_id"] for i in await continuation.waiting_list(db, ws)] == [str(upload.id)]
 
 
 async def test_today_lists_videos_to_finish_for_the_record_card(editorial_session):

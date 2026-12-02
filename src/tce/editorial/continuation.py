@@ -334,6 +334,10 @@ async def waiting_list(db: AsyncSession, ws: uuid.UUID) -> list[dict[str, Any]]:
         cont = upload.continuation or {}
         session_id = cont.get("session_id")
         session = await db.get(RecordingSession, uuid.UUID(str(session_id))) if session_id else None
+        # 2-Dec (T-27126): the rest is already recorded and saved as its own video (a
+        # take built alone before that marked the first part done). Not offered again.
+        if session is not None and session.status == "uploaded" and session.canonical_upload_id:
+            continue
         active = session if session is not None and session.status not in ("uploaded", "failed") else None
         items.append(
             {

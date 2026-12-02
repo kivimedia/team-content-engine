@@ -634,8 +634,9 @@ async def finalize_session(
             )
     # 1-Dec (T-26866): a first part whose file is gone from the server (a disk
     # cleanup on 9 Nov) failed every join, so the new take never reached the
-    # Library. The new take is built on its own and says why; the first part's row
-    # is left as it was.
+    # Library. The new take is built on its own and says why. 2-Dec (T-27126): the
+    # new take replaces the first part, as a full retake does, so the first part
+    # leaves the "To continue recording" tab instead of being offered again.
     missing_first: RecordingUpload | None = None
     retaken = first if first is not None and (first.continuation or {}).get("full_retake") else None
     if retaken is not None:
@@ -683,6 +684,15 @@ async def finalize_session(
         )
     db.add(upload)
     await db.flush()
+    if missing_first is not None:
+        missing_first.status = "superseded"
+        missing_first.status_detail = (
+            f"Its file was gone from the server, so the rest was built on its own as {upload.id}; "
+            "kept for history"
+        )
+        missing_first.continuation = {
+            **(missing_first.continuation or {}), "state": "joined", "joined_upload_id": str(upload.id),
+        }
     if retaken is not None:
         retaken.status = "superseded"
         retaken.status_detail = f"Full retake {upload.id} replaced this recording; original retained."
