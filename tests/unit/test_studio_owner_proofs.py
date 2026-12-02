@@ -69,6 +69,15 @@ def test_full_owner_pair_scoped_fence_and_missing_media(store, monkeypatch):
     assert client.get("/api/v1/hooks/comment-answer/demo").content != edited
     assert "no-store" in client.get("/api/v1/" + proof["source_url"]).headers["Cache-Control"]
 
+    for url, original in ((proof["source_url"], source), (proof["edited_url"], edited)):
+        seek = client.get("/api/v1/" + url, headers={"Range": "bytes=4-7"})
+        assert seek.status_code == 206 and seek.content == original[4:8]
+        assert seek.headers["Content-Range"] == f"bytes 4-7/{len(original)}"
+        assert seek.headers["Content-Disposition"].startswith("inline")
+        assert "no-store" in seek.headers["Cache-Control"]
+        denied = client.get("/api/v1/" + url, headers={"Range": f"bytes={len(original)}-"})
+        assert denied.status_code == 416 and "no-store" in denied.headers["Cache-Control"]
+
     monkeypatch.setattr(
         hooks, "scoped_editor_workspace", lambda key: WS if key == "scoped" else None
     )

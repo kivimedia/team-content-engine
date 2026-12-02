@@ -38,8 +38,8 @@ from pathlib import Path
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
-from fastapi.responses import FileResponse, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
+from fastapi.responses import Response
 from pydantic import BaseModel
 
 from tce.api.private_access import require_private_workspace, scoped_editor_workspace, studio_pilot
@@ -424,52 +424,56 @@ async def hooks_for_video(
 
 @router.get("/{hook_id}/preview")
 async def get_preview(
-    hook_id: str, ws: uuid.UUID = Depends(require_owner), x_tce_editor_key: str | None = Header(None),
-) -> FileResponse:
+    hook_id: str, request: Request, ws: uuid.UUID = Depends(require_owner), x_tce_editor_key: str | None = Header(None),
+) -> Response:
     hook = BY_ID.get(hook_id)
     if hook is None:
         raise HTTPException(status_code=404, detail="Unknown opening")
     if not owner_proofs.allowed(ws, scoped_editor_workspace(x_tce_editor_key)):
-        return await studio_demo(hook_id, ws)
+        return await studio_demo(hook_id, request, ws)
     if hook_id in owner_proofs.HOOK_IDS:
         proof = await owner_proofs.read(ws, hook_id)
         if proof is None:
             raise HTTPException(404, "An example from your footage is not available yet")
-        return _private_video(proof.folder / "edited.mp4")
+        return studio_video(request, proof.folder / "edited.mp4")
     if not hook.preview.is_file():
-        return await studio_demo(hook_id, ws)
-    return _private_video(hook.preview)
+        return await studio_demo(hook_id, request, ws)
+    return studio_video(request, hook.preview)
 
 
-def _private_video(path: Path) -> FileResponse:
-    return FileResponse(path, media_type="video/mp4", headers={
-        "Cache-Control": "private, no-store", "Vary": "Authorization, X-TCE-Editor-Key, X-Workspace-Id",
-    })
+def studio_video(request: Request, path: Path, *, example: bool = False, download: bool = False,
+                 filename: str | None = None) -> Response:
+    from tce.api.routers.production import serve_video
+
+    response = serve_video(request, path, "video/mp4", filename or path.name, download=download)
+    response.headers["Cache-Control"] = "private, max-age=86400" if example else "private, no-store"
+    response.headers["Vary"] = "Authorization, X-TCE-Editor-Key, X-Workspace-Id"
+    return response
 
 
 @router.get("/{hook_id}/owner-proof/{version}/{variant}")
 async def owner_proof_video(
-    hook_id: str, version: str, variant: str, ws: uuid.UUID = Depends(require_owner),
+    hook_id: str, version: str, variant: str, request: Request, ws: uuid.UUID = Depends(require_owner),
     editor_key: EditorKey = None,
-) -> FileResponse:
-    return await _owner_proof_video(ws, editor_key, hook_id, version, variant, is_format=False)
+) -> Response:
+    return await _owner_proof_video(request, ws, editor_key, hook_id, version, variant, is_format=False)
 
 
 @router.get("/formats/{format_id}/owner-proof/{version}/{variant}")
 async def format_owner_proof_video(
-    format_id: str, version: str, variant: str, ws: uuid.UUID = Depends(require_owner),
+    format_id: str, version: str, variant: str, request: Request, ws: uuid.UUID = Depends(require_owner),
     editor_key: EditorKey = None,
-) -> FileResponse:
-    return await _owner_proof_video(ws, editor_key, format_id, version, variant, is_format=True)
+) -> Response:
+    return await _owner_proof_video(request, ws, editor_key, format_id, version, variant, is_format=True)
 
 
 async def _owner_proof_video(
-    ws: uuid.UUID, editor_key: str | None, item_id: str, version: str, variant: str, *, is_format: bool,
-) -> FileResponse:
+    request: Request, ws: uuid.UUID, editor_key: str | None, item_id: str, version: str, variant: str, *, is_format: bool,
+) -> Response:
     if owner_proofs.allowed(ws, scoped_editor_workspace(editor_key)) and variant in ("source", "edited"):
         proof = await owner_proofs.read(ws, item_id, is_format=is_format)
         if proof and proof.version == version:
-            return _private_video(proof.folder / f"{variant}.mp4")
+            return studio_video(request, proof.folder / f"{variant}.mp4")
     raise HTTPException(404, "Studio example unavailable")
 
 
@@ -477,31 +481,28 @@ _DEMO_ROOT = Path(__file__).resolve().parents[2] / "hooks" / "studio_demos"
 
 
 @router.get("/studio/practice-clip")
-async def practice_clip(ws: uuid.UUID = Depends(require_owner)) -> FileResponse:
-    return FileResponse(
-        _DEMO_ROOT.parent / "studio_source" / "pinwheel.mp4",
-        media_type="video/mp4", headers={"Cache-Control": "private, max-age=86400"},
-    )
+async def practice_clip(request: Request, ws: uuid.UUID = Depends(require_owner)) -> Response:
+    return studio_video(request, _DEMO_ROOT.parent / "studio_source" / "pinwheel.mp4", example=True)
 
 
 @router.get("/formats/{format_id}/studio-example")
-async def format_studio_example(format_id: str, ws: uuid.UUID = Depends(require_owner)) -> FileResponse:
+async def format_studio_example(format_id: str, request: Request, ws: uuid.UUID = Depends(require_owner)) -> Response:
     if format_id not in formats.BY_ID:
         raise HTTPException(status_code=404, detail="Unknown format")
     path = _DEMO_ROOT / "formats" / f"{format_id}.mp4"
     if not path.is_file():
         raise HTTPException(status_code=404, detail="No studio example for this format")
-    return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "private, max-age=86400"})
+    return studio_video(request, path, example=True)
 
 
 @router.get("/{hook_id}/demo")
-async def studio_demo(hook_id: str, ws: uuid.UUID = Depends(require_owner)) -> FileResponse:
+async def studio_demo(hook_id: str, request: Request, ws: uuid.UUID = Depends(require_owner)) -> Response:
     if hook_id not in BY_ID:
         raise HTTPException(status_code=404, detail="Unknown opening")
     path = _DEMO_ROOT / f"{hook_id}.mp4"
     if not path.is_file():
         raise HTTPException(status_code=404, detail="No sample for that opening")
-    return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "private, max-age=86400"})
+    return studio_video(request, path, example=True)
 
 
 @router.post("/{hook_id}/favorite")

@@ -20,6 +20,20 @@ def test_dynamic_format_places_the_values_from_this_take(slug, spoken, expected)
     assert format_edit.ensure_beats([], [{"pick": 0, "text": "Hello there."}], fmt)[1]
 
 
+def test_repeated_price_and_spoken_cues_land_on_the_intended_occurrence():
+    fmt = formats.BY_ID["what-it-costs"]
+    shots = [{"pick": 2, "text": "Materials $80. Total $80."}]
+    moments, _, labels = format_edit.ensure_beats([], shots, fmt)
+    assert labels == ["$80", "TOTAL $80"]
+    assert moments[0]["at"] == {"pick": 2, "word": "$80."}
+    assert moments[1]["at"] == {"pick": 2, "word": "$80.", "nth": 2}
+    assert moments[0]["until"] == moments[1]["at"]
+    fmt = formats.BY_ID["good-better-best"]
+    shots = [{"pick": 2, "text": "One good option. Good today. Better tomorrow. Best overall."}]
+    moments, _, _ = format_edit.ensure_beats([], shots, fmt)
+    assert moments[0]["at"] == {"pick": 2, "word": "Good", "nth": 2}
+
+
 def test_book_alphabet_requires_a_standalone_letter():
     fmt = formats.BY_ID["book-alphabet"]
     spoken = "I recommend his book, The Pumpkin Plan."

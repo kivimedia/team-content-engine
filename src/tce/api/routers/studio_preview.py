@@ -13,12 +13,11 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
 from starlette.datastructures import Headers
-from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tce.api.routers.hooks import require_owner
+from tce.api.routers.hooks import require_owner, studio_video
 from tce.api.routers.production import _read_render_sidecar, _upload
 from tce.db.session import get_db
 from tce.hooks.catalog import BY_ID, HOOKS, matches
@@ -153,7 +152,7 @@ async def audition(upload_id: uuid.UUID, body: AuditionRequest, ws: uuid.UUID = 
 
 
 @router.get("/clips/{upload_id}/auditions/{ref}")
-async def audition_file(upload_id: uuid.UUID, ref: str, ws: uuid.UUID = Depends(require_owner),
+async def audition_file(upload_id: uuid.UUID, ref: str, request: Request, ws: uuid.UUID = Depends(require_owner),
                         db: AsyncSession = Depends(get_db)):
     row = await _upload(db, ws, upload_id)
     if not re.fullmatch("[0-9a-f]{24}", ref):
@@ -161,7 +160,7 @@ async def audition_file(upload_id: uuid.UUID, ref: str, ws: uuid.UUID = Depends(
     output = _cache_file(Path(row.storage_path), ref)
     if not output.is_file():
         raise HTTPException(404, "Build the opening preview again.")
-    return FileResponse(output, media_type="video/mp4", headers={"Cache-Control": "private, no-store"})
+    return studio_video(request, output)
 
 
 def _kept_dir(row):
@@ -225,7 +224,7 @@ async def keep_cut(upload_id: uuid.UUID, ref: str, ws: uuid.UUID = Depends(requi
 
 
 @router.get("/clips/{upload_id}/kept/{ref}")
-async def saved_file(upload_id: uuid.UUID, ref: str, download: bool = False, ws: uuid.UUID = Depends(require_owner),
+async def saved_file(upload_id: uuid.UUID, ref: str, request: Request, download: bool = False, ws: uuid.UUID = Depends(require_owner),
                      db: AsyncSession = Depends(get_db)):
     row = await _upload(db, ws, upload_id)
     if not re.fullmatch("[a-zA-Z0-9_-]{1,40}", ref):
@@ -233,5 +232,4 @@ async def saved_file(upload_id: uuid.UUID, ref: str, download: bool = False, ws:
     path = _kept_dir(row) / ref / "video.mp4"
     if not path.is_file():
         raise HTTPException(404, "Cut not found")
-    return FileResponse(path, media_type="video/mp4", filename=f"cut-{ref}.mp4" if download else None,
-                        headers={"Cache-Control": "private, no-store"})
+    return studio_video(request, path, filename=f"cut-{ref}.mp4", download=download)

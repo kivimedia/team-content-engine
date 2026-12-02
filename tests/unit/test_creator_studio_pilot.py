@@ -2,6 +2,8 @@
 
 import uuid
 
+from starlette.requests import Request
+
 from tce.api import private_access
 from tce.api.routers import hooks
 from tce.settings import settings
@@ -22,7 +24,7 @@ def test_scoped_pilot_preview_uses_a_neutral_demo(monkeypatch):
     pilot = uuid.uuid4()
     monkeypatch.setattr(settings, "studio_pilot_workspaces", str(pilot))
     monkeypatch.setattr(hooks, "scoped_editor_workspace", lambda key: pilot if key == "demo" else None)
-    clip = asyncio.run(hooks.get_preview("whip-in", ws=pilot, x_tce_editor_key="demo"))
+    clip = asyncio.run(hooks.get_preview("whip-in", Request({"type": "http", "headers": []}), ws=pilot, x_tce_editor_key="demo"))
     assert clip.media_type == "video/mp4"
     assert clip.path.parent.name == "studio_demos"
     assert clip.path.is_file()
@@ -33,14 +35,15 @@ async def test_each_format_and_practice_clip_have_playable_packaged_assets():
     from fastapi import HTTPException
 
     pilot = uuid.uuid4()
-    sample = await hooks.practice_clip(ws=pilot)
+    request = Request({"type": "http", "headers": []})
+    sample = await hooks.practice_clip(request, ws=pilot)
     assert sample.path.is_file() and sample.media_type == "video/mp4"
     for slug in hooks.formats.BY_ID:
-        response = await hooks.format_studio_example(slug, ws=pilot)
+        response = await hooks.format_studio_example(slug, request, ws=pilot)
         assert response.media_type == "video/mp4"
         assert response.path.read_bytes()[4:8] == b"ftyp", slug
     with pytest.raises(HTTPException) as error:
-        await hooks.format_studio_example("unknown", ws=pilot)
+        await hooks.format_studio_example("unknown", request, ws=pilot)
     assert error.value.status_code == 404
 
 
@@ -51,6 +54,7 @@ async def test_kept_export_is_identical_and_survives_replacement(tmp_path, monke
     from fastapi import HTTPException
     from tce.api.routers import production, studio_preview
 
+    request = Request({"type": "http", "headers": []})
     ref = "4ad6f50"
     source = tmp_path / "source.mp4"
     edit = tmp_path / "edit.mp4"
@@ -76,7 +80,7 @@ async def test_kept_export_is_identical_and_survives_replacement(tmp_path, monke
     row.render_ref = "newref"
     assert await studio_preview.keep_cut(upload_id, ref, ws, None) == kept
     assert (await studio_preview.kept_versions(upload_id, ws, None))["versions"] == [kept]
-    assert (await studio_preview.saved_file(upload_id, ref, True, ws, None)).path.read_bytes() == sample
+    assert (await studio_preview.saved_file(upload_id, ref, request, True, ws, None)).path.read_bytes() == sample
     with pytest.raises(HTTPException) as denied:
-        await studio_preview.saved_file(upload_id, ref, False, uuid.uuid4(), None)
+        await studio_preview.saved_file(upload_id, ref, request, False, uuid.uuid4(), None)
     assert denied.value.status_code == 404
