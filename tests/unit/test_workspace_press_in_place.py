@@ -572,6 +572,8 @@ def test_review_menu_and_continuity_request_on_each_screen(server, pickup_upload
     ]
     card = page.locator(f'article[data-upload="{uid}"]')
     card.wait_for()
+    assert card.locator("[data-talk-edit]").first.is_visible()
+    assert card.locator("[data-edit-request]").is_hidden()
     assert pipeline.count() == 4
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     card.locator(".card-more > summary").click()

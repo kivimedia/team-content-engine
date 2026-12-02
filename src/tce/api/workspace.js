@@ -3063,7 +3063,7 @@
     more: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><circle cx="12" cy="5" r="2" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="19" r="2" fill="currentColor"/></svg>'
   };
   // What goes behind the more menu: the secondary things, in the order the server sends them.
-  var MORE_ACTIONS = ["watch_raw", "rename", "edit_again", "check_again", "send_back"];
+  var MORE_ACTIONS = ["watch_raw", "request_edit", "rename", "edit_again", "check_again", "send_back"];
   function iconLink(href, icon, label, download) {
     return '<a class="icon-btn" href="' + href + '"' + (download ? " download" : "")
          + ' aria-label="' + esc(label) + '" title="' + esc(label) + '">' + ICONS[icon] + "</a>";
@@ -3114,7 +3114,7 @@
            + ' short:</strong> ' + cutShort.map(function (c) {
              return "\u201c" + esc(c.text) + "\u201d at " + esc(clock(c.edit_s || 0));
            }).join(", ")
-           + '. Say the line again, or ask for a patch in Request an editing change.</p>';
+           + '. Say the line again, or ask Jennifer to patch it.</p>';
     }
     // 28-Sep: what the editor took out (lines said twice, talk to the dogs), so
     // nothing disappears unseen. Bringing one back is an editing request.
@@ -3126,7 +3126,7 @@
         html += "<li><span class=\"source\">" + esc(clock(r.start || 0)) + "</span> \u201c"
              + esc(r.text) + "\u201d <span class=\"source\">" + esc(r.why || r.reason || "") + "</span></li>";
       });
-      html += '</ul><p class="source">To bring one back, use Request an editing change.</p></details>';
+      html += '</ul><p class="source">Ask Jennifer to bring a line back.</p></details>';
     }
     if (html.slice(-foldHead.length) === foldHead) html = html.slice(0, -foldHead.length);
     else html += "</details>";
@@ -3932,7 +3932,7 @@
         var again = document.querySelector('[data-rename="' + uploadId + '"]');
         if (!again) return;
         renameOpen(again);
-        var box = again.parentNode.querySelector(".rename-input");
+        var box = again.closest(".card").querySelector(".rename-input");
         if (box) box.value = wanted;
       }
     };
