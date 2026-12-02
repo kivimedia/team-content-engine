@@ -5,6 +5,8 @@ import os
 import re
 import subprocess
 
+from . import replay
+
 SFX_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'sfx')
 
 
@@ -34,8 +36,15 @@ def run(plan):
     first_sfx = inputs.count('-i')          # count inputs, not args: -stream_loop adds two
     inputs += sum([['-i', os.path.join(SFX_DIR, f'{n}.mp3')] for n in names], [])
     idx = {n: first_sfx + k for k, n in enumerate(names)}
-    parts = ["[0:a]highpass=f=85,acompressor=threshold=-20dB:ratio=3:attack=8:release=120:makeup=3,"
-             "equalizer=f=3200:t=q:w=1.2:g=2,aresample=48000,asplit=2[vo][vkey]"]
+    receipt = ev.get("studio_opening") or {}
+    opening = plan.get("studio_opening") or {}
+    parts = []
+    voice = "[0:a]"
+    if receipt.get("id") == "mistake-replay" and receipt.get("state") == "applied" and opening.get("id") == "mistake-replay":
+        parts.append(replay.audio_filter(opening, dur, [(0, dur)], voice))
+        voice = "[replayvoice]"
+    parts.append(f"{voice}highpass=f=85,acompressor=threshold=-20dB:ratio=3:attack=8:release=120:makeup=3,"
+             "equalizer=f=3200:t=q:w=1.2:g=2,aresample=48000,asplit=2[vo][vkey]")
     mixin = ['[vo]']
     if bed:
         parts.append(f"[1:a]aresample=48000,atrim=0:{dur},asetpts=PTS-STARTPTS,volume={plan.get('bed_gain_db', -15)}dB,"

@@ -20,6 +20,17 @@ def test_dynamic_format_places_the_values_from_this_take(slug, spoken, expected)
     assert format_edit.ensure_beats([], [{"pick": 0, "text": "Hello there."}], fmt)[1]
 
 
+def test_book_alphabet_requires_a_standalone_letter():
+    fmt = formats.BY_ID["book-alphabet"]
+    spoken = "I recommend his book, The Pumpkin Plan."
+    moments, missing = format_edit._dynamic_beats(fmt, [{"pick": 0, "text": spoken}])
+    assert moments == []
+    assert missing == ["letters and book titles"]
+    moments, missing = format_edit._dynamic_beats(fmt, [{"pick": 0, "text": "A is for Atomic Habits."}])
+    assert [moment["text"] for moment in moments] == ["A: Atomic Habits"]
+    assert missing == []
+
+
 def test_approved_hebrew_lines_anchor_in_order_without_guessing(monkeypatch):
     from tce.hooks import format_library
 

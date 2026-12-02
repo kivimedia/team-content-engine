@@ -33,7 +33,9 @@ function visualHookModel(payload, apiV1 = "/api/v1") {
     title: first.name,
     what: others.length ? `${first.what} Also picked for this video: ${others.join(", ")}.` : first.what,
     coach: coach.slice(0, 3),
-    clip: `${apiV1}/hooks/${encodeURIComponent(first.id)}/${typeof window !== "undefined" && window.TCE_SCOPED ? "demo?v=pinwheel1" : "preview"}`,
+    clip: first.owner_proof && !(typeof window !== "undefined" && window.TCE_SCOPED)
+      ? (first.owner_proof.edited_url ? apiV1 + "/" + first.owner_proof.edited_url : null)
+      : `${apiV1}/hooks/${encodeURIComponent(first.id)}/${typeof window !== "undefined" && window.TCE_SCOPED ? "demo?v=pinwheel2" : "preview"}`,
     tip: `Visual hook: ${first.name}. ${coach[0] || ""}`.trim(),
   };
 }
@@ -338,8 +340,14 @@ function rebindIdeas(ideas, next) {
     if (!state.visualHook) return;
     sheet.hidden = false;
     const clip = $("visualHookClip");
-    if (clip.getAttribute("src") !== state.visualHook.clip) clip.src = state.visualHook.clip;
-    clip.play().catch(() => { /* a muted clip may still be refused; it shows its first frame */ });
+    clip.hidden = !state.visualHook.clip;
+    if (state.visualHook.clip) {
+      if (clip.getAttribute("src") !== state.visualHook.clip) clip.src = state.visualHook.clip;
+      clip.play().catch(() => {});
+    } else {
+      clip.removeAttribute("src");
+      clip.load();
+    }
     $("visualHookReady").focus({ preventScroll: true });
   }
 

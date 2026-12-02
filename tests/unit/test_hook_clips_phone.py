@@ -15,12 +15,14 @@ Screenshots land in the test's tmp folder, or in TCE_PROOF_DIR when it is set.
 from __future__ import annotations
 
 import os
+import uuid
 from pathlib import Path
 
 import pytest
 
 from tce.api.routers import hooks as hooks_router
 from tce.hooks import library
+from tce.settings import settings
 from tests.unit.test_recording_studio_mobile import PHONE, WS
 from tests.unit.test_visual_hook_recording_phone import studio  # noqa: F401 - the shared fixture
 
@@ -108,6 +110,8 @@ def _serve_hooks(studio, monkeypatch):
 
     monkeypatch.setattr(dashboard, "_workspace_enabled", enabled)  # the flag lives in the real database
     monkeypatch.setattr(hooks_router, "_lineup", fake_lineup)
+    # Exercise the 18 shared previews. Personal media and missing takes have their own browser tests.
+    monkeypatch.setattr(settings, "owner_workspace_ids", str(uuid.uuid4()))
     library.write_store(WS, {"favorites": [], "weeks": {}})
 
 
