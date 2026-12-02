@@ -1540,6 +1540,8 @@ def merge_overrides(
     # 18-Nov: nor the new backgrounds he switched on for it.
     if old.get("backdrop"):
         out["backdrop"] = old["backdrop"]
+    if old.get("backdrop_redos"):
+        out["backdrop_redos"] = old["backdrop_redos"]
     return out
 
 

@@ -3226,9 +3226,8 @@
                  return '<button class="btn' + (on ? " primary" : " quiet") + '" type="button" aria-pressed="' + on + '"'
                       + (on ? "" : ' data-style-pick="' + esc(item.upload_id) + '" data-style="' + s[0] + '"') + ">" + s[1] + "</button>";
                }).join("") + "</div>";
-        // 18-Nov: new backgrounds, for this one video, in the Creatorz style. A paid model draws
-        // them, so the lit choice does nothing and the other one asks before it starts.
-        if (action.backdrop && action.current === "creatorz") {
+        // Keep the current selection still. Only the paid path needs a cost confirmation.
+        if (action.backdrop && (action.current === "creatorz" || action.backdrop.local)) {
           buf += '<div class="style-pick" role="group" aria-label="Backgrounds"><span class="style-pick-label">Backgrounds</span>'
                + [["off", "Real"], ["on", "New places"]].map(function (b) {
                    var lit = (b[0] === "on") === !!action.backdrop.on;
@@ -3238,6 +3237,16 @@
                         + ">" + b[1] + "</button>";
                  }).join("") + "</div>";
           // 19-Nov: this video's place in the live test of new backgrounds (his presses still win).
+          var done = action.backdrop.delivery;
+          if (done) {
+            buf += '<p class="style-pick-note">New places on ' + esc(String(done.changed)) + ' of '
+                 + esc(String(done.total)) + ' scene groups. '
+                 + (done.ranges || []).map(function (range) {
+                     return esc(String(range.start)) + 's to ' + esc(String(range.end)) + 's'
+                          + (range.shots ? ' (' + esc(String(range.shots)) + (range.shots === 1 ? ' shot)' : ' shots)') : '');
+                   }).join(', ') + (done.ranges && done.ranges.length ? '. ' : '')
+                 + (done.note ? esc(done.note) : (done.local && done.changed ? 'Pause the edit and ask Jennifer to redo one background.' : '')) + '</p>';
+          }
           var test = action.backdrop.trial;
           if (test) {
             buf += '<p class="style-pick-note">Live test: video ' + esc(String(test.slot)) + " of " + esc(String(test.of))
@@ -3842,12 +3851,14 @@
   // the owner's switch on the server decide, and a refusal is said in their own words.
   function pickBackdrop(uploadId, choice, about, max) {
     var on = choice === "on";
-    var ask = on
-      ? "Show other parts of the village behind you in every other scene? A paid video model draws them: about $"
+    var ask = on && Number(max) === 0
+      ? "Use local scenery on about half the scenes? Your voice and movement stay in the edit."
+      : on
+      ? "Show other parts of the village behind you in about half the scenes, a few at a time? A paid video model draws them: about $"
         + Number(about).toFixed(2) + " for this video, never more than $" + Number(max).toFixed(2)
         + ". It adds about 10 minutes. The current edit is replaced when the new one is ready."
       : "Go back to the real backgrounds in this video? It takes about 10 minutes and costs nothing.";
-    if (!window.confirm(ask)) return;
+    if (Number(max) !== 0 && !window.confirm(ask)) return;
     press({
       page: "library", card: "u" + uploadId,
       busy: { selector: '[data-backdrop-pick][data-backdrop="' + choice + '"]', label: "Starting" },

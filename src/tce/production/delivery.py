@@ -151,6 +151,14 @@ def verify(outcome: dict[str, Any], evidence: dict[str, Any], *, before_ref, sou
         return review("I could not verify a new playable version. Can you confirm which edit you see?")
     if outcome.get("skipped"):
         return review("Part of your note could not be applied. Which remaining change should I make first?")
+    if outcome.get("backdrop_scene"):
+        changed = next((scene for scene in (evidence.get("backdrop") or {}).get("scenes", [])
+                        if scene.get("scene_id") == outcome["backdrop_scene"]
+                        and scene.get("revision") == outcome.get("backdrop_revision")
+                        and scene.get("result") == "new"), None)
+        if not changed:
+            return review("The new edit did not deliver a replacement background at this point. Which scene should I retry?")
+        checked.append("background changed in the requested scene")
     captions = evidence.get("captions") or {}
     displayed = captions.get("boxes") if captions.get("mode") == "wordbox" else captions.get("cues")
     displayed = displayed or []

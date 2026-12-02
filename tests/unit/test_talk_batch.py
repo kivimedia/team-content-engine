@@ -1078,3 +1078,21 @@ def test_a_word_he_could_not_hear_is_looked_for_before_the_pause():
     assert "BEFORE <note N>" in rules and "three seconds before it" in rules
     assert "never move a join after <note N> for it" in rules
     assert autoedit.EDIT_BATCH_PROMPT_VERSION == "edit-batch-v3"
+
+
+async def test_jennifer_pinned_background_redo_reaches_the_exact_scene_without_an_llm(wired, tmp_path, monkeypatch):
+    sm = wired["sm"]
+    ws, uid = await seed(sm, tmp_path)
+    old = {"scene_id":"one","start_s":0,"end_s":4,"result":"new","revision":0}
+    monkeypatch.setattr(prod, "_read_render_sidecar", lambda _p: {
+        "render_ref":"0000seedrender00", "backdrop":{"method":"local","scenes":[old]}})
+    async def proof(row, _ws, *, outcomes):
+        return {"render_ref":row.render_ref, "keep":[[0,7]], "duration":7, "backdrop":{
+            "scenes":[{**old,"revision":1}]}}
+    monkeypatch.setattr(prod, "_delivery_evidence", proof)
+    sid, (nid,) = await sit(sm,ws,uid,[(2.0,"Redo the background on this scene.","Redo this scene's background.")])
+    await prod.run_talk_session(sid,ws)
+    row, _, notes = await state_of(sm,ws,uid,sid)
+    assert wired["asked"] == [] and wired["renders"] == [uid]
+    assert row.edit_plan["overrides"]["backdrop_redos"] == {"one":1}
+    assert notes[nid].state == "done" and notes[nid].result["delivery"]["state"] == "verified"

@@ -752,7 +752,9 @@ async def _run_backdrop(plan_path: Path, work: Path, on_status: Status, backdrop
     told.write_text(json.dumps({**backdrop, "engine_dir": str(ENGINE_DIR)}), encoding="utf-8")
     command = [*_wrapper(), python, "-P", str(backdrop_config.CLI), str(plan_path), str(told)]
     # The key goes by the environment, never on a command line another user could read.
-    env = {**_engine_env(), "TCE_BACKDROP_KEY": settings.production_backdrop_key}
+    env = _engine_env()
+    if backdrop.get("method") != "local":
+        env["TCE_BACKDROP_KEY"] = settings.production_backdrop_key
     await on_status("Creatorz style: new backgrounds, choosing the scenes")
     try:
         code, tail = await _run_stage(command, work, on_status, settings.production_backdrop_timeout_s, env)

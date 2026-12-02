@@ -9,11 +9,14 @@ from typing import Any
 
 from tce.settings import settings
 
-from . import looks, omni, trial
+from . import local, looks, omni, trial
 
 # In a video's saved choices (edit_plan["overrides"]), next to its style.
 KEY = "backdrop"
 ON = "on"
+LOCAL = "local"
+OFF = "off"
+REDOS = "backdrop_redos"
 CLI = Path(__file__).with_name("cli.py")
 LEDGER = "spend.jsonl"
 
@@ -31,6 +34,8 @@ def offered(workspace_id: uuid.UUID | str | None) -> bool:
     """The switch shows only where it can work: the server has a key for the paid model and
     this workspace has its own set of looks. Read on every Library card, so the answer is
     remembered until the set's file changes."""
+    if local.plates(looks_dir(workspace_id)):
+        return True
     if not (settings.production_backdrop_key or "").strip():
         return False
     folder = looks_dir(workspace_id)
@@ -48,7 +53,21 @@ def offered(workspace_id: uuid.UUID | str | None) -> bool:
 
 
 def wanted(plan: dict[str, Any] | None) -> bool:
-    return ((plan or {}).get("overrides") or {}).get(KEY) == ON
+    return ((plan or {}).get("overrides") or {}).get(KEY) in (ON, LOCAL)
+
+
+def automatic(workspace_id, upload_id, plan: dict) -> bool:
+    """Roughly half of newly edited videos, deterministically, only in a prepared workspace."""
+    overrides = plan.get("overrides") or {}
+    if KEY in overrides or overrides.get("style") not in (None, "creatorz"):
+        return False
+    if not local.plates(looks_dir(workspace_id)) or uuid.UUID(str(upload_id)).int % 2:
+        return False
+    test = trial.load(looks_dir(workspace_id))
+    if test and (len(test["videos"]) < len(test["plan"]) or trial.card(looks_dir(workspace_id), upload_id)):
+        return False
+    plan["overrides"] = {**overrides, KEY: LOCAL, "style": "creatorz"}
+    return True
 
 
 def cache_dir(src: Path) -> Path:
@@ -66,6 +85,11 @@ def for_render(
     """What the step is told for this render, or None when this video keeps its backgrounds."""
     if not wanted(plan) or not offered(workspace_id):
         return None
+    overrides = (plan or {}).get("overrides") or {}
+    if overrides.get(KEY) == LOCAL:
+        return {"method": LOCAL, "looks_dir": str(looks_dir(workspace_id)),
+                "cache_dir": str(cache_dir(Path(src))), "scene_redos": overrides.get(REDOS) or {},
+                "start_look": int(uuid.UUID(str(upload_id)).hex[:6], 16)}
     test = trial.money(looks_dir(workspace_id), workspace_id, upload_id)
     return {
         # 19-Nov: a video in the live test also stops at the test's total for all its videos.
@@ -98,6 +122,15 @@ def card(
     limit = float(settings.production_backdrop_max_usd)
     about = min(limit, omni.estimate_usd(kept_s / 2, settings.production_backdrop_resolution))
     out = {"on": wanted(plan), "about_usd": round(about * 2) / 2, "max_usd": limit}
+    if local.plates(looks_dir(workspace_id)):
+        out.update(local=True, about_usd=0, max_usd=0)
+    delivered = (plan or {}).get("backdrop_delivery") or {}
+    if delivered:
+        out["delivery"] = {"changed": delivered.get("changed", 0), "total": len(delivered.get("scenes") or []),
+                           "note": delivered.get("note", ""), "local": delivered.get("method") == LOCAL,
+                           "ranges": [{"start": s["start_s"], "end": s["end_s"], "shots": s.get("shots")}
+                                      for s in delivered.get("scenes", []) if s.get("result") == "new"
+                                      and "start_s" in s and "end_s" in s]}
     test = trial.card(looks_dir(workspace_id), upload_id) if upload_id is not None else None
     if test:
         out["trial"] = test  # 19-Nov: this video's place in the live test
@@ -119,6 +152,7 @@ def summary(report: dict[str, Any] | None) -> dict[str, Any] | None:
     if not report:
         return None
     return {
+        **({"method": report["method"], "available_places": report.get("available_places")} if report.get("method") else {}),
         "asked": int(report.get("asked") or 0),
         "changed": int(report.get("changed") or 0),
         "cost_usd": float(report.get("cost_usd") or 0.0),
@@ -126,7 +160,7 @@ def summary(report: dict[str, Any] | None) -> dict[str, Any] | None:
         "scenes": [
             {
                 k: e.get(k)
-                for k in ("start_s", "end_s", "result", "look", "why", "cached")
+                for k in ("index", "shots", "scene_id", "revision", "start_s", "end_s", "result", "look", "why", "cached")
                 if e.get(k) is not None
             }
             for e in report.get("scenes") or []
