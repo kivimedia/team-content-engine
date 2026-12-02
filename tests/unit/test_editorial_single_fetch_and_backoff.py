@@ -1,10 +1,8 @@
 """F13, TCE half (23-Nov): one read where there were two, and polls that answer faster
 without asking more of TCE.
 
-- Every /production/library answer carries `counts` (editing, unedited, unreviewed),
-  equal to what the page counted itself from a second read of Still to do, for every
-  filter. The page uses them when present and reads again only when they are absent
-  (a TCE from before this change).
+- Every /production/library answer carries `counts`. 1-Dec: those are now the four
+  pipeline steps, tested in test_library_pipeline.py.
 - The topic room reads the topic and the voice activity at the same time. A voice read
   that fails leaves the room drawn without its panel; a topic read that fails is the
   page's error at once, without waiting for the voice read.
@@ -15,8 +13,7 @@ without asking more of TCE.
 - Typed Talk (workspace.js startTalkPoll) reads 1 s after he sends, then 2 s, then
   every 4 s as before, and 1 s after anything in the thread changes.
 
-The counts run on SQLite through library.list_library, compared with the page's own
-countMatch run in Node. The polls run talk-voice.js and startTalkPoll in Node with a
+The polls run talk-voice.js and startTalkPoll in Node with a
 fake clock. The room runs in headless Chromium through the B8 harness.
 """
 
@@ -27,15 +24,10 @@ import re
 import shutil
 import subprocess
 import uuid
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-from tce.editorial import library
-from tce.editorial.common import ORIGIN_TECHNICAL_VALIDATION
-from tce.models.editorial import RecordingUpload, TopicCandidate, VideoPublication
-from tce.models.editorial_workspace import EditingRequest
 from tests.unit.test_workspace_press_in_place import (  # noqa: F401  (fixtures)
     DESKTOP,
     PHONE,
@@ -70,147 +62,6 @@ def _fn(name: str, source: str = JS, prefix: str = "") -> str:
     m = re.search(r"^  " + prefix + r"function " + name + r"\(.*?^  \}$", source, re.M | re.S)
     assert m, name
     return m.group(0)
-
-
-# ------------------------------------------------------------ 1. library counts
-
-
-def _candidate(ws, title, **over) -> TopicCandidate:
-    data = dict(workspace_id=ws, week_start=datetime(2026, 11, 16), moment_ids=["m"], title=title,
-                lesson="l", audience="a", public_angle="p", gates={}, status="recorded")
-    data.update(over)
-    return TopicCandidate(id=uuid.uuid4(), **data)
-
-
-def _upload(ws, cand, status, *, edited=False, archived=False, age=1) -> RecordingUpload:
-    return RecordingUpload(
-        id=uuid.uuid4(), workspace_id=ws, candidate_id=cand.id, original_filename="take.mp4",
-        storage_path="/tmp/take.mp4", sha256=uuid.uuid4().hex * 2, status=status,
-        edited_path="/tmp/take-edit.mp4" if edited else None,
-        archived_at=datetime.now(UTC) if archived else None,
-        created_at=datetime.now(UTC) - timedelta(days=age),
-    )
-
-
-async def _seed(sm) -> None:
-    """One video for each rule of the three counts, and for each way out of the pool."""
-    rows: list = []
-    pubs: list = []
-    requests: list = []
-
-    def take(title, status, *, ws=WS, pub=None, **kw):
-        cand = _candidate(ws, title, **{k: kw.pop(k) for k in ("origin",) if k in kw})
-        if kw.pop("hand_published", False):
-            cand.status = "published"
-        up = _upload(ws, cand, status, **kw)
-        rows.extend([cand, up])
-        for platform, state in (pub or {}).items():
-            pubs.append(VideoPublication(workspace_id=ws, upload_id=up.id, candidate_id=cand.id,
-                                         platform=platform, status=state, copy={}))
-
-    take("Edited, no posts yet", "edited", edited=True)                       # unreviewed
-    take("Edited, out on Instagram", "edited", edited=True, pub={"instagram": "posted"})  # published
-    take("Edited, a draft post", "edited", edited=True, pub={"facebook": "draft"})        # unreviewed
-    take("Edited, posting now", "edited", edited=True, pub={"facebook": "posting"})       # reviewed
-    take("Edited, scheduled", "edited", edited=True, pub={"youtube": "scheduled"})        # published
-    take("On the server", "uploaded")                                         # unedited
-    take("Needs his eyes", "needs_review")                                    # unedited
-    take("Being cut", "rendering")                                            # editing
-    take("Being proofread", "proofreading")                                   # editing
-    take("Archived mid-edit", "transcribing", archived=True)                  # out: archived
-    take("Archived edit", "edited", edited=True, archived=True)               # out: archived
-    take("Replaced take", "superseded")                                       # out: superseded
-    take("Pipeline proof", "edited", edited=True, origin=ORIGIN_TECHNICAL_VALIDATION)  # out
-    take("Receipt by hand", "uploaded", hand_published=True)                  # Everything only
-    take("Someone else's", "rendering", ws=OTHER)                             # out: other workspace
-    # 30-Nov: an edited video being made again is being edited, not unreviewed.
-    take("Turned to Creatorz", "rendering", edited=True)                      # editing
-    take("Jennifer on a note", "edited", edited=True)                         # editing (below)
-    requests.append(EditingRequest(workspace_id=WS, upload_id=rows[-1].id, scope="whole",
-                                   request="Edit it again", state="in_progress"))
-    take("A note waiting its turn", "edited", edited=True)                    # editing (below)
-    requests.append(EditingRequest(workspace_id=WS, upload_id=rows[-1].id, scope="whole",
-                                   request="Cut the pause", state="open"))
-    take("A note Jennifer finished", "edited", edited=True)                   # unreviewed again
-    requests.append(EditingRequest(workspace_id=WS, upload_id=rows[-1].id, scope="whole",
-                                   request="Bigger captions", state="done"))
-    async with sm() as s:
-        s.add_all(rows)
-        await s.flush()
-        s.add_all(pubs)
-        s.add_all(requests)
-        await s.commit()
-
-
-def _page_counts(responses: dict) -> dict:
-    """The page's own counting before this change: countMatch over libraryCounts' pool,
-    which is this list for Still to do and Everything and a second read of Still to do
-    for every other filter."""
-    script = (
-        _js(r"^  var LIBRARY_LIVE = \[.*?\];") + "\n" + _fn("beingEdited") + "\n" + _fn("countMatch") + "\n"
-        "const r = JSON.parse(" + json.dumps(json.dumps(responses)) + ");"
-        "const out = {};"
-        "for (const f of Object.keys(r)) {"
-        "  const pool = (f === 'todo' || f === 'all') ? r[f].items : r.todo.items;"
-        "  out[f] = {};"
-        "  for (const k of ['editing', 'unedited', 'unreviewed']) out[f][k] = pool.filter(i => countMatch(k, i)).length;"
-        "}"
-        "process.stdout.write(JSON.stringify(out));"
-    )
-    return _node(script)
-
-
-@needs_node
-async def test_the_counts_in_the_read_are_what_the_page_counted_from_a_second_read(editorial_sessionmaker):
-    await _seed(editorial_sessionmaker)
-    async with editorial_sessionmaker() as s:
-        responses = {f: await library.list_library(s, WS, filter_key=f) for f in library.LIBRARY_FILTERS}
-    page = _page_counts(responses)
-    for f, body in responses.items():
-        assert body["counts"] == page[f], f
-    # Each rule is exercised: Still to do counts over what is still on his plate...
-    assert responses["todo"]["counts"] == {"editing": 5, "unedited": 2, "unreviewed": 3}
-    # ...and Everything over its own list, as the page did (a take of a topic he
-    # recorded a receipt for by hand is in Everything only).
-    assert responses["all"]["counts"] == {"editing": 5, "unedited": 3, "unreviewed": 3}
-    # The Being edited chip lists what its tile counts.
-    editing = {i["title"] for i in responses["editing"]["items"]}
-    assert {"Turned to Creatorz", "Jennifer on a note", "A note waiting its turn"} <= editing
-    assert "A note Jennifer finished" not in editing
-    for f in ("uploading", "editing", "needs_review", "ready", "published", "archived"):
-        assert responses[f]["counts"] == responses["todo"]["counts"], f
-
-
-async def test_an_empty_library_counts_nothing(editorial_sessionmaker):
-    async with editorial_sessionmaker() as s:
-        body = await library.list_library(s, uuid.uuid4(), filter_key="archived")
-    assert body["counts"] == {"editing": 0, "unedited": 0, "unreviewed": 0}
-    assert body["items"] == []
-
-
-@needs_node
-def test_the_page_uses_the_counts_and_reads_again_only_without_them():
-    script = (
-        _js(r"^  var LIBRARY_LIVE = \[.*?\];") + "\n" + _js(r"^  var COUNT_KINDS = \[.*?\];") + "\n"
-        + _fn("beingEdited") + "\n" + _fn("countMatch") + "\n" + _fn("libraryCounts", prefix="async ") + "\n"
-        "const calls = [];"
-        "async function api(p) { calls.push(p); return {items: [{has_edit: false, status: 'rendering'},"
-        "  {has_edit: true, status: 'edited', publishing: []}]}; }"
-        "(async () => {"
-        "  const told = await libraryCounts({filter: 'editing', items: [], counts: {editing: 4, unedited: 5, unreviewed: 6}});"
-        "  const before = calls.length;"
-        "  const old = await libraryCounts({filter: 'editing', items: []});"
-        "  const half = await libraryCounts({filter: 'todo', items: [], counts: {editing: 1}});"
-        "  process.stdout.write(JSON.stringify([told, before, old, half, calls]));"
-        "})();"
-    )
-    told, before, old, half, calls = _node(script)
-    assert told == {"editing": 4, "unedited": 5, "unreviewed": 6} and before == 0
-    # A TCE from before this change: the second read, as it always was.
-    assert old == {"editing": 1, "unedited": 0, "unreviewed": 1}
-    assert calls == ["/production/library?filter=todo"]
-    # Counts that are not all there are not trusted (Still to do counts its own list).
-    assert half == {"editing": 0, "unedited": 0, "unreviewed": 0}
 
 
 # ------------------------------------------------------- 2. Jennifer's sheet

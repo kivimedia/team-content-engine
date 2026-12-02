@@ -619,7 +619,7 @@ STUB_ITEM = {
 def _stub_library(item):
     return {"filter": "todo", "filter_label": "Still to do", "items": [item], "total": 1,
             "filters": [{"key": "todo", "label": "Still to do"}, {"key": "all", "label": "Everything"}],
-            "counts": {"editing": 0, "unedited": 0, "unreviewed": 1}}
+            "counts": {"newly_recorded": 0, "pending_editing": 0, "pending_publishing": 1, "published": 0}}
 
 
 @pytest.mark.parametrize("size,name", [(PHONE, "phone"), (DESKTOP, "desktop")])

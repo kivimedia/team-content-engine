@@ -42,9 +42,9 @@
     workshop: null,
     workshopTab: "outline",
     library: null,
-    libraryTally: null, // the three counts over the cards
+    watchedSent: {},    // 1-Dec: videos already told to TCE as watched, this page
+    libraryTally: null, // 1-Dec: how many videos are on each of the four steps
     libraryFilter: "todo",
-    libraryCount: null,
     pending: null,     // a change set awaiting his yes or no
     thread: null,      // the open conversation
     talkMode: "discuss",
@@ -2095,16 +2095,14 @@
 
   async function readLibrary() {
     var data = await api("/production/library?filter=" + encodeURIComponent(state.libraryFilter));
-    // 18-Oct (T-13905): the two numbers he comes for, up front. Counted over everything
-    // still on his plate, whichever list he is looking at.
+    // 1-Dec (QC call): the four steps and how many videos are on each, up front.
+    // Counted over every video not archived, whichever list he is looking at.
     var counts = await libraryCounts(data);
     state.library = data;
     state.libraryTally = counts;
   }
 
-  function libraryShown(data) {
-    return (data.items || []).filter(function (i) { return countMatch(state.libraryCount, i); });
-  }
+  function libraryShown(data) { return data.items || []; }
 
   function libraryStatus(items) { return items.length + " " + plural(items.length, "recording"); }
 
@@ -2123,11 +2121,11 @@
     });
     html += "</div>";
 
-    html += libraryCountsHtml(counts);
+    html += libraryCountsHtml(counts, data.filter);
     html += continuingHtml(data.continuing || []);
     var items = libraryShown(data);
-    if (!items.length && state.libraryCount) {
-      html += '<div class="empty"><strong>None right now</strong>Tap the number again to see every video.</div>';
+    if (!items.length && STAGE_EMPTY[data.filter]) {
+      html += '<div class="empty"><strong>None right now</strong>' + esc(STAGE_EMPTY[data.filter]) + "</div>";
     } else if (!items.length && data.filter === "todo") {
       html += '<div class="empty"><strong>Nothing waiting on you</strong>'
             + "Everything you recorded has gone out. Published videos are under Published.</div>";
@@ -2235,7 +2233,16 @@
     published: "Videos that have gone out, or are scheduled to.",
     all: "Everything you have recorded, and what happened to it.",
     // 4-Oct: a talk he chose to archive after Stop lands here, unedited.
-    archived: "Recordings you set aside. Nothing here is edited or posted. Edit this now starts the edit of one that was never edited."
+    archived: "Recordings you set aside. Nothing here is edited or posted. Edit this now starts the edit of one that was never edited.",
+    // 1-Dec (QC call): one line per step of the pipeline, in his words.
+    newly_recorded: "Everything you recorded that you have not watched yet. Watch the edit: if it is fine it moves to Pending publishing.",
+    pending_editing: "Videos you asked to change. When the change is made they move to Pending publishing.",
+    pending_publishing: "Watched and ready. Post or schedule them. To change one, ask Jennifer and it goes back to Pending editing."
+  };
+  var STAGE_EMPTY = {
+    newly_recorded: "Nothing new to watch.",
+    pending_editing: "No change is being made.",
+    pending_publishing: "Nothing is waiting to go out."
   };
 
   /* TCE edits by itself now (25-Sep), so a card changes while he looks at it. While
@@ -2282,54 +2289,62 @@
     scheduleLibraryPoll(data.items || []);
   }
 
-  /* 18-Oct (T-13905). "Unedited": recorded, no edit yet and not set aside. "Unreviewed":
-     the edit exists but none of its posts has gone out or been scheduled, so he has not
-     been through it. There is no per-video review flag; this is the honest stand-in.
-     TCE counts the same way (library.library_counts, COUNT_KINDS). */
-  var COUNT_KINDS = ["editing", "unedited", "unreviewed"];
-  function beingEdited(i) {
-    return LIBRARY_LIVE.indexOf(i.status) >= 0
-      || (i.open_requests || 0) > 0
-      || !!(i.notes_made && ["thinking", "rendering"].indexOf(i.notes_made.state) >= 0);
-  }
-  function countMatch(kind, i) {
-    if (!kind) return true;
-    if (i.archived) return false;
-    // 20-Oct (T-14299): the edit is being made right now. 30-Nov: with or without an edit
-    // already, so a video turned to Creatorz, edited again, with a note he sent, or having
-    // his notes made moves here from "unreviewed" while it is made, and back when done.
-    if (kind === "editing") return beingEdited(i);
-    if (beingEdited(i)) return false;
-    if (kind === "unedited") return !i.has_edit;
-    var pubs = i.publishing || [];
-    return !!i.has_edit && !pubs.some(function (p) {
-      return p.status === "posted" || p.status === "scheduled" || p.status === "posting";
-    });
-  }
+  /* 1-Dec (QC call): "being edited / unedited / unreviewed" confused a new user, and
+     "I need to know how many were published." Four steps instead, left to right; every
+     video he has not archived is on exactly one, decided by TCE (library.library_stage):
+     Newly recorded until he watches it, Pending editing while a change he asked for is
+     made, Pending publishing once it is watched and done, Published once a post is out
+     or scheduled (and never back). Each step is a list of its own: tap it to see them. */
+  var COUNT_KINDS = ["newly_recorded", "pending_editing", "pending_publishing", "published"];
+  var STAGE_LABELS = {
+    newly_recorded: "Newly recorded", pending_editing: "Pending editing",
+    pending_publishing: "Pending publishing", published: "Published"
+  };
   async function libraryCounts(data) {
-    // 23-Nov (F13): TCE counts them in the same read. A TCE from before that sends no
-    // counts, and the page counts them itself from a second read, as it did.
     var said = data.counts;
     if (said && COUNT_KINDS.every(function (k) { return typeof said[k] === "number"; })) {
-      return { editing: said.editing, unedited: said.unedited, unreviewed: said.unreviewed };
+      var told = {};
+      COUNT_KINDS.forEach(function (k) { told[k] = said[k]; });
+      return told;
     }
-    var pool = data.items || [];
-    if (data.filter !== "todo" && data.filter !== "all") {
-      try { pool = (await api("/production/library?filter=todo")).items || []; } catch (e) { pool = []; }
-    }
-    return {
-      editing: pool.filter(function (i) { return countMatch("editing", i); }).length,
-      unedited: pool.filter(function (i) { return countMatch("unedited", i); }).length,
-      unreviewed: pool.filter(function (i) { return countMatch("unreviewed", i); }).length
-    };
+    // Counts that are not all there: what this list shows, by each card's own step.
+    var out = {};
+    COUNT_KINDS.forEach(function (k) { out[k] = 0; });
+    (data.items || []).forEach(function (i) {
+      if (!i.archived && Object.prototype.hasOwnProperty.call(out, i.stage)) out[i.stage] += 1;
+    });
+    return out;
   }
-  function libraryCountsHtml(c) {
-    function tile(kind, n, label) {
-      return '<button class="count-tile" type="button" data-libcount="' + kind + '" aria-pressed="'
-           + (state.libraryCount === kind ? "true" : "false") + '"><strong>' + n + "</strong> " + label + "</button>";
-    }
-    return '<div class="count-strip" role="group" aria-label="What is waiting">'
-         + tile("editing", c.editing, "being edited") + tile("unedited", c.unedited, "unedited") + tile("unreviewed", c.unreviewed, "unreviewed") + "</div>";
+  function libraryCountsHtml(c, filter) {
+    var html = '<ol class="count-strip pipeline" aria-label="Where your videos are">';
+    COUNT_KINDS.forEach(function (kind, n) {
+      var on = filter === kind;
+      html += '<li><button class="count-tile stage-' + kind + '" type="button" data-libfilter="'
+           + (on ? "todo" : kind) + '" aria-pressed="' + (on ? "true" : "false") + '">'
+           + "<strong>" + (c[kind] || 0) + "</strong><span>" + STAGE_LABELS[kind] + "</span></button>"
+           + (n < COUNT_KINDS.length - 1 ? '<span class="pipeline-arrow" aria-hidden="true">\u2192</span>' : "")
+           + "</li>";
+    });
+    return html + "</ol>";
+  }
+
+  /* 1-Dec (QC call): the card's icon buttons. Each has its name for the screen reader
+     (aria-label) and on hover (title). The icons are drawn in the text colour. */
+  var ICONS = {
+    download: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 19h16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    rerecord: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>',
+    archive: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M3 5h18v4H3zM5 9v10h14V9M10 13h4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    more: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><circle cx="12" cy="5" r="2" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="19" r="2" fill="currentColor"/></svg>'
+  };
+  // What goes behind the more menu: the secondary things, in the order the server sends them.
+  var MORE_ACTIONS = ["watch_raw", "rename", "edit_again", "check_again", "send_back"];
+  function iconLink(href, icon, label, download) {
+    return '<a class="icon-btn" href="' + href + '"' + (download ? " download" : "")
+         + ' aria-label="' + esc(label) + '" title="' + esc(label) + '">' + ICONS[icon] + "</a>";
+  }
+  function iconButton(attr, uploadId, icon, label) {
+    return '<button class="icon-btn" type="button" ' + attr + '="' + esc(uploadId) + '" aria-label="'
+         + esc(label) + '" title="' + esc(label) + '">' + ICONS[icon] + "</button>";
   }
 
   function libraryCard(item) {
@@ -2413,8 +2428,14 @@
     }
 
     // Only actions with a real destination. The server already decided which.
-    html += '<div class="actions">';
+    /* 1-Dec (QC call): "simplify, dumb it down". The main things stay buttons; Download,
+       Record it again and Archive are icons (named for the screen reader and on hover);
+       the rest (the original, rename, edit again, ask for a check again, send back) sit
+       behind the card's more menu. */
+    var hasEdit = !!item.has_edit;
+    var mainHtml = "", moreHtml = "", icons = "";
     (item.actions || []).forEach(function (action) {
+      var buf = "";
       // Watch plays it here; Download saves it. They used to be one link, so
       // every Watch downloaded the file ("have a download button do that",
       // 23-Sep). The server serves inline with byte ranges so the player seeks.
@@ -2428,37 +2449,46 @@
         if (action.key === "watch_edit" && item.has_preview) query.push("preview=1");
         if (action.key === "watch_edit" && item.render_ref) query.push("v=" + encodeURIComponent(item.render_ref));
         var play = file + (query.length ? "?" + query.join("&") : "");
-        html += '<button class="btn' + (action.key === "watch_edit" ? " primary" : "")
-             + '" type="button" data-watch="' + play + '"' + (action.key === "watch_edit" && item.render_ref
-                 ? ' data-review-upload="' + esc(item.upload_id) + '" data-review-ref="' + esc(item.render_ref) + '"' : "") + '>' + esc(action.label) + "</button>";
-        html += '<a class="btn quiet" href="' + file + '?download=1" download>'
-             + (action.key === "watch_edit" ? "Download the edit" : "Download") + "</a>";
+        // 1-Dec: playing the edit a few seconds is what moves it out of Newly recorded.
+        buf += '<button class="btn' + (action.key === "watch_edit" ? " primary" : "")
+             + '" type="button" data-watch="' + play + '"' + (action.key === "watch_edit"
+                 ? ' data-watched-upload="' + esc(item.upload_id) + '"'
+                   + (item.render_ref ? ' data-review-upload="' + esc(item.upload_id) + '" data-review-ref="' + esc(item.render_ref) + '"' : "")
+                 : "") + '>' + esc(action.label) + "</button>";
+        // 1-Dec: "Download the edit and download - what's the difference? Dumb it down."
+        // One Download icon, for the video he would post (the edit when there is one);
+        // the original's download is in the more menu with Watch the original.
+        if (action.key === "watch_edit" || !hasEdit) {
+          icons += iconLink(file + "?download=1", "download", "Download the video", true);
+        } else {
+          buf += '<a class="btn quiet" href="' + file + '?download=1" download>Download the original</a>';
+        }
       } else if (action.key === "captions") {
-        html += '<a class="btn quiet" href="' + apiV1 + "/production/uploads/" + esc(item.upload_id) + '/captions.srt">' + esc(action.label) + "</a>";
+        buf += '<a class="btn quiet" href="' + apiV1 + "/production/uploads/" + esc(item.upload_id) + '/captions.srt">' + esc(action.label) + "</a>";
       } else if (action.key === "talk_edit") {
         // 1-Oct: the notes sheet, at /library/<id>/talk.
-        html += '<button class="btn" type="button" data-talk-edit="' + esc(item.upload_id) + '">' + esc(action.label) + "</button>";
+        buf += '<button class="btn" type="button" data-talk-edit="' + esc(item.upload_id) + '">' + esc(action.label) + "</button>";
       } else if (action.key === "talk_hold") {
         // 18-Oct (T-13809): no edit to give notes on yet, so the call on this video (she
         // can settle the hold by voice).
-        html += (!talkOn() ? "" : '<a class="btn" href="' + esc(voiceCallUrl("video:" + item.upload_id)) + '">'
+        buf += (!talkOn() ? "" : '<a class="btn" href="' + esc(voiceCallUrl("video:" + item.upload_id)) + '">'
              + esc(action.label) + "</a>");
       } else if (action.key === "keep_mine" || action.key === "use_script") {
-        html += '<button class="btn primary" type="button" data-settle-hold="' + esc(item.upload_id)
+        buf += '<button class="btn primary" type="button" data-settle-hold="' + esc(item.upload_id)
              + '" data-choice="' + action.key + '">' + esc(action.label) + "</button>";
       } else if (action.key === "request_edit") {
-        html += '<button class="btn" type="button" data-edit-request="' + esc(item.upload_id) + '">' + esc(action.label) + "</button>";
+        buf += '<button class="btn" type="button" data-edit-request="' + esc(item.upload_id) + '">' + esc(action.label) + "</button>";
       } else if (action.key === "rename") {
         // 12-Oct: "Recording, 12 Oct" until he names it.
-        html += '<button class="btn quiet" type="button" data-rename="' + esc(item.upload_id)
+        buf += '<button class="btn quiet" type="button" data-rename="' + esc(item.upload_id)
              + '" data-title="' + esc(item.title) + '">' + esc(action.label) + "</button>";
       } else if (action.key === "edit_now") {
         // 4-Oct: never edited, archived by his choice after Stop or brought back. One tap edits it.
-        html += '<button class="btn primary" type="button" data-edit-now="' + esc(item.upload_id) + '">' + esc(action.label) + "</button>";
+        buf += '<button class="btn primary" type="button" data-edit-now="' + esc(item.upload_id) + '">' + esc(action.label) + "</button>";
       } else if (action.key === "style") {
         // 10-Nov: Pill or Creatorz, for this one video. The one it is now is lit and does nothing,
         // except Creatorz after his pictures changed (11-Nov): one tap makes it again with them.
-        html += '<div class="style-pick" role="group" aria-label="Video style"><span class="style-pick-label">Style</span>'
+        buf += '<div class="style-pick" role="group" aria-label="Video style"><span class="style-pick-label">Style</span>'
              + [["pill", "Pill"], ["creatorz", "Creatorz"]].map(function (s) {
                  var on = action.current === s[0];
                  // Review, 11-Nov: after the pictures changed, Creatorz reads as an action, not a pressed toggle.
@@ -2473,7 +2503,7 @@
         // 18-Nov: new backgrounds, for this one video, in the Creatorz style. A paid model draws
         // them, so the lit choice does nothing and the other one asks before it starts.
         if (action.backdrop && action.current === "creatorz") {
-          html += '<div class="style-pick" role="group" aria-label="Backgrounds"><span class="style-pick-label">Backgrounds</span>'
+          buf += '<div class="style-pick" role="group" aria-label="Backgrounds"><span class="style-pick-label">Backgrounds</span>'
                + [["off", "Real"], ["on", "New places"]].map(function (b) {
                    var lit = (b[0] === "on") === !!action.backdrop.on;
                    return '<button class="btn' + (lit ? " primary" : " quiet") + '" type="button" aria-pressed="' + lit + '"'
@@ -2484,34 +2514,45 @@
           // 19-Nov: this video's place in the live test of new backgrounds (his presses still win).
           var test = action.backdrop.trial;
           if (test) {
-            html += '<p class="style-pick-note">Live test: video ' + esc(String(test.slot)) + " of " + esc(String(test.of))
+            buf += '<p class="style-pick-note">Live test: video ' + esc(String(test.slot)) + " of " + esc(String(test.of))
                  + (test.arm === "new" ? ", made with new places" : ", kept with its real backgrounds") + ".</p>";
           }
         }
-        html += picturesBlock(item.upload_id, action.pictures || []);
+        buf += picturesBlock(item.upload_id, action.pictures || []);
       } else if (action.key === "edit_again") {
-        html += '<button class="btn quiet" type="button" data-edit-again="' + esc(item.upload_id) + '">' + esc(action.label) + "</button>";
+        buf += '<button class="btn quiet" type="button" data-edit-again="' + esc(item.upload_id) + '">' + esc(action.label) + "</button>";
       } else if (action.key === "send_back") {
         // 25-Nov: a take he stopped partway through goes back to the studio's "To
         // continue recording" tab. The tap opens the script with the line we read as
         // the last one he said; nothing is sent until the team confirms it.
-        html += '<button class="btn quiet" type="button" data-send-back="' + esc(item.upload_id) + '">' + esc(action.label) + "</button>";
+        buf += '<button class="btn quiet" type="button" data-send-back="' + esc(item.upload_id) + '">' + esc(action.label) + "</button>";
       } else if (action.key === "check_again") {
         // 3-Oct: Jennifer's check, on demand.
-        html += '<button class="btn quiet" type="button" data-check-again="' + esc(item.upload_id) + '">' + esc(action.label) + "</button>";
+        buf += '<button class="btn quiet" type="button" data-check-again="' + esc(item.upload_id) + '">' + esc(action.label) + "</button>";
       } else if (action.key === "release_hold") {
-        html += '<button class="btn" type="button" data-release-hold="' + esc(item.upload_id) + '">' + esc(action.label) + "</button>";
+        buf += '<button class="btn" type="button" data-release-hold="' + esc(item.upload_id) + '">' + esc(action.label) + "</button>";
       } else if (action.key === "re_record" && item.candidate_id) {
         // To this topic, not to the list: the studio lists only what is left to
         // film, so a topic he filmed is reached by name (28-Sep review).
-        html += '<a class="btn quiet" href="' + prefix + "/record?candidate="
-             + esc(item.candidate_id) + '">' + esc(action.label) + "</a>";
+        icons += iconLink(prefix + "/record?candidate=" + esc(item.candidate_id), "rerecord", action.label, false);
       }
+      if (MORE_ACTIONS.indexOf(action.key) >= 0 && (action.key !== "watch_raw" || hasEdit)) moreHtml += buf;
+      else mainHtml += buf;
     });
     // 27-Sep: "need to be able to archive". Kept on the server; Archived brings it back.
-    html += item.archived
-      ? '<div class="actions"><button class="btn" type="button" data-unarchive="' + esc(item.upload_id) + '">Bring it back</button></div>'
-      : '<div class="actions"><button class="btn quiet" type="button" data-archive="' + esc(item.upload_id) + '">Archive</button></div>';
+    if (!item.archived) icons += iconButton("data-archive", item.upload_id, "archive", "Archive");
+    html += '<div class="actions">' + mainHtml;
+    if (icons || moreHtml) {
+      html += '<div class="card-icons">' + icons;
+      if (moreHtml) {
+        html += '<details class="card-more"><summary class="icon-btn" aria-label="More" title="More">'
+             + ICONS.more + '</summary><div class="card-more-menu">' + moreHtml + "</div></details>";
+      }
+      html += "</div>";
+    }
+    if (item.archived) {
+      html += '<div class="actions"><button class="btn" type="button" data-unarchive="' + esc(item.upload_id) + '">Bring it back</button></div>';
+    }
     html += '</div><div class="player" hidden></div>';
     if (item.has_edit && !item.archived) html += publishSection(item);
     html += "</article>";
@@ -3347,6 +3388,7 @@
     var video = box.querySelector("video");
     video.dataset.reviewRef = button.dataset.reviewRef || "";
     trackWatchedCut(video, button.dataset.reviewUpload);
+    markWatched(video, button.dataset.watchedUpload);
     addCutReview(box, video, button.dataset.reviewUpload, button.dataset.reviewRef);
     video.play().catch(function () { /* the controls are there to press */ });
     box.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -3387,6 +3429,36 @@
     } catch (error) {
       toast(error.message, true);
     }
+  }
+
+  /* 1-Dec (QC call): "as soon as I watched it at least once" a video leaves Newly
+     recorded. Watched means the edit really played: 5 seconds of it, or to its end for a
+     shorter one. A tap that only opens the player, or a seek, is not watching. Told to
+     TCE once per video per page; TCE keeps the first time and ignores the rest. */
+  var WATCHED_AFTER_S = 5;
+  function markWatched(video, uid) {
+    if (!uid || !video || state.watchedSent[uid]) return;
+    var played = 0, last = null;
+    function tell() {
+      if (state.watchedSent[uid]) return;
+      state.watchedSent[uid] = true;
+      video.removeEventListener("timeupdate", onTime);
+      video.removeEventListener("ended", tell);
+      api("/production/recordings/" + encodeURIComponent(uid) + "/watched", { method: "POST" })
+        .then(function () { state.libraryStale = true; })
+        .catch(function () { state.watchedSent[uid] = false; });
+    }
+    function onTime() {
+      var now = video.currentTime;
+      // Only time that passed while playing counts, not a jump along the bar.
+      if (last !== null && !video.paused && now > last && now - last < 1.5) played += now - last;
+      last = now;
+      var enough = Math.min(WATCHED_AFTER_S, (video.duration || WATCHED_AFTER_S) * 0.9);
+      if (played >= enough) tell();
+    }
+    video.addEventListener("timeupdate", onTime);
+    video.addEventListener("seeking", function () { last = null; });
+    video.addEventListener("ended", tell);
   }
 
   function trackWatchedCut(video, uid) {
@@ -3645,6 +3717,8 @@
     foot.innerHTML = '<div class="ns-talk"></div><div class="ns-make-row"></div>';
     sheet.video = body.querySelector(".ns-player");
     setNotesVideo(sheet, payload.file_url);
+    // 1-Dec: watching the edit here is watching it too (Newly recorded -> the next step).
+    if (payload.file_url) markWatched(sheet.video, payload.upload_id);
     // The typed note says the second it will be pinned to, as the player moves.
     ["pause", "seeked", "timeupdate"].forEach(function (type) {
       sheet.video.addEventListener(type, function () { if (sheet.typed) paintTypedSecond(sheet); });
@@ -4668,7 +4742,7 @@
     "videos-step", "save-settings", "pub-draft", "pub-post", "pub-schedule", "pub-revise", "pub-copy",
     "save-rules", "archive", "unarchive", "edit-again", "talk-edit", "edit-now",
     "check-again", "release-hold", "settle-hold", "note-reply", "rule-delete",
-    "rename", "rename-save", "add-anyway", "pubtab", "libcount", "topic-more", "title-review", "style-pick",
+    "rename", "rename-save", "add-anyway", "pubtab", "topic-more", "title-review", "style-pick",
     "pictures-toggle", "picture-add", "picture-remove", "retry-view", "backdrop-pick",
     "undo-decision", "send-back", "send-back-confirm", "send-back-cancel", "take-back"
   ];
@@ -4720,13 +4794,8 @@
     if (d.filter !== undefined) { state.topicFilter = d.filter; state.topicLimit = 30; render(); return; }
     if (d.topicMore !== undefined) { state.topicLimit += 30; render(); return; }
     if (d.titleReview !== undefined) { reviewSuggestedTitle(); return; }
-    if (d.libfilter !== undefined) { state.libraryFilter = d.libfilter; state.libraryCount = null; render(); return; }
-    if (d.libcount !== undefined) {
-      // 18-Oct (T-13905): tap a count to see just those videos; tap again to clear.
-      state.libraryCount = state.libraryCount === d.libcount ? null : d.libcount;
-      render();
-      return;
-    }
+    // 1-Dec: a step of the pipeline is a filter too; tapping the lit one goes back to Still to do.
+    if (d.libfilter !== undefined) { state.libraryFilter = d.libfilter; render(); return; }
     if (d.pubtab !== undefined) { pickPubTab(target); return; }
     if (d.wtab !== undefined) { state.workshopTab = d.wtab; render(); return; }
     if (d.decide !== undefined) { decide(d.id, d.decide); return; }

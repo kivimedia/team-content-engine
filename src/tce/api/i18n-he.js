@@ -348,6 +348,24 @@
     "Published": "פורסם",
     "Everything": "הכול",
     "Archived": "בארכיון",
+    // 1-Dec (QC call): the Library's four steps, and the card's icons and more menu.
+    "Newly recorded": "הוקלטו עכשיו",
+    "Pending editing": "מחכים לעריכה",
+    "Pending publishing": "מחכים לפרסום",
+    "Where your videos are": "איפה הסרטונים שלך",
+    "Everything you recorded that you have not watched yet. Watch the edit: if it is fine it moves to Pending publishing.":
+      "כל מה שהקלטת ועוד לא צפית בו. צופים בעריכה: אם היא בסדר, הסרטון עובר למחכים לפרסום.",
+    "Videos you asked to change. When the change is made they move to Pending publishing.":
+      "סרטונים שביקשת לשנות. כשהשינוי מוכן הם עוברים למחכים לפרסום.",
+    "Watched and ready. Post or schedule them. To change one, ask Jennifer and it goes back to Pending editing.":
+      "נצפו ומוכנים. מפרסמים או מתזמנים. כדי לשנות אחד, מבקשים מג'ניפר והוא חוזר למחכים לעריכה.",
+    "None right now": "אין כרגע",
+    "Nothing new to watch.": "אין משהו חדש לצפייה.",
+    "No change is being made.": "אין שינוי בעבודה.",
+    "Nothing is waiting to go out.": "שום דבר לא מחכה לצאת.",
+    "Download the video": "להוריד את הסרטון",
+    "Download the original": "להוריד את המקור",
+    "More": "עוד",
     "Videos a week": "סרטונים בשבוע",
     "Open this week": "לפתוח את השבוע",
     "How your posts read": "איך הפוסטים שלך נשמעים",
