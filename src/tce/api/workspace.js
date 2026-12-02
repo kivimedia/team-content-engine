@@ -520,17 +520,22 @@
     var unfinished = (data.continuing || []).filter(function (c) { return !c.building; });
     var first = ready[0];
     var slot = $("creatorScript");
+    /* 2-Dec (call with Doni), Ziv: "it should tell me, hey, record this now, and it
+       should mention somehow that this is a completion of a task I already did ... am
+       I recording something from scratch or am I continuing something ... the
+       priority is complete stuff". One item, named as finishing or new. */
     if (unfinished.length) {
       var rest = unfinished[0];
-      slot.innerHTML = '<p class="creator-label">Finish this video first</p><h2>' + esc(rest.title) + '</h2>'
-        + (rest.full_retake ? '<p class="creator-resume">Full retake from the top</p>' : "")
+      slot.innerHTML = recordNow(true, rest, unfinished.length - 1, ready.length)
+        + '<h2>' + esc(rest.title) + '</h2>'
         + (rest.continuity_note ? '<p class="creator-resume">Match the original: ' + esc(rest.continuity_note) + '</p>' : "")
         + (rest.repeat_line ? '<p class="creator-resume">Starts again from: "' + esc(rest.repeat_line) + '"</p>' : "")
         + '<a class="creator-primary" href="' + prefix + '/record?continue='
         + encodeURIComponent(rest.continue_upload_id) + '"><span aria-hidden="true"></span>Finish recording</a>';
       if (unfinished.length + ready.length >= 2) addBatchPicker(slot, unfinished, ready);
     } else if (first) {
-      slot.innerHTML = '<p class="creator-label">Next script</p><h2>' + esc(first.title) + '</h2>'
+      slot.innerHTML = recordNow(false, first, 0, ready.length - 1)
+        + '<h2>' + esc(first.title) + '</h2>'
         + '<a class="creator-primary" href="' + prefix + '/record?candidate='
         + encodeURIComponent(first.candidate_id) + '"><span aria-hidden="true"></span>Record this script</a>';
       if (ready.length >= 2) addBatchPicker(slot, [], ready);
@@ -553,6 +558,34 @@
     showDetails();
   }
 
+  /* The head of the Record card: "Record this now", then what kind of job it is, so he
+     knows before he presses whether he is finishing a video or starting one. */
+  function recordNow(finishing, item, moreToFinish, moreNew) {
+    var html = '<p class="record-now">Record this now</p>';
+    if (finishing && item.full_retake) {
+      html += '<p class="task-type task-finish" data-task-type="finish"><b>Finishing a video you started</b>'
+        + '<span>You recorded this one before. This time it is a full retake from the top.</span></p>';
+    } else if (finishing) {
+      var done = [];
+      if (item.recorded_s) done.push("the first " + clock(item.recorded_s));
+      var day = when(item.first_recorded_at);
+      var said = "You already recorded " + (done.length ? done[0] : "the first part")
+        + (day ? " on " + day : "") + ".";
+      var lines = item.lines_total && item.resume_index && item.resume_index < item.lines_total
+        ? " You pick up at line " + (item.resume_index + 1) + " of " + item.lines_total + "." : "";
+      html += '<p class="task-type task-finish" data-task-type="finish"><b>Finishing a video you started</b>'
+        + '<span>' + esc(said + lines) + '</span></p>';
+    } else {
+      html += '<p class="task-type task-new" data-task-type="new"><b>New video, from scratch</b>'
+        + '<span>Nothing recorded for this one yet. You start at the opening.</span></p>';
+    }
+    var after = [];
+    if (moreToFinish > 0) after.push(moreToFinish + " more to finish");
+    if (moreNew > 0) after.push(moreNew + " new " + plural(moreNew, "script"));
+    if (after.length) html += '<p class="record-after">After this: ' + esc(after.join(", then ")) + '.</p>';
+    return html;
+  }
+
   /* 1-Dec (QC call), Ziv: "Instead of start two videos ... This should say start a batch",
      and Angel asked "can it already include the unfinished videos, the batch? So it will
      be as priority" - "yes". Videos to finish come first, ticked; then new scripts. A
@@ -566,7 +599,7 @@
     picker.innerHTML = '<summary>Record a batch</summary><fieldset><legend>Choose videos in filming order</legend>'
       + rows.map(function (row, index) {
         return '<label><input type="checkbox" value="' + index + '"' + (index < 2 ? " checked" : "")
-          + '><span>' + (row.continue ? '<b class="batch-finish">Finish: </b>' : "") + esc(row.title) + '</span></label>';
+          + '><span>' + (row.continue ? '<b class="batch-finish">Finish: </b>' : '<b class="batch-new">New: </b>') + esc(row.title) + '</span></label>';
       }).join("") + '</fieldset><button class="creator-primary" type="button">' + batchLabel(Math.min(2, rows.length))
       + '</button><p role="status"></p>';
     slot.appendChild(picker);

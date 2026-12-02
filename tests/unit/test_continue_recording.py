@@ -358,6 +358,12 @@ async def test_today_lists_videos_to_finish_for_the_record_card(editorial_sessio
             "title": candidate.title,
             "repeat_line": LINES[1],
             "continuity_note": "", "full_retake": False,
+            "recorded_s": upload.duration_s,
+            "first_recorded_at": rows[0]["first_recorded_at"],
+            "resume_index": 2,
+            "lines_total": len(LINES),
             "building": False,
         }
     ]
+    # 2-Dec (T-27128): the day he filmed the first part carries its zone.
+    assert rows[0]["first_recorded_at"].endswith("+00:00")
