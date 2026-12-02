@@ -249,12 +249,14 @@ def test_every_job_type_constant_has_a_decided_lane():
 
 def test_the_named_writers_are_in_the_interactive_lane():
     from tce.editorial import conversation, hook_scripts, packets, script_check
+    from tce.hooks import trend_idea
     from tce.production import autoedit, publishing, qc
     from tce.production import rules as rule_text
     from tce.production.creatorz import reels
 
     for job_type in (
         conversation.JOB_TYPE,
+        trend_idea.JOB_TYPE,
         packets.JOB_TYPE,
         packets.VOICE_PASS_JOB_TYPE,
         packets.MORE_HOOKS_JOB_TYPE,

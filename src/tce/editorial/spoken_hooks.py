@@ -1,0 +1,131 @@
+"""Named spoken hooks: the words of an opening, not its picture (T-26443).
+
+A visual hook (tce.hooks.catalog.HOOKS) is what the viewer SEES in the first
+seconds. A spoken hook is the shape of the first thing he SAYS. The script writer
+gets these by name, so an opening can be written in one of them and say which.
+
+The rule in voice.HOOK_RULE still holds for every opening: plain, no question, no
+tease, never withholding the subject. A named spoken hook is an allowed shape for
+ONE of the openings, not a replacement for the rule, and it must name the solution
+plainly: when the line ends on "this", the very next phrase says what it is.
+
+First one, from a reel Ziv picked on 29-Nov-2026
+(https://www.facebook.com/share/r/1E716eXBGU/): outcome, three pains back to
+back, then the solution. In the reel: "If you want a dog who will quietly sit and
+wait like this, instead of jumping up, getting distracted or demand barking, you
+are going to love this behavior."
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Part:
+    id: str
+    label: str
+    does: str
+
+
+@dataclass(frozen=True)
+class SpokenHook:
+    id: str
+    name: str
+    template: str
+    parts: tuple[Part, ...]
+    example: str  # for his audience: an event business owner
+    source_example: str  # the line from the reel it was taken from
+    source: str
+    rationale_prefix: str  # how an opening written in it says so
+
+    def prompt_entry(self) -> str:
+        steps = "; ".join(f"{p.label}: {p.does}" for p in self.parts)
+        return (
+            f'"{self.name}". Template: {self.template} Parts, in this order: {steps}. '
+            f'Example for an event business owner: "{self.example}"'
+        )
+
+
+OUTCOME_PAIN = SpokenHook(
+    id="outcome-three-pains",
+    name="Outcome and three pains",
+    template=(
+        "If you want [the outcome they want], instead of [pain one], [pain two] or "
+        "[pain three], you are going to love [the solution, named]."
+    ),
+    parts=(
+        Part("outcome", "Outcome", "the result the viewer wants, in their words, said first"),
+        Part(
+            "pains",
+            "Three pains",
+            "three short, concrete things going wrong for them today, back to back in one breath",
+        ),
+        Part(
+            "solution",
+            "The solution",
+            "the thing the video teaches; if the line ends on 'this', the next phrase names it",
+        ),
+    ),
+    example=(
+        "If you want a party where every kid stays busy - instead of chaos at the cake, "
+        "bored older kids, or parents checking the clock - you will love this"
+    ),
+    source_example=(
+        "If you want a dog who will quietly sit and wait like this, instead of jumping up, "
+        "getting distracted or demand barking, you are going to love this behavior"
+    ),
+    source="https://www.facebook.com/share/r/1E716eXBGU/",
+    rationale_prefix="Outcome and three pains: ",
+)
+
+def _shape(id: str, name: str, template: str, steps: tuple[Part, ...], example: str) -> SpokenHook:
+    return SpokenHook(id, name, template, steps, example, "", "", name + ": ")
+
+
+RESULT_MECHANISM = _shape(
+    "result-mechanism", "Result and mechanism", "[Real result] happened because [specific action].",
+    (Part("result", "Result", "state the verified outcome"), Part("mechanism", "Mechanism", "name the action that produced it")),
+    "The line cleared when we opened the second check-in desk.")
+MISTAKE_CORRECTION = _shape(
+    "mistake-correction", "Mistake and correction", "[Specific mistake] causes [visible issue]. [Specific correction].",
+    (Part("mistake", "Mistake", "show the issue"), Part("correction", "Correction", "give the action that fixes it")),
+    "Putting the speaker behind the microphone creates feedback. Move it in front.")
+DIRECT_ANSWER = _shape(
+    "direct-answer", "Direct answer", "[Answer the viewer's exact question]. [Concrete evidence or demonstration].",
+    (Part("answer", "Answer", "state the answer immediately"), Part("proof", "Proof", "show the real reason")),
+    "Use a weighted base outdoors. Watch the unweighted stand move in this breeze.")
+
+SPOKEN_HOOKS: tuple[SpokenHook, ...] = (OUTCOME_PAIN, RESULT_MECHANISM, MISTAKE_CORRECTION, DIRECT_ANSWER)
+BY_ID: dict[str, SpokenHook] = {h.id: h for h in SPOKEN_HOOKS}
+
+
+def prompt_rule() -> str:
+    """The lines the script writer gets, appended under the hook rule."""
+    entries = "\n".join(f"  * {h.prompt_entry()}" for h in SPOKEN_HOOKS)
+    return (
+        "\n- Named spoken hooks: AT MOST ONE opening may use one of these shapes instead of a "
+        "flat statement, when evidence supports every part of that shape "
+        "in it, and never the first (selected) opening: he picks it when he wants it. Use the viewer's own outcome and pains from the idea, never invented ones, "
+        "and if the line ends on \"this\", the very next script phrase names the solution. "
+        "Start that opening's rationale with the hook's name and a colon, like \"" + OUTCOME_PAIN.rationale_prefix.strip() + "\".\n"
+        + entries
+    )
+
+
+CRITIC_RULE = (
+    "\n\nAn opening whose rationale starts with the name of a named spoken hook ("
+    + ", ".join(h.name for h in SPOKEN_HOOKS)
+    + ") is a shape he chose on purpose: judge it using its named parts, with "
+    "concrete evidence for each part, and do "
+    "not mark the script down for it."
+)
+
+
+def named_in(rationale: str | None) -> SpokenHook | None:
+    """The spoken hook an opening says it uses, from its rationale, or None."""
+    text = (rationale or "").strip().lower()
+    for hook in SPOKEN_HOOKS:
+        if text.startswith(hook.rationale_prefix.strip().lower()):
+            return hook
+    return None

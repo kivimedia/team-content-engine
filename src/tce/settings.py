@@ -65,6 +65,11 @@ class Settings(BaseSettings):
     # caps to roughly 16 runs/day. trend_scout fetches gracefully degrade when
     # this is unset or quota-exceeded.
     youtube_api_key: str = ""
+    # When youtube_api_key is unset, the trending video studio reads a key from the
+    # first of these files that holds TCE_YOUTUBE_API_KEY or YOUTUBE_API_KEY (T-25711):
+    # a key of TCE's own pasted in the app, then the owner's Karaoke Madness key (same
+    # owner, same YouTube Data API). Read on each lookup, so no restart is needed.
+    youtube_key_files: str = "/opt/kmbot-secrets/tce-youtube.env,/home/ziv/karaoke-madness/.env"
 
     # S3-compatible storage (GAP-04)
     s3_endpoint: str = ""
@@ -158,6 +163,8 @@ class Settings(BaseSettings):
     # Private evidence / editorial / production routes (see api/private_access.py)
     private_access_key: SecretStr = SecretStr("")
     editor_default_workspace_id: str = ""
+    # The seeded, fictional demo creator pilots the studios before clients opt in.
+    studio_pilot_workspaces: str = "6e9faea3-412b-4839-90e7-77b67f654808"
     # A client's own login (comma list of <editor key>:<workspace uuid>). The proxy
     # injects that key for that client's Basic Auth user; the key is bound to its
     # one workspace and fenced off every other route (api/private_access.py).
@@ -257,12 +264,14 @@ class Settings(BaseSettings):
     # bought is cached and replayed free. The call seat he talks to when he pauses.
     # 9-Nov 21:14 Israel: Ziv approved the paid voice for chapter one (6,655 characters),
     # so 6,700 may be bought in all; reading more waits for his next yes.
+    # 30-Nov (T-19730): the 10-Nov voice samples used 1,237 of it, so chapter one stopped at
+    # paragraph 37 of 44; 7,900 finishes it (1,313 more). Ships only on his money yes.
     book_source_path: str = "/opt/kmbot-files/doni/book/book2-the-other-half.txt"
     book_voice_id: str = "pNInz6obpgDQGcFmaJgB"
     # 10-Nov-2026 (T-19955): the Book's own model; empty reads with elevenlabs_model. Ziv's
     # voice pick (POST /book/voice) overrides both without a release.
     book_tts_model: str = ""
-    book_tts_char_budget: int = 6700
+    book_tts_char_budget: int = 7900
     book_editor_seat: str = "tce"
     # 9-Nov (T-19824): the book editor's own record is the one source of truth (the
     # newest chNN-vM.md per entry, his Approve written back into it). Chapters up to

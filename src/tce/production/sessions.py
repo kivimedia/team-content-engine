@@ -115,7 +115,10 @@ async def create_session(
             .limit(1)
         )
     ).scalar_one_or_none()
+    from tce.hooks import edit_open
+    opening = (edit_open.frozen(continuing) if continuing is not None else None) or edit_open.binding(workspace_id, candidate_id, packet_id)
     if empty_draft is not None:
+        empty_draft.device_meta = {**(empty_draft.device_meta or {}), "studio_opening": opening}
         if continuing is not None:
             _mark_recording(continuing, empty_draft.id)
         return empty_draft
@@ -135,7 +138,7 @@ async def create_session(
         packet_version=packet.version,
         retake_index=int(current) + 1,
         status="draft",
-        device_meta=device_meta or {},
+        device_meta={**(device_meta or {}), "studio_opening": opening},
         continues_upload_id=continuing.id if continuing is not None else None,
     )
     db.add(row)
@@ -191,6 +194,11 @@ async def create_clip(
             select(func.max(RecordingClip.position)).where(RecordingClip.session_id == session_id)
         )
     ).scalar_one_or_none()
+    # The first actual recorded clip seals the version. Later clips, resumes and rebuilds use it.
+    if position is None and recording.continues_upload_id is None:
+        from tce.hooks import edit_open
+        recording.device_meta = {**(recording.device_meta or {}),
+                                 "studio_opening": edit_open.binding(workspace_id, recording.candidate_id, recording.packet_id)}
     clip = RecordingClip(
         workspace_id=workspace_id,
         session_id=session_id,
@@ -624,6 +632,13 @@ async def finalize_session(
             raise RecordingSessionError(
                 "this video was taken back in the Library, so the rest is not joined to it"
             )
+    # 1-Dec (T-26866): a first part whose file is gone from the server (a disk
+    # cleanup on 9 Nov) failed every join, so the new take never reached the
+    # Library. The new take is built on its own and says why; the first part's row
+    # is left as it was.
+    missing_first: RecordingUpload | None = None
+    if first is not None and not Path(first.storage_path).is_file():
+        missing_first, first = first, None
     recording.status = "finalizing"
     # A rebuild never writes over the file the old video row still points at.
     name = "canonical.mp4" if previous is None else f"canonical-{uuid.uuid4().hex[:8]}.mp4"
@@ -635,6 +650,9 @@ async def finalize_session(
     else:
         proof = await assembler(paths, output)
     digest = hashlib.sha256(output.read_bytes()).hexdigest()
+    from tce.hooks import edit_open
+    snapshot = (recording.device_meta or {}).get("studio_opening")
+    edit_open.capture(output, snapshot or edit_open.binding(recording.workspace_id, recording.candidate_id, recording.packet_id))
     upload = RecordingUpload(
         workspace_id=workspace_id,
         candidate_id=recording.candidate_id,
@@ -647,6 +665,11 @@ async def finalize_session(
         status="uploaded",
         status_detail="assembled from selected session clips; source clips retained",
     )
+    if missing_first is not None:
+        upload.status_detail = (
+            f"built on its own: the first part ({missing_first.id}) is no longer on the server, "
+            "so the rest could not be joined to it; source clips retained"
+        )
     if previous is not None:
         previous.status = "superseded"
         previous.status_detail = (

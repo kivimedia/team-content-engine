@@ -130,6 +130,6 @@ def test_the_call_seat_has_her_introduce_herself():
     assert 'say only "Copy"' in video
     assert "one short recap with each displayed time" in video
     assert seat["byContext"]["video"]["speaker"] == "marin"
-    assert "model" not in seat["byContext"]["video"]
+    assert seat["byContext"]["video"]["model"] == "claude-sonnet-5-5"
     for text in (brief, video):
         assert "\u2014" not in text and "\u2013" not in text and "--" not in text

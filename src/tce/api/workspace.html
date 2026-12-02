@@ -26,6 +26,7 @@
 })();
 </script>
 <link rel="stylesheet" href="workspace.css">
+<link rel="stylesheet" href="creator-studio.css">
 <link rel="stylesheet" href="talk-voice.css">
 <link rel="manifest" href="workspace.webmanifest" crossorigin="use-credentials">
 <link rel="apple-touch-icon" href="workspace-icon-192.png">
@@ -77,6 +78,12 @@
   <a href="/library" data-route="library"><span class="glyph" aria-hidden="true">&#9638;</span>Library</a>
   <!-- 9-Nov (T-19730, Ziv): "I will access it through TCE. There will be a book button."
        A page of its own, like Record. The owner's only: hidden for a client login. -->
+  <!-- 27-Nov (T-25908, Ziv): "It need to be accessible by browsing!" The hook studio
+       gets its own tab. The owner's only, like Book: .hooks-entry is hidden for a client. -->
+  <a href="/hooks"   data-route="hooks" class="hooks-entry"><span class="glyph" aria-hidden="true">&#10022;</span>Hooks</a>
+  <!-- 27-Nov (T-26074, Ziv): hooks and trends "need to be easy to get to". Trends gets its own
+       tab: see what the trend is, say yes or no. The owner's only, like Hooks. -->
+  <a href="/trends"  data-route="trends" class="hooks-entry"><span class="glyph" aria-hidden="true">&#9650;</span>Trends</a>
   <a href="/book"    data-route="book" class="book-entry"><span class="glyph" aria-hidden="true">&#9636;</span>Book</a>
 </nav>
 
@@ -129,9 +136,50 @@
 
 <!-- Talk to the editor (1-Oct): the hold-to-talk call for the notes sheet. Only this
      small file loads here; KM BOT's /voice-client.js loads when a sheet opens. -->
+<script>
+/* T-26416 (Ziv, 29-Nov-2026): "All buttons on kmbot and tce must be fully seen and
+   not blocked." The page keeps room under its last button for the fixed bars at the
+   bottom of the screen. This measures their real height, so the room is right when a
+   label wraps or the action bar appears: --nav-room is the tab bar, and
+   --bar-room-bottom everything fixed at the bottom together. Reads only. */
+(function () {
+  var root = document.documentElement, queued = false;
+  function shown(el) {
+    if (el.hidden) return null;
+    var s = getComputedStyle(el);
+    if (s.display === "none" || s.position !== "fixed") return null;
+    var r = el.getBoundingClientRect();
+    return r.height > 0 ? r : null;
+  }
+  function measure() {
+    queued = false;
+    var nav = document.querySelector(".bottom-nav"), r = nav && shown(nav);
+    root.style.setProperty("--nav-room", (r ? Math.ceil(r.height) : 0) + "px");
+    var room = 0, bars = document.querySelectorAll(".bottom-nav, .action-bar");
+    for (var i = 0; i < bars.length; i++) {
+      var b = shown(bars[i]);
+      if (b) room = Math.max(room, window.innerHeight - b.top);
+    }
+    root.style.setProperty("--bar-room-bottom", Math.ceil(room) + "px");
+  }
+  function soon() { if (!queued) { queued = true; requestAnimationFrame(measure); } }
+  measure();
+  window.addEventListener("resize", soon);
+  window.addEventListener("load", soon);
+  var watch = document.querySelectorAll(".bottom-nav, .action-bar");
+  if (window.ResizeObserver) { var ro = new ResizeObserver(soon); for (var i = 0; i < watch.length; i++) ro.observe(watch[i]); }
+  if (window.MutationObserver) {
+    var mo = new MutationObserver(soon);
+    mo.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    for (var j = 0; j < watch.length; j++) mo.observe(watch[j], { attributes: true, attributeFilter: ["hidden", "class", "style"], childList: true });
+  }
+})();
+</script>
 <script src="talk-voice.js"></script>
 <script src="take-reward.js" defer></script>
 <script src="recording-resume.js" defer></script>
+<script src="creator-research.js"></script>
+<script src="creator-studio.js"></script>
 <script src="workspace.js"></script>
 </body>
 </html>

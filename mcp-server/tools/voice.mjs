@@ -447,11 +447,40 @@ export function register(server, call, { reply, failure, shortId }) {
   // call may read them ahead with nobody asking: they must only ever send GETs.
 
   server.tool(
+    'tce_trend_action',
+    'When the creator explicitly asks to research, retry, make or drop one of the trends from tce_week, act on its trend_id. Make needs the current ready idea timestamp and the creator’s confirmation of every listed fact. Report the actual result.',
+    { type:'object', required:['format_id','action'], properties:{
+      format_id:{type:'string'}, action:{type:'string',enum:['research','retry','make','drop']},
+      source_ids:{type:'array',items:{type:'string'}}, idea_at:{type:'string'}, confirmed:{type:'boolean'},
+      lines:{type:'object',additionalProperties:{type:'string'}}
+    }},
+    async ({format_id,action,source_ids,idea_at,confirmed,lines}) => {
+      const base='/hooks/formats/'+encodeURIComponent(format_id);
+      if (action==='drop') {
+        const result=await call('POST',base+'/decide',{choice:'pass'});
+        return result.ok?reply('The trend was dropped.',{format_id}):failure(result,'drop the trend');
+      }
+      if (action==='make') {
+        if (!idea_at) return reply('Read the current ready plan with tce_week first.',{format_id});
+        const result=await call('POST',base+'/make-video',{idea_at,confirmed:confirmed===true,lines:lines||null,source_ids:source_ids||[]});
+        return result.ok?reply('The recording draft is ready.',result.data):failure(result,'create the recording draft');
+      }
+      if (action==='research' && !source_ids?.length) {
+        const chosen=await call('POST',base+'/decide',{choice:'want'});
+        return chosen.ok?reply('The format is on the research list. Read its current status in tce_week.',chosen.data):failure(chosen,'choose the format');
+      }
+      const result=await call('POST',base+'/research/retry',source_ids?{source_ids}:{});
+      return result.ok?reply('The plan is being researched. Check its status in tce_week.',result.data):failure(result,'research the trend');
+    }
+  );
+
+  server.tool(
     'tce_week',
     'This week at a glance: the recording list in order with each script\'s state (or that he '
       + 'filmed it already: never offer to record a filmed one again), and the ideas '
       + 'still waiting for a decision, each with its id (and, for a client with pillars, each one\'s '
-      + 'pillar and how many wait in each pillar). Read-only. Start here when he says "the week"; '
+      + 'pillar and how many wait in each pillar), and the trends he said yes to with TCE\'s idea for each. '
+      + 'Read-only. Start here when he says "the week"; '
       + 'a change to one of them takes the id listed here.',
     { type: 'object', properties: {} },
     async () => {
@@ -503,7 +532,27 @@ export function register(server, call, { reply, failure, shortId }) {
       const reviews = today.data.attention?.pending_reviews || 0;
       if (reviews) lines.push(`${reviews} proposed change${reviews === 1 ? ' is' : 's are'} waiting for a yes or no.`);
       if (today.data.next_action?.label) lines.push(`Next: ${today.data.next_action.label}. ${today.data.next_action.detail || ''}`.trim());
+      // T-26074 (Ziv, 27-Nov): a trend he said yes to on the Trends page comes back on his
+      // next talk with TCE's idea for it. Owner only: a client's key is refused, and the
+      // week reads exactly as before.
+      const trendRead = await call('GET', '/hooks/trend-ideas');
+      const trends = (trendRead.ok ? trendRead.data.trends : []) || [];
+      if (trends.length) {
+        lines.push('Trends he said yes to on the Trends page (bring a ready idea up early in the call):');
+        trends.forEach((t) => {
+          const idea = t.idea || {};
+          if (t.idea_state !== 'ready') {
+            lines.push(`- ${t.trend}: the idea is ${t.idea_state === 'failed' ? 'not worked out yet' : 'still being worked out'}.`);
+            return;
+          }
+          const steps = (idea.steps || []).map((s) => `${s.label}: ${s.line}`).join('; ');
+          const confirm = (idea.confirm || []).length ? ` To confirm with him: ${idea.confirm.join('; ')}.` : '';
+          lines.push(`- ${t.trend}: ${idea.idea} Topic: ${idea.topic}${idea.pillar ? ` (${idea.pillar})` : ''}. `
+            + `Why it fits: ${idea.why} Steps: ${steps}.${confirm} Trend ID: ${t.trend_id}. Ready plan: ${idea.at}.`);
+        });
+      }
       return reply(lines.join('\n'), {
+        trend_ideas: trends,
         week: primary.map((t) => ({ candidate_id: t.candidate_id, title: t.title, rank: t.rank, script_state: t.script_state, packet_id: t.packet_id, filmed: Boolean(t.filmed) })),
         reserve: reserve.map((t) => ({ candidate_id: t.candidate_id, title: t.title, filmed: Boolean(t.filmed) })),
         needs_decision: undecided.map((t) => ({ candidate_id: t.candidate_id, title: t.title, ...(t.lane ? { lane: t.lane, pillar: t.lane_label } : {}) })),
@@ -553,10 +602,12 @@ export function register(server, call, { reply, failure, shortId }) {
           lines.push('The video would make these points:');
           p.points.forEach((x, n) => lines.push(`  ${n + 1}. ${x}`));
         }
+        // 18 Nov: what making it takes was never said (script, length, a hold).
+        if (p.takes) lines.push(`What it takes: ${p.takes}`);
         if (p.missing?.length) lines.push(`Still missing: ${p.missing.join(', ')}.`);
         if (!p.ready) lines.push('Not ready to decide yet: say what is missing before asking him to decide.');
         else if (!t.decision && !t.in_this_week && !isAway(t)) {
-          lines.push('Ready to decide: read him why now, what the source said and the takeaway before asking.');
+          lines.push('Ready to decide: read him why now, what the source said, the takeaway and what it takes before asking.');
         }
       } else if (b.takeaway) {
         lines.push(`Takeaway: ${b.takeaway}`);

@@ -42,8 +42,10 @@ body {
   background: var(--paper);
   /* The bottom nav is fixed, so the page owns the space under the last card.
      Padding here rather than a spacer div keeps scroll restoration honest. */
-  padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 18px);
+  padding-bottom: max(calc(var(--nav-h) + env(safe-area-inset-bottom) + 18px), calc(var(--bar-room-bottom, 0px) + 18px));
 }
+/* T-26416: keyboard focus and scrollIntoView stop short of the bars too. */
+html { scroll-padding-bottom: calc(var(--bar-room-bottom, 0px) + 12px); }
 
 button, input, textarea, select { font: inherit; color: var(--ink); }
 button { cursor: pointer; }
@@ -90,6 +92,15 @@ textarea:focus-visible, select:focus-visible, [tabindex]:focus-visible {
 main { width: min(100%, 860px); margin: 0 auto; }
 .page { padding: 16px 16px 20px; }
 .page-head { margin: 0 0 12px; }
+.studio-film video { display: block; margin: .5rem 0; max-width: 100%; width: auto; max-height: 320px; background: var(--ink); }
+.studio-picker {
+  display: block; width: fit-content; max-width: 100%; min-height: 44px;
+  padding: 6px 10px; margin: 3px 0; color: var(--ink); background: var(--white);
+  border: 1px solid var(--line); border-radius: 10px; font-weight: 600;
+}
+[data-hook-card], [data-trend-card] { scroll-margin-top: calc(76px + env(safe-area-inset-top)); }
+[data-hook-card]:focus-visible, [data-trend-card]:focus-visible { outline: 2px solid currentColor; }
+
 .kicker { color: var(--moss); font-weight: 800; margin: 0 0 4px; font-size: .86rem; }
 /* The topbar already names the page, so on a phone this is the second time he
    reads the word "Topics". It stays (it is the anchor when he scrolls back up)
@@ -247,6 +258,38 @@ main { width: min(100%, 860px); margin: 0 auto; }
 .order-controls { display: flex; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
 .order-controls .btn { min-width: 46px; padding: 0 12px; font-size: .9rem; }
 
+/* 30-Nov (T-26676), Ziv: "a bunch of pills and buttons that all look the same".
+   A week card has ONE main button, the next step for that topic, and a quiet
+   "More" fold for every other action (moves, spare, take out, open). */
+.week-actions { align-items: flex-start; }
+.week-actions > .btn { flex: 1 1 auto; }
+.more-actions { flex: 0 0 auto; }
+.more-actions[open] { flex: 1 1 100%; }
+.more-actions > summary {
+  list-style: none; display: inline-flex; align-items: center; gap: 6px;
+  min-height: 46px; padding: 6px 16px; cursor: pointer;
+  border-radius: 10px; color: var(--body); font-weight: 800;
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.more-actions > summary::-webkit-details-marker { display: none; }
+.more-actions > summary::after { content: "\25BE"; text-decoration: none; }
+.more-actions[open] > summary::after { content: "\25B4"; }
+.more-list {
+  display: grid; grid-template-columns: 1fr; gap: 8px; margin-top: 6px;
+  padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper);
+}
+.more-list .btn { display: flex; width: 100%; justify-content: flex-start; font-weight: 700; }
+
+/* Tags on a week card are facts about the topic, not things to press: plain
+   words, no pill outline, so they never look like the filter chips above. */
+.week-card .tag {
+  margin: 8px 14px 0 0; padding: 0; border: 0; border-radius: 0; background: none;
+  font-size: .88rem; font-weight: 700; color: var(--body);
+}
+.week-card .tag::before { content: "\2022"; margin-right: 6px; color: var(--helper); }
+.week-card .tag.is-ready { color: var(--moss); }
+.week-card .tag.is-ready::before { content: "\2713"; color: var(--moss); }
+
 /* ------------------------------------------------------------- brief blocks */
 
 .block {
@@ -355,7 +398,8 @@ main { width: min(100%, 860px); margin: 0 auto; }
    wider half and sits left, under the thumb. */
 .action-bar {
   position: fixed; left: 0; right: 0; z-index: 25;
-  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom));
+  /* T-26416: sits on the nav's measured top, so a taller nav never hides it. */
+  bottom: var(--nav-room, calc(var(--nav-h) + env(safe-area-inset-bottom)));
   display: flex; gap: 0;
   border-top: 2px solid var(--ink);
   box-shadow: 0 -4px 14px rgba(16, 33, 59, .18);
@@ -398,7 +442,7 @@ main { width: min(100%, 860px); margin: 0 auto; }
 .voice-meta { display: block; color: var(--helper); font-size: .84rem; font-weight: 700; }
 .voice-state { font-weight: 700; color: var(--helper); }
 .voice-btn { flex: 0 0 auto; min-height: 44px; min-width: 76px; }
-body.has-talk { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 74px); }
+body.has-talk { padding-bottom: max(calc(var(--nav-h) + env(safe-area-inset-bottom) + 74px), calc(var(--bar-room-bottom, 0px) + 18px)); }
 
 /* The conversation is a full-height sheet with one obvious close. It never
    closes on an outside tap: there is a half-typed instruction inside it. */
@@ -506,7 +550,7 @@ body.notes-open { overflow: hidden; }
 
 .toast {
   position: fixed; left: 50%; transform: translateX(-50%); z-index: 60;
-  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 76px);
+  bottom: max(calc(var(--nav-h) + env(safe-area-inset-bottom) + 76px), calc(var(--bar-room-bottom, 0px) + 8px));
   max-width: min(92vw, 520px); padding: 12px 16px;
   /* 23-Nov: the width its sentence needs, up to the max, wrapping inside it. Shrink to
      fit alone stopped at the half of the screen right of left: 50%, so a long sentence
@@ -664,6 +708,8 @@ input,textarea,select { font-size:max(16px,1rem); }
 .creator-primary:hover { background: #8c1725; }
 .creator-primary>span { width: 13px; height: 13px; border-radius: 50%; background: white; }
 .creator-empty { margin: 0 0 14px; color: var(--body); }
+.creator-resume { margin: -4px 0 12px; color: var(--helper); }
+.batch-finish { color: #8c1725; font-weight: 700; }
 .batch-picker { margin-top: 8px; }
 .batch-picker summary { cursor: pointer; padding: 12px 0; color: var(--lake); font-weight: 700; }
 .batch-picker fieldset { margin: 4px 0 14px; border: 1px solid var(--line); border-radius: 8px; }
@@ -691,14 +737,57 @@ input,textarea,select { font-size:max(16px,1rem); }
 
 /* ---------------------------------------------------------------- hook library (26-Nov, T-25210) */
 .hooks-tally { margin: 0 0 12px; color: var(--body); font-weight: 600; }
+/* T-25711: the trending video studio */
+.hook-trending { margin: 16px 0 0; padding: 14px; }
+.hook-waiting { margin: 16px 0 0; padding: 14px; }
+.hook-waiting h2 { margin: 0 0 6px; font-size: 1.15rem; }
+.hook-waiting-lede { margin: 0 0 10px; color: var(--ink); line-height: 1.45; font-size: 1rem; }
+.hook-waiting-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.hook-waiting-list li { padding-block-start: 12px; border-block-start: 1px solid var(--line); }
+.hook-waiting-list li:first-child { padding-block-start: 0; border-block-start: 0; }
+.hook-waiting-list h3 { margin: 0; font-size: 1.05rem; }
+.hook-needs { margin: 0; color: var(--body); line-height: 1.45; }
+.hook-trending h2 { margin: 0 0 6px; font-size: 1.15rem; }
+.hook-trending-lede, .hook-trending-said, .hook-trending-note { margin: 0 0 10px; color: var(--ink); line-height: 1.45; font-size: 1rem; }
+.hook-trending-list { margin: 0 0 10px; padding-inline-start: 22px; display: grid; gap: 12px; }
+.hook-trend { display: grid; gap: 4px; justify-items: start; font-size: 1rem; line-height: 1.4; }
+.hook-trend a { color: var(--ink); font-weight: 700; overflow-wrap: anywhere; }
+.hook-trend-meta, .hook-trend-on { color: var(--body); font-size: 1rem; }
+.hook-trend-on { font-weight: 700; }
+/* T-26418: the trending video itself, a small tile beside its title and numbers; a tap
+   plays it in place across the row, at the Trends page's size. */
+.hook-trend:has(.trend-play), .hook-trend:has(.trend-video) { grid-template-columns: 96px minmax(0, 1fr);
+  column-gap: 12px; align-items: start; }
+.hook-trend:has(.trend-play) > :not(.trend-play), .hook-trend:has(.trend-video) > :not(.trend-video) { grid-column: 2; }
+.hook-trend .trend-play { grid-column: 1; grid-row: 1 / span 3; width: 96px; margin: 0; }
+.hook-trend .trend-play-badge { bottom: 6px; padding: 3px 10px; }
+.hook-trend .trend-video { grid-column: 1 / -1; grid-row: 1; width: 100%; max-width: 250px; margin: 0 0 4px; }
+.hook-trend:has(.trend-video) > :not(.trend-video) { grid-column: 1 / -1; }
+.hook-proposals-title { margin: 12px 0 6px; font-size: 1.05rem; }
+.hook-proposals { margin: 0; padding-inline-start: 20px; font-size: 1rem; line-height: 1.45; color: var(--ink); }
+/* T-25711: his color for the edit */
+.hook-style { margin: 0 0 14px; padding: 14px; }
+.hook-style h2 { margin: 0 0 6px; font-size: 1.15rem; }
+.hook-style-now { margin: 0 0 10px; color: var(--ink); line-height: 1.45; font-size: 1rem; }
+.hook-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.hook-swatch { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border: 2px solid var(--line, #c9cfd8); border-radius: 22px; background: transparent; color: var(--ink); font-weight: 700; font-size: 1rem; }
+.hook-swatch.is-on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.hook-swatch-dot { width: 20px; height: 20px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, 0.35); flex: 0 0 auto; }
 .hook-grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
 @media (min-width: 720px) { .hook-grid { grid-template-columns: 1fr 1fr; } }
-@media (min-width: 1080px) { .hook-grid { grid-template-columns: 1fr 1fr 1fr; } }
+/* 30-Nov (team call): no third column. The page is at most 860px wide, so three cards left each
+   title a 41px box beside the 44px star and every title ran under it on a computer. */
 .hook-card { display: grid; grid-template-columns: minmax(118px, 36%) 1fr; align-items: start; gap: 0;
   padding: 0; overflow: hidden; }
 @media (min-width: 720px) { .hook-card { grid-template-columns: minmax(140px, 42%) 1fr; } }
 .hook-card.is-picked { border-color: var(--moss); box-shadow: 0 0 0 2px var(--moss) inset; }
 .hook-preview { display: block; width: 100%; aspect-ratio: 9 / 16; object-fit: cover; background: var(--ink); }
+/* T-25911: the moving example on the left. The badge shows only when the phone refused to start it. */
+.hook-clip { position: relative; cursor: pointer; }
+.hook-clip-play { display: none; position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%);
+  white-space: nowrap; padding: 6px 10px; border-radius: 999px; background: rgba(15, 23, 42, .86);
+  color: #ffffff; font-size: 1rem; font-weight: 800; pointer-events: none; }
+.hook-clip.is-still .hook-clip-play { display: block; }
 .hook-body { padding: 10px 12px 12px; min-width: 0; }
 .hook-body .actions .btn { width: 100%; }
 .hook-body .card-title-row { justify-content: space-between; align-items: flex-start; gap: 10px; }
@@ -709,9 +798,127 @@ input,textarea,select { font-size:max(16px,1rem); }
 .hook-what { margin: 6px 0 4px; color: var(--ink); line-height: 1.45; font-size: 1rem; }
 .hook-record { margin: 6px 0 8px; color: var(--body); line-height: 1.45; }
 .hook-placed { margin: 6px 0 8px; color: var(--body); line-height: 1.45; }
+.hook-script { margin: 6px 0 8px; color: var(--body); line-height: 1.45; }
 .hook-move { display: flex; flex-direction: column; gap: 4px; margin: 0 0 8px; color: var(--body); }
+.hook-move { min-width: 0; }
+/* T-26008: a select sizes to its longest option (a long video title), so it fills its box instead */
 .hook-move select { min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: var(--white);
-  padding: 6px 10px; max-width: 100%; }
+  padding: 6px 10px; width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; text-overflow: ellipsis; }
 .hook-on { margin: 4px 0 6px; color: var(--moss); font-weight: 600; }
+/* T-25834: trend formats, above the visual openings */
+.trend-formats { margin: 0 0 18px; }
+.trend-formats > h2, .hook-grid-title { margin: 0 0 6px; font-size: 1.2rem; }
+.hook-grid-title { margin-top: 4px; }
+.format-card { padding: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.format-card > * { min-width: 0; }
+.format-card.is-picked { border-color: var(--moss); box-shadow: 0 0 0 2px var(--moss) inset; }
+.format-top { display: grid; grid-template-columns: minmax(110px, 34%) 1fr; gap: 12px; align-items: start; }
+@media (min-width: 720px) { .format-top { grid-template-columns: 170px 1fr; gap: 16px; } }
+.format-about { min-width: 0; }
+.format-about .card-title-row { justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.format-about h3 { margin: 0; flex: 1 1 100%; }
+.format-what { margin: 6px 0 6px; color: var(--ink); line-height: 1.45; font-size: 1rem; }
+.format-line { margin: 4px 0; color: var(--body); line-height: 1.45; font-size: 1rem; }
+.format-line strong { color: var(--ink); }
+.format-example { position: relative; aspect-ratio: 9 / 16; border-radius: 12px; overflow: hidden; background: #f7fafc; }
+.format-example img { display: block; width: 100%; height: 100%; background: #f7fafc; }
+.format-example-word { position: absolute; left: 0; right: 0; top: 63%; text-align: center; font-weight: 900;
+  font-size: clamp(1rem, 5.4vw, 1.6rem); letter-spacing: .02em; color: #ffffff; -webkit-text-stroke: 1px var(--ink);
+  text-shadow: 0 2px 0 var(--ink), 0 0 6px rgba(16, 33, 59, .55); opacity: 0;
+  animation: format-word 6s calc(var(--i) * 2s) infinite; }
+@media (min-width: 720px) { .format-example-word { font-size: 1.6rem; } }
+.format-example-word.is-last { color: var(--lake); -webkit-text-stroke: 1px #ffffff; text-shadow: 0 2px 0 #ffffff, 0 0 6px rgba(255, 255, 255, .7); }
+.format-example-label { position: absolute; left: 8px; bottom: 8px; padding: 2px 8px; border-radius: 8px;
+  background: var(--ink); color: #ffffff; font-size: .8rem; font-weight: 800; }
+@keyframes format-word { 0% { opacity: 0; transform: scale(.7); } 4% { opacity: 1; transform: scale(1.08); }
+  8% { transform: scale(1); } 30% { opacity: 1; } 33%, 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .format-example-word { animation: none; opacity: 1; position: static; display: block; margin-top: 2px; }
+  .format-example { display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: 8px; }
+  .format-example img { position: absolute; inset: 0; }
+}
+.format-steps-box summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--lake);
+  font-weight: 800; font-size: 1rem; }
+.format-steps { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+@media (min-width: 720px) { .format-steps { grid-template-columns: 1fr 1fr; } }
+.format-step { display: grid; grid-template-columns: 64px 1fr; gap: 10px; align-items: start; }
+.format-step img { width: 64px; aspect-ratio: 9 / 16; border-radius: 8px; background: #f7fafc; }
+.format-step strong, .format-step span { display: block; line-height: 1.4; }
+.format-step strong { color: var(--ink); }
+.format-step span { color: var(--body); font-size: 1rem; }
+.format-step .format-step-screen { margin-top: 2px; color: var(--moss); font-weight: 700; }
+.format-script { border-top: 1px solid var(--line); padding-top: 10px; }
+.format-script h4, .format-examples h4 { margin: 0 0 6px; font-size: 1.05rem; color: var(--ink); }
+.format-script-said { margin: 0 0 8px; color: var(--ink); line-height: 1.45; font-size: 1rem; }
+.format-script-lines { margin: 0 0 8px; padding: 0; list-style: none; display: grid; gap: 8px; }
+.format-script-lines label { display: block; margin: 0 0 4px; color: var(--ink); font-weight: 800; }
+.format-script-lines textarea { width: 100%; box-sizing: border-box; min-height: 64px; padding: 8px 10px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--white); color: var(--ink); font: inherit; font-size: 1rem; line-height: 1.4; resize: vertical; }
+.format-card .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.format-examples { border-top: 1px solid var(--line); padding-top: 10px; }
 .week-hooks { margin: 0 0 14px; }
 .week-hooks:empty { display: none; }
+
+/* T-26074: the Trends page. A trend card is a real example, one sentence, two buttons. */
+.trends-pointer { margin: 0 0 16px; color: var(--ink); font-size: 1rem; line-height: 1.45; }
+.big-ideas { padding: 14px; margin: 0 0 16px; }
+.big-ideas h2 { margin: 0 0 6px; font-size: 1.15rem; }
+.big-ideas-list { margin: 0; padding: 0 0 0 18px; display: grid; gap: 6px; }
+.big-ideas-list strong { color: var(--ink); }
+.big-ideas-list span, .big-ideas-empty { color: var(--body); line-height: 1.45; }
+.big-ideas-empty { margin: 0; }
+.trend-card { padding: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 0 0 16px; }
+.trend-card > * { min-width: 0; }
+.trend-card.is-wanted { border-color: var(--moss); box-shadow: 0 0 0 2px var(--moss) inset; }
+/* Phone: the clip beside the name and its one sentence, the rest under both, so the two
+   buttons are on the first screen. Desktop: the clip on the left, everything else beside it. */
+.trend-top { display: grid; grid-template-columns: 44% minmax(0, 1fr); grid-template-areas: "ex head" "about about";
+  gap: 10px 12px; align-items: start; }
+.trend-example { grid-area: ex; }
+.trend-head { grid-area: head; min-width: 0; }
+.trend-about { grid-area: about; min-width: 0; }
+@media (min-width: 720px) {
+  .trend-top { grid-template-columns: 250px minmax(0, 1fr); grid-template-rows: auto 1fr; grid-template-areas: "ex head" "ex about"; gap: 6px 18px; }
+  .trend-about { align-self: start; }
+}
+.trend-example { margin: 0; }
+.trend-play, .trend-video { position: relative; display: block; width: 100%; max-width: 250px; margin: 0 auto;
+  aspect-ratio: 9 / 16; border: 0; border-radius: 12px; overflow: hidden; background: #0f1b2b; padding: 0; cursor: pointer; }
+/* YouTube's three stills play in turn, like a short moving picture, until he taps. */
+.trend-play img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+  opacity: 0; animation: trend-frames 4.5s calc(var(--i) * 1.5s) infinite; }
+.trend-play img:first-child { opacity: 1; }
+@keyframes trend-frames { 0% { opacity: 0; } 6% { opacity: 1; } 33% { opacity: 1; } 40% { opacity: 0; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .trend-play img { animation: none; } .trend-play img:not(:first-child) { display: none; } }
+.trend-play-badge { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); padding: 6px 14px;
+  border-radius: 999px; background: rgba(15, 27, 43, .88); color: #ffffff; font-weight: 800; font-size: 1rem; white-space: nowrap; }
+.trend-example figcaption { max-width: 250px; margin: 8px auto 0; display: flex; flex-direction: column; gap: 2px;
+  color: var(--body); font-size: 1rem; line-height: 1.4; }
+.trend-example figcaption a { color: var(--lake); font-weight: 700; }
+.trend-head h2 { margin: 0 0 6px; font-size: 1.25rem; color: var(--ink); }
+.trend-what { margin: 0 0 8px; color: var(--ink); font-size: 1.05rem; line-height: 1.45; }
+.trend-line { margin: 4px 0; color: var(--body); font-size: 1rem; line-height: 1.45; }
+.trend-line strong { color: var(--ink); }
+.trend-decide { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.trend-decide .btn { flex: 1 1 140px; }
+.trend-what { overflow-wrap: anywhere; }
+.trend-decide .btn { min-height: 48px; }
+.trend-said { margin: 0; color: var(--ink); font-size: 1rem; }
+.trend-more { margin: 0; color: var(--body); font-size: 1rem; line-height: 1.45; }
+.trend-more a { color: var(--lake); }
+
+/* T-26074: a video's own visual hook, in its topic page. */
+.room-hook { margin: 18px 0 0; }
+.room-hook h2 { margin: 0 0 6px; }
+.room-hook-on { margin: 0 0 6px; color: var(--ink); font-size: 1rem; line-height: 1.45; }
+.room-hook-list { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 8px; }
+.room-hook-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--white); }
+.room-hook-item > div { min-width: 0; }
+.room-hook-item strong, .room-hook-item span { display: block; line-height: 1.4; }
+.room-hook-item strong { color: var(--ink); }
+.room-hook-item > div span { color: var(--body); font-size: 1rem; }
+.room-hook-item .btn { flex: 0 0 auto; min-height: 44px; }
+/* Nothing under 15px on these two new surfaces (the shared hint and tag sizes are smaller). */
+.room-hook .section-hint, .room-hook .tag, .trend-card .tag { font-size: 1rem; }
+.room-hook .tag, .trend-card .tag { margin-top: 0; }

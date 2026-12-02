@@ -171,6 +171,7 @@ def test_the_voice_family_registers_every_tool():
     assert out["names"] == sorted(
         [
             "tce_week",
+            "tce_trend_action",
             "tce_topic",
             "tce_edit",
             "tce_decide",
@@ -301,6 +302,36 @@ def test_the_week_says_the_order_the_script_states_and_what_needs_deciding():
     assert "2. Second topic - no script yet" in text
     assert "2 ideas need a decision" in text and "- Undecided A (id 33333333)" in text
     assert "Next: Start recording." in text
+
+
+def test_the_week_brings_up_a_trend_he_said_yes_to_with_tces_idea():
+    """T-26074 (Ziv, 27-Nov): "The next time I talk with TCE, it tells me ... I noticed you
+    wanted to do this trend, so after research, I came up with an idea about how we would
+    do it." The week read carries each yes and, when ready, the idea to say and confirm."""
+    week = {"ok": True, "status": 200, "data": {"week": {"primary": [], "reserve": []},
+                                                "attention": {"waiting": 0, "pending_reviews": 0}}}
+    trends = {"ok": True, "status": 200, "data": {"trends": [
+        {"trend": "Good, better, best", "trend_id": "good-better-best", "idea_state": "ready",
+         "idea": {"state": "ready", "pillar": "Coaching", "topic": "How to price a package",
+                  "why": "Three prices fit three steps.", "idea": "Three ways to price a package.",
+                  "steps": [{"step": "good", "label": "Good", "line": "An hourly rate."}],
+                  "confirm": ["That you moved to a monthly plan"]}},
+        {"trend": "Another trend", "trend_id": "another", "idea_state": "writing"},
+    ]}}
+    out = run({"steps": [step("tce_week")], "responses": {
+        "GET /editorial/today": week, "GET /editorial/topics": {"ok": True, "status": 200, "data": {"topics": []}},
+        "GET /hooks/trend-ideas": trends,
+    }})
+    text = out["texts"][0]
+    assert "Trends he said yes to on the Trends page" in text
+    assert "- Good, better, best: Three ways to price a package. Topic: How to price a package (Coaching)." in text
+    assert "Steps: Good: An hourly rate." in text and "To confirm with him: That you moved to a monthly plan." in text
+    assert "- Another trend: the idea is still being worked out." in text
+    # a client's key is refused there: the week reads exactly as before
+    out = run({"steps": [step("tce_week")], "responses": {
+        "GET /editorial/today": week, "GET /editorial/topics": {"ok": True, "status": 200, "data": {"topics": []}},
+    }})
+    assert "Trends he said yes to" not in out["texts"][0]
 
 
 def test_the_week_counts_the_waiting_ideas_per_pillar_for_a_lane_client():
@@ -3459,10 +3490,10 @@ def test_the_installer_syncs_tools_and_contexts_and_keeps_what_only_the_box_has(
         "added ['video']" in proc.stdout
         and "kept as they are on this box ['legacy']" in proc.stdout
     )
-    # 3-Oct: the repo seat also has tce_video_check and tce_video_rules (Jennifer's check
-    # and her rules), since 15-Oct tce_video_plan and since 18-Oct tce_video_settle_hold; the box seat this test builds
-    # carries every tool but the video five (so 22 of 27).
-    assert "tools 22 -> 27" in proc.stdout
+    before_count = len(box["seats"][1]["allowedTools"])
+    after_count = len(tce["allowedTools"])
+    assert after_count - before_count == len(VIDEO_TOOLS)
+    assert f"tools {before_count} -> {after_count}" in proc.stdout
 
     # Run again on what it wrote: nothing to do, and nothing written.
     again, second = _install(tmp_path, after, name="second.json")
@@ -3670,12 +3701,21 @@ def test_a_client_seat_on_the_box_gets_its_tools_and_contexts_and_keeps_its_logi
     assert "[voice-seat tce-connie] tools 1 -> " in proc.stdout
 
 
-def test_connies_seat_has_every_tool_the_owners_has_in_her_words():
+STUDIO_ACTION = "mcp__tce__tce_trend_action"
+
+
+def test_only_the_owner_seat_grants_the_studio_action():
+    for path in SEAT_FILE.parent.glob("tce*.json"):
+        tools = json.loads(path.read_text(encoding="utf-8"))["allowedTools"]
+        assert (STUDIO_ACTION in tools) == (path == SEAT_FILE), path.name
+
+
+def test_connies_seat_has_the_shared_tools_in_her_words():
     """Every Talk feature works for her (Ziv, 29-Oct): the same tools as the tce seat, and
     nothing in her seat speaks of a "he" or of Ziv."""
     owner = json.loads(SEAT_FILE.read_text(encoding="utf-8"))
     connie = json.loads(CLIENT_SEAT_FILE.read_text(encoding="utf-8"))
-    assert connie["allowedTools"] == owner["allowedTools"]
+    assert connie["allowedTools"] == [t for t in owner["allowedTools"] if t != STUDIO_ACTION]
     assert set(connie["contexts"]) == set(owner["contexts"]) and "week" in connie["contexts"]
     assert all(len(text) <= 2000 for text in connie["contexts"].values())
     he = re.compile(r"\b(he|his|him|Ziv)\b")
@@ -3690,12 +3730,12 @@ CLIENT_SEATS = {"tce-connie": "Connie", "tce-matan": "Matan", "tce-brant": "Bran
 
 
 @pytest.mark.parametrize(("seat_id", "person"), sorted(CLIENT_SEATS.items()))
-def test_every_client_seat_has_the_owners_tools_and_its_own_brief(seat_id, person):
+def test_every_client_seat_has_shared_tools_and_its_own_brief(seat_id, person):
     """Ziv, 29-Oct: "everyone that got TCE from me need the talk to feature". Each client
-    login's seat holds every tool the owner's does, and its brief is about that person."""
+    login's seat holds the shared tools, and its brief is about that person."""
     owner = json.loads(SEAT_FILE.read_text(encoding="utf-8"))
     seat = json.loads(SEAT_FILE.with_name(f"{seat_id}.json").read_text(encoding="utf-8"))
-    assert seat["allowedTools"] == owner["allowedTools"]
+    assert seat["allowedTools"] == [t for t in owner["allowedTools"] if t != STUDIO_ACTION]
     assert set(seat["contexts"]) == set(owner["contexts"])
     assert all(len(text) <= 2000 for text in seat["contexts"].values())
     brief = SEAT_FILE.with_name(f"{seat_id}-brief.md").read_text(encoding="utf-8")
@@ -3737,7 +3777,8 @@ def test_the_installers_last_check_is_km_bots_own_module(tmp_path):
 
     ok, refused, missing = verdict(good), verdict(bad), verdict(tmp_path / "nope.json")
     assert ok.returncode == 0, ok.stdout + ok.stderr
-    assert "23 tools" in ok.stdout and "video" in ok.stdout
+    expected_count = len(json.loads(SEAT_FILE.read_text(encoding="utf-8"))["allowedTools"])
+    assert f"{expected_count} tools" in ok.stdout and "video" in ok.stdout
     assert refused.returncode == 2 and "would leave out the tce seat" in refused.stdout
     assert missing.returncode == 2, "a file it cannot read never goes live"
 

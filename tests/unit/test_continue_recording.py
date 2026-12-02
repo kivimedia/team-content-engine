@@ -178,6 +178,9 @@ async def test_the_rest_is_recorded_and_joined_into_one_video(editorial_session,
     assert nxt["key"] == "continue_recording"
     assert nxt["href"] == f"/record?continue={upload.id}"
 
+    first_file = tmp_path / "first.mp4"
+    first_file.write_bytes(b"first part")
+    upload.storage_path = str(first_file)
     rest = await sessions.create_session(db, ws, candidate.id, packet.id, continues_upload_id=upload.id)
     again = await sessions.create_session(db, ws, candidate.id, packet.id, continues_upload_id=upload.id)
     assert again.id == rest.id
@@ -280,3 +283,51 @@ async def test_a_take_set_for_a_video_taken_back_is_not_joined(editorial_session
     with pytest.raises(sessions.RecordingSessionError, match="taken back"):
         await sessions.finalize_session(db, ws, rest.id, [clip.id], tmp_path, assembler=joined)
     assert upload.status == "edited"
+
+
+async def test_a_first_part_gone_from_the_server_builds_the_rest_on_its_own(editorial_session, tmp_path):
+    """1-Dec (T-26866): the 1 Nov first part was cleared off the disk on 9 Nov, so the
+    join failed and his new walking take never reached the Library. The new take is
+    built on its own and the video says why; the first part is left as it was."""
+    db, ws = editorial_session, uuid.uuid4()
+    candidate, packet, upload = await seed(db, ws, heard=LINES[:2])
+    upload.storage_path = str(tmp_path / "gone" / "canonical.mp4")
+    await continuation.send_back(db, ws, upload.id)
+    rest = await sessions.create_session(db, ws, candidate.id, packet.id, continues_upload_id=upload.id)
+    clip = await _ready_clip(db, ws, rest, tmp_path, 30.0)
+    seen: list = []
+
+    async def built(paths, output):
+        seen.extend(paths)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(b"alone")
+        return {"duration_s": 30.0}
+
+    finished, video = await sessions.finalize_session(db, ws, rest.id, [clip.id], tmp_path, assembler=built)
+    await db.commit()
+
+    assert [str(p) for p in seen] == [clip.assembled_path], "only the new take, no missing first part"
+    assert finished.status != "recording"
+    assert finished.timeline_map[0]["timeline_start_s"] == 0.0
+    assert "first part" in (video.status_detail or "") and "no longer on the server" in video.status_detail
+    assert upload.status == "edited", "the first part's row is left as it was"
+    assert video.continuation is None or video.continuation.get("state") != "joined_result"
+
+
+async def test_today_lists_videos_to_finish_for_the_record_card(editorial_session):
+    # 1-Dec (QC call): the owner's Record card and batch put videos to finish first.
+    db, ws = editorial_session, uuid.uuid4()
+    candidate, _packet, upload = await seed(db, ws, heard=LINES[:2])
+    await continuation.send_back(db, ws, upload.id)
+    await db.commit()
+
+    rows = today._continuing_rows(await continuation.waiting_list(db, ws))
+    assert rows == [
+        {
+            "continue_upload_id": str(upload.id),
+            "candidate_id": str(candidate.id),
+            "title": candidate.title,
+            "repeat_line": LINES[1],
+            "building": False,
+        }
+    ]

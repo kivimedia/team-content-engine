@@ -134,11 +134,36 @@ def test_personal_ideas_remain_in_all_with_honest_label(monkeypatch):
 def test_status_is_separate_from_category(monkeypatch):
     owner(monkeypatch)
     idea = cand([COMMIT])
-    assert _matches("all", idea, SimpleNamespace(decision="later"))
-    assert _matches("builds", idea, SimpleNamespace(decision="later"))
-    assert _matches("builds", idea, SimpleNamespace(decision="away"))
-    assert _matches("builds", idea, SimpleNamespace(decision="this_week"))
+    # Where an idea began is still its own fact: an undecided build idea, or one
+    # he wants to think about, shows under From my builds whatever it is about.
+    assert _matches("builds", idea, None)
+    assert _matches("builds", idea, SimpleNamespace(decision="discuss"))
+    assert not _matches("calls", idea, SimpleNamespace(decision="discuss"))
     assert not _matches("best", idea, SimpleNamespace(decision="later"))
+
+
+def test_a_sorted_topic_leaves_all_ideas_and_the_source_tabs(monkeypatch):
+    """30-Nov (T-26676), Ziv: a topic he marks Good is decided and should leave
+    the Topics view; the Topics page exists to sort ideas into types. Bad and
+    Needs AI work are sorted too and live in their own tabs."""
+    owner(monkeypatch)
+    for kinds, tab in (([COMMIT], "builds"), ([CALL], "calls"), ([NEWS], "news")):
+        idea = cand(kinds)
+        assert _matches("all", idea, None)
+        assert _matches(tab, idea, None)
+        for decided in ("this_week", "away", "improve", "later"):
+            mark = SimpleNamespace(decision=decided)
+            assert not _matches("all", idea, mark), (tab, decided)
+            assert not _matches(tab, idea, mark), (tab, decided)
+        # Each sorted topic is still found in the tab for its sort.
+        assert _matches("away", idea, SimpleNamespace(decision="away"))
+        assert _matches("improve", idea, SimpleNamespace(decision="improve"))
+        assert _matches("discuss", idea, SimpleNamespace(decision="later"))
+        # Needs my thinking still waits on him: it stays in All and its source tab.
+        assert _matches("all", idea, SimpleNamespace(decision="discuss"))
+        assert _matches(tab, idea, SimpleNamespace(decision="discuss"))
+    # The saved-link alias for builds behaves the same.
+    assert not _matches("code", cand([COMMIT]), SimpleNamespace(decision="this_week"))
 
 
 def test_client_keeps_existing_subject_based_code_filter(monkeypatch):

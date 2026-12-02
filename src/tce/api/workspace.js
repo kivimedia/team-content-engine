@@ -290,6 +290,8 @@
     { name: "week",     pattern: /^\/week\/?$/,                title: "This week" },
     // 26-Nov (T-25210): the hook library, picked for the week beside its topics.
     { name: "hooks",    pattern: /^\/hooks\/?$/,               title: "Hooks" },
+    // 27-Nov (T-26074): trends on a page of their own: see what it is, say yes or no.
+    { name: "trends",   pattern: /^\/trends\/?$/,              title: "Trends" },
     { name: "library",  pattern: /^\/library\/?$/,             title: "Library" },
     // 3-Oct: the rules Jennifer learned from his notes, each with its source video.
     { name: "rules",    pattern: /^\/library\/rules\/?$/,      title: "Jennifer's rules" },
@@ -299,6 +301,8 @@
     // 1-Oct: the notes sheet of one video, over its Library.
     { name: "talk",     pattern: /^\/library\/([0-9a-f-]{36})\/talk\/?$/, title: "Library" }
   ];
+
+  ROUTES.push({ name: "make", pattern: /^\/make\/?$/, title: "Make one video" });
 
   function parse() {
     var path = window.location.pathname;
@@ -343,7 +347,7 @@
     var nav = $("bottomNav");
     var active = { today: "today", topics: "topics", week: "week", library: "library",
                    room: "topics", workshop: "week", talk: "library", rules: "library",
-                   hooks: "week" }[route.name];
+                   hooks: "hooks", trends: "trends" }[route.name];
     Array.prototype.forEach.call(nav.querySelectorAll("a"), function (a) {
       if (a.dataset.route === active) a.setAttribute("aria-current", "page");
       else a.removeAttribute("aria-current");
@@ -395,6 +399,7 @@
   function creatorHome() {
     return '<div class="page creator-home" id="creatorHome"><section class="creator-desk" aria-labelledby="createTitle">'
       + '<h1 id="createTitle">Record a video</h1>'
+      + '<a class="btn primary hooks-entry make-entry" href="make" data-go="/make">Make one video</a>'
       + '<div id="creatorScript">' + working("Finding your next script") + '</div>'
       + '<a class="creator-solo" href="' + prefix + '/record/solo">Record without a script</a></section>'
       + '<a class="creator-book" href="' + prefix + '/book"><span class="book-mark" aria-hidden="true">&#128214;</span>'
@@ -502,18 +507,31 @@
     var counts = data.attention || {};
     if (!owner) {
       await refreshTodayDetails(shell, data, false);
+      if (window.TCE_STUDIO_PILOT && shell.isConnected) shell.insertAdjacentHTML("afterbegin", '<a class="btn primary make-entry" href="make" data-go="/make">Make one video</a>');
       if (shell.isConnected) status(counts.waiting + " " + plural(counts.waiting, "idea") + " waiting");
       return;
     }
 
     var ready = ((data.week || {}).primary || []).filter(toFilmNow);
+    /* 1-Dec (QC call), Ziv: "most of the time I go to today and click the record this.
+       So it should prioritize in the queue stuff that you need to finalize a video over
+       new stuff". A video sent back to be finished comes before any new script, here
+       and in the batch. One still being joined to its first part cannot be opened. */
+    var unfinished = (data.continuing || []).filter(function (c) { return !c.building; });
     var first = ready[0];
     var slot = $("creatorScript");
-    if (first) {
+    if (unfinished.length) {
+      var rest = unfinished[0];
+      slot.innerHTML = '<p class="creator-label">Finish this video first</p><h2>' + esc(rest.title) + '</h2>'
+        + (rest.repeat_line ? '<p class="creator-resume">Starts again from: "' + esc(rest.repeat_line) + '"</p>' : "")
+        + '<a class="creator-primary" href="' + prefix + '/record?continue='
+        + encodeURIComponent(rest.continue_upload_id) + '"><span aria-hidden="true"></span>Finish recording</a>';
+      if (unfinished.length + ready.length >= 2) addBatchPicker(slot, unfinished, ready);
+    } else if (first) {
       slot.innerHTML = '<p class="creator-label">Next script</p><h2>' + esc(first.title) + '</h2>'
         + '<a class="creator-primary" href="' + prefix + '/record?candidate='
         + encodeURIComponent(first.candidate_id) + '"><span aria-hidden="true"></span>Record this script</a>';
-      if (ready.length >= 2) addBatchPicker(slot, ready);
+      if (ready.length >= 2) addBatchPicker(slot, [], ready);
     } else {
       slot.innerHTML = '<p class="creator-empty">No scripts ready to film.</p>';
       shell.querySelector(".creator-solo").classList.add("creator-primary");
@@ -533,26 +551,34 @@
     showDetails();
   }
 
-  function addBatchPicker(slot, ready) {
+  /* 1-Dec (QC call), Ziv: "Instead of start two videos ... This should say start a batch",
+     and Angel asked "can it already include the unfinished videos, the batch? So it will
+     be as priority" - "yes". Videos to finish come first, ticked; then new scripts. A
+     batch keeps him in the recording page from one video to the next (recording.js). */
+  function addBatchPicker(slot, unfinished, ready) {
+    var rows = unfinished.map(function (c) {
+      return { id: c.candidate_id, title: c.title, continue: c.continue_upload_id };
+    }).concat(ready.map(function (idea) { return { id: idea.candidate_id, title: idea.title }; }));
     var picker = document.createElement("details");
     picker.className = "batch-picker";
-    picker.innerHTML = '<summary>Record a batch</summary><fieldset><legend>Choose scripts in filming order</legend>'
-      + ready.map(function (idea, index) {
+    picker.innerHTML = '<summary>Record a batch</summary><fieldset><legend>Choose videos in filming order</legend>'
+      + rows.map(function (row, index) {
         return '<label><input type="checkbox" value="' + index + '"' + (index < 2 ? " checked" : "")
-          + '><span>' + esc(idea.title) + '</span></label>';
-      }).join("") + '</fieldset><button class="creator-primary" type="button">Start 2 videos</button><p role="status"></p>';
+          + '><span>' + (row.continue ? '<b class="batch-finish">Finish: </b>' : "") + esc(row.title) + '</span></label>';
+      }).join("") + '</fieldset><button class="creator-primary" type="button">' + batchLabel(Math.min(2, rows.length))
+      + '</button><p role="status"></p>';
     slot.appendChild(picker);
     var start = picker.querySelector("button");
     function selected() {
       return Array.from(picker.querySelectorAll("input:checked"), function (input) {
-        var idea = ready[Number(input.value)];
-        return { id: idea.candidate_id, title: idea.title };
+        return rows[Number(input.value)];
       });
     }
+    function batchLabel(count) { return count < 2 ? "Choose at least 2 videos" : "Start a batch (" + count + " videos)"; }
     picker.addEventListener("change", function () {
       var count = selected().length;
       start.disabled = count < 2;
-      start.textContent = count < 2 ? "Choose at least 2 videos" : "Start " + count + " videos";
+      start.textContent = batchLabel(count);
     });
     start.addEventListener("click", function () {
       var items = selected();
@@ -924,7 +950,7 @@
       : primary.length + " of " + usual + " " + plural(usual, "video") + " planned.";
     html += '<p class="lede">' + lede + (data.mix ? " " + esc(data.mix) + "." : "")
          + ' <a href="settings" data-go="/settings">Change how many a week</a></p></div>';
-    if (!window.TCE_SCOPED) html += '<div id="weekHooks" class="week-hooks hooks-entry"></div>';
+    if (!window.TCE_SCOPED || window.TCE_STUDIO_PILOT) html += '<div id="weekHooks" class="week-hooks hooks-entry"></div>';
 
     if (!primary.length && !reserve.length) {
       html += '<div class="empty"><strong>Nothing chosen yet</strong>'
@@ -973,7 +999,7 @@
   }
 
   function weekCard(item, index, controls, total, isReserve) {
-    var html = '<article class="card">';
+    var html = '<article class="card week-card">';
     html += '<div class="card-title-row"><span class="rank">' + (item.rank || index + 1) + "</span>";
     html += "<h3>" + esc(item.title) + "</h3></div>";
     html += '<p class="hook-on hooks-entry" data-hook-on="' + esc(item.candidate_id) + '" hidden></p>';
@@ -1003,36 +1029,54 @@
       }
     }
 
+    /* 30-Nov (T-26676), Ziv: the week showed rows of buttons that all looked the
+       same, so he did not know which one to press. Each card now shows ONE main
+       button, the next step for that topic; everything else is under "More".
+       The More fold stays open through a move (morph keeps an opened details). */
+    var id = esc(item.candidate_id);
+    var openRoom = '<button class="btn quiet" type="button" data-open-room="' + id + '">Open the topic</button>';
+    var openScript = item.packet_id
+      ? '<button class="btn quiet" type="button" data-open-script="' + esc(item.packet_id) + '">Open the script</button>'
+      : "";
+    var main = "";
+    var more = [];
+    if (isReserve) {
+      main = '<button class="btn" type="button" data-slot="primary" data-id="' + id + '">Record it this week</button>';
+      more.push(openRoom, openScript);
+    } else if (item.filmed) {
+      // Done: the script is still his to read, but nothing asks him to film it.
+      main = openScript ? openScript.replace("btn quiet", "btn") : openRoom.replace("btn quiet", "btn");
+      if (openScript) more.push(openRoom);
+    } else if (item.packet_id && item.script_state === "ready") {
+      main = '<a class="btn primary" href="' + prefix + "/record?candidate=" + id + '">Record this one</a>';
+      more.push(openScript, openRoom);
+    } else if (!item.packet_id && !coming) {
+      main = '<button class="btn primary" type="button" data-ask-script="' + id + '">Prepare the script</button>';
+      more.push(openRoom);
+    } else {
+      main = openRoom.replace("btn quiet", "btn");
+      more.push(openScript);
+    }
     if (controls) {
-      html += '<div class="order-controls">';
       if (index > 0) {
-        html += '<button class="btn" type="button" data-move="first" data-id="' + esc(item.candidate_id) + '">Make first</button>';
-        html += '<button class="btn" type="button" data-move="up" data-id="' + esc(item.candidate_id) + '">Move up</button>';
+        more.push('<button class="btn quiet" type="button" data-move="first" data-id="' + id + '">Make first</button>');
+        more.push('<button class="btn quiet" type="button" data-move="up" data-id="' + id + '">Move up</button>');
       }
       if (index < (total || 1) - 1) {
-        html += '<button class="btn" type="button" data-move="down" data-id="' + esc(item.candidate_id) + '">Move down</button>';
+        more.push('<button class="btn quiet" type="button" data-move="down" data-id="' + id + '">Move down</button>');
       }
-      html += '<button class="btn quiet" type="button" data-slot="' + (isReserve ? "primary" : "reserve")
-           + '" data-id="' + esc(item.candidate_id) + '">'
-           + (isReserve ? "Record it this week" : "Not this week, keep as a spare") + "</button>";
-      html += '<button class="btn quiet" type="button" data-remove="' + esc(item.candidate_id)
-           + '">Take out of the week</button>';
-      html += "</div>";
+      if (!isReserve) {
+        more.push('<button class="btn quiet" type="button" data-slot="reserve" data-id="' + id
+                  + '">Not this week, keep as a spare</button>');
+      }
+      more.push('<button class="btn quiet" type="button" data-remove="' + id + '">Take out of the week</button>');
     }
+    more = more.filter(Boolean);
 
-    html += '<div class="actions">';
-    html += '<button class="btn" type="button" data-open-room="' + esc(item.candidate_id) + '">Open the topic</button>';
-    if (item.filmed) {
-      // Done: the script is still his to read, but nothing asks him to film it.
-      if (item.packet_id) {
-        html += '<button class="btn" type="button" data-open-script="' + esc(item.packet_id) + '">Open the script</button>';
-      }
-    } else if (item.packet_id && item.script_state === "ready") {
-      html += '<a class="btn primary" href="' + prefix + "/record?candidate="
-           + esc(item.candidate_id) + '">Record this one</a>';
-      html += '<button class="btn" type="button" data-open-script="' + esc(item.packet_id) + '">Open the script</button>';
-    } else if (!item.packet_id && !coming) {
-      html += '<button class="btn primary" type="button" data-ask-script="' + esc(item.candidate_id) + '">Prepare the script</button>';
+    html += '<div class="actions week-actions">' + main;
+    if (more.length) {
+      html += '<details class="more-actions"><summary>More</summary>'
+           + '<div class="more-list">' + more.join("") + "</div></details>";
     }
     html += "</div></article>";
     return html;
@@ -1068,51 +1112,484 @@
     }
     if (!loading.isConnected || state.route !== "hooks") return;
     paintHooks(data);
+    openStudioCard();
   }
+
+
+  function studioPicker(prefix, label, items) {
+    if (!items.length) return '';
+    var prompt = 'Browse all ' + items.length + ' ' + label;
+    return '<select class="studio-picker" data-studio-picker aria-label="' + esc(prompt) + '">'
+      + '<option value="">' + esc(prompt) + '</option>'
+      + items.map(function (item) {
+        return '<option value="' + esc(prefix + '-' + item.id) + '">' + esc(item.name) + '</option>';
+      }).join('') + '</select>';
+  }
+
+  function openStudioCard() {
+    var id = window.location.hash.slice(1);
+    var picker = document.querySelector('[data-studio-picker]');
+    var card = id && document.getElementById(id);
+    if (!picker || !card || !card.matches('[data-hook-card],[data-trend-card]')) return;
+    picker.value = id;
+    card.focus({preventScroll: true});
+    card.scrollIntoView({block: 'start'});
+  }
+
+  document.addEventListener('change', function (event) {
+    var picker = event.target.closest('[data-studio-picker]');
+    if (!picker || !picker.value) return;
+    history.replaceState(history.state, '', window.location.pathname + window.location.search + '#' + picker.value);
+    openStudioCard();
+  });
+  window.addEventListener('hashchange', openStudioCard);
 
   function paintHooks(data) {
     state.hooks = data;
     var html = '<div class="page">';
     html += '<div class="page-head"><p class="kicker">Week of ' + esc(data.week_start) + "</p>";
     html += "<h1>Hooks</h1>";
-    html += '<p class="lede">' + data.proved + " visual openings, each proved on one of your own takes. "
-         + "Pick the ones you want this week and TCE puts each on the video it fits. "
-         + '<a href="week" data-go="/week">Back to this week</a></p></div>';
+    html += studioPicker('recipe', 'hook recipes', data.hooks);
+    html += '<p class="lede">Choose an opening and try it on your clip. <a href="week" data-go="/week">Back to this week</a></p></div>';
     html += '<p class="hooks-tally" id="hooksTally">' + esc(hookTally(data)) + "</p>";
+    var nextVideo = (data.videos || [])[0];
+    var best = data.hooks.find(function (h) { return h.pick && nextVideo && h.pick.candidate_id === nextVideo.candidate_id; }) || data.hooks.find(function (h) { return h.id === 'whip-in'; });
+    var nextOpening = best && 'make?hook=' + encodeURIComponent(best.id) + (nextVideo ? '&amp;candidate=' + encodeURIComponent(nextVideo.candidate_id) : '');
+    if (best) html += '<section class="studio-next"><h2>' + esc(nextVideo ? nextVideo.title : 'Make your first video') + '</h2><p>' + esc(nextVideo ? best.name + '. ' + best.record : 'Start from a recording or one sentence about your topic.') + '</p><a class="btn primary" href="' + nextOpening + '" data-go="/' + nextOpening + '">Try this opening</a></section>';
     if (!data.videos.length) {
       html += '<div class="empty"><strong>No videos this week yet</strong>'
             + "You can star hooks now. Picking one needs a topic in this week first.</div>";
     }
+    // T-26074: trend formats moved to their own Trends page; one line points there.
+    if ((data.formats || []).length) {
+      html += '<p class="trends-pointer">Whole video trends, like good, better, best, are on their own page now: '
+           + '<a href="trends" data-go="/trends">see the trends</a>.</p>';
+    }
+    html += '<h2 class="hook-grid-title">Visual openings</h2>';
     html += '<div class="hook-grid">';
     data.hooks.forEach(function (hook) { html += hookCard(hook, data); });
-    html += "</div></div>";
+    html += "</div>";
+    html += '<details class="studio-settings"><summary>Video color</summary>' + hookStyle(data.style) + '</details>';
+    html += hookWaiting(data.waiting || []);
+    // T-25711: the trending video studio, looked up only when he asks (YouTube's daily allowance).
+    html += '<section class="card hook-trending" aria-labelledby="hookTrendingTitle">'
+         + '<h2 id="hookTrendingTitle">Trending this week</h2>'
+         + '<p class="hook-trending-lede">The most watched short videos in your field this week, to find new openings.</p>'
+         + '<div id="hookTrending"><button type="button" class="btn primary" data-hook-trending="look">Find trending videos</button></div>'
+         + "</section>";
+    html += "</div>";
     $("view").innerHTML = html;
     state.painted = "hooks";
     status(hookTally(data));
+    startHookClips();
+    refreshStudioWriting('hooks', data);
   }
+
+  /* T-26074 (Ziv, 27-Nov-2026): "The trending studio, its goal is to help me understand
+     what is the trend, choose it and then later I will talk about it with TCE." So a trend
+     card is: a real creator doing it (moving stills, a tap plays the video, a link to the
+     original), one sentence on what it is, what to watch for, and two buttons. A yes puts it
+     on his big ideas list. No script boxes and no video picking here: that comes later.
+     (T-25834 put the pick and the script on this card; they stay in the data, off the page.) */
+  var trendBusy = false;
+
+  async function renderTrends() {
+    var view = $("view");
+    view.innerHTML = '<div class="page">' + working("Reading the trends") + "</div>";
+    var loading = view.firstElementChild;
+    var data;
+    try {
+      data = await api("/hooks");
+    } catch (error) {
+      if (loading.isConnected) throw error;
+      return;
+    }
+    if (!loading.isConnected || state.route !== "trends") return;
+    paintTrends(data);
+    openStudioCard();
+  }
+
+  function paintTrends(data) {
+    state.hooks = data;
+    var list = data.formats || [];
+    var ideas = data.big_ideas || [];
+    var html = '<div class="page">';
+    html += '<div class="page-head"><div class="studio-trends-head"><h1>Trends</h1><button type="button" class="btn" data-research-toggle aria-controls="trendResearch" aria-expanded="false">Research trends</button></div>';
+    html += studioPicker('format', 'trend formats', list);
+    html += '</div><section id="trendResearch" class="studio-research" data-studio-research hidden></section>';
+    html += '<section class="card big-ideas" aria-labelledby="bigIdeasTitle"><h2 id="bigIdeasTitle">Your big ideas</h2>';
+    if (ideas.length) {
+      html += '<ul class="big-ideas-list">';
+      ideas.forEach(function (item) {
+        var idea = item.idea || {};
+        var line = item.idea_state === "ready"
+          ? String(idea.topic || '')
+          : item.idea_state === "failed" ? "The idea could not be prepared. You can retry with the same sources."
+          : "TCE is working out how you would do it, from your pillars and recent topics.";
+        html += '<li data-big-idea="' + esc(item.trend_id) + '" data-idea-state="' + esc(item.idea_state) + '"><strong>'
+             + esc(item.trend) + "</strong> <span>" + esc(line) + "</span>";
+        if (item.idea_state === 'ready' || item.production) html += '<a class="btn primary" href="make?format=' + encodeURIComponent(item.trend_id) + '">' + (item.production ? 'Continue my video' : 'Make this video') + '</a>';
+        if (item.idea_state === 'failed') html += '<button class="btn" data-studio-retry="' + esc(item.trend_id) + '">Retry idea</button>';
+        html += '</li>';
+      });
+      html += "</ul>";
+    } else {
+      html += '<p class="big-ideas-empty">Nothing yet. Say yes to a trend below and it shows here.</p>';
+    }
+    html += "</section>";
+    if (!list.length) html += '<div class="empty"><strong>No trends yet</strong>TCE has none to show you right now.</div>';
+    list.forEach(function (fmt) { html += trendCard(fmt); });
+    html += "</div>";
+    $("view").innerHTML = html;
+    state.painted = "trends";
+    var research = document.querySelector('[data-studio-research]');
+    var toggle = document.querySelector('[data-research-toggle]');
+    toggle.onclick = function () {
+      research.hidden = !research.hidden;
+      toggle.setAttribute('aria-expanded', String(!research.hidden));
+      if (!research.hidden && !research.hasChildNodes() && window.TCEStudioResearch) {
+        window.TCEStudioResearch(research, { api: api, esc: esc, go: go, status: status, formats: list });
+      }
+    };
+    refreshStudioWriting('trends', data);
+    status(ideas.length ? ideas.length + " " + plural(ideas.length, "trend") + " on your big ideas list" : "Trends");
+  }
+
+  var studioPoll = null;
+  function refreshStudioWriting(route, data) {
+    clearTimeout(studioPoll);
+    var waiting = route === 'hooks' ? (data.hooks || []).some(function (h) { return h.pick && h.pick.script && h.pick.script.state === 'writing'; }) : (data.big_ideas || []).some(function (i) { return i.idea_state === 'writing'; });
+    if (!waiting) return;
+    studioPoll = setTimeout(async function check() {
+      if (state.route !== route) return;
+      if (document.hidden || document.querySelector('[data-studio-research]:not([hidden])') || document.activeElement.matches('input,select,textarea') || document.querySelector('details[open] :focus')) { studioPoll = setTimeout(check, 3500); return; }
+      try {
+        var fresh = await api('/hooks', { retry: false });
+        if (state.route !== route) return;
+        var a = route === 'hooks' ? data.hooks : data.big_ideas;
+        var b = route === 'hooks' ? fresh.hooks : fresh.big_ideas;
+        if (JSON.stringify(a) === JSON.stringify(b)) { studioPoll = setTimeout(check, 3500); return; }
+        if (route === 'hooks') paintHooks(fresh); else paintTrends(fresh);
+      } catch (_) { if (state.route === route) studioPoll = setTimeout(check, 6000); }
+    }, 3500);
+  }
+
+  document.addEventListener('click', async function (event) {
+    var b = event.target.closest('[data-studio-retry]'); if (!b || b.disabled) return;
+    b.disabled = true; status('Preparing your saved idea again');
+    try { await api('/hooks/formats/' + encodeURIComponent(b.dataset.studioRetry) + '/research/retry', {method:'POST',body:{}}); if(state.route === 'trends') await renderTrends(); }
+    catch (e) { b.disabled = false; toast(e.message, true); }
+  });
+
+  function formatDrawing(fmt, step) {
+    return apiV1 + "/hooks/formats/" + encodeURIComponent(fmt.id) + "/drawing/" + encodeURIComponent(step.id) + ".svg";
+  }
+
+  function trendExampleHtml(fmt) {
+    var real = (fmt.real || [])[0];
+    if (!real) return "";
+    var id = esc(fmt.id);
+    var html = '<figure class="trend-example">';
+    html += '<button type="button" class="trend-play" data-trend-play="' + id + '" aria-label="Play the example video: '
+         + esc(real.title) + " by " + esc(real.channel) + '">';
+    (real.frames || []).forEach(function (src, i) {
+      html += '<img src="' + esc(src) + '" alt="" loading="lazy" style="--i:' + i + '">';
+    });
+    html += '<span class="trend-play-badge" aria-hidden="true">&#9654; Play</span></button>';
+    html += '<figcaption><span class="trend-example-by">Real example: ' + esc(real.channel) + "</span> "
+         + '<a href="' + esc(real.url) + '" target="_blank" rel="noopener">Open the original video</a></figcaption>';
+    html += "</figure>";
+    return html;
+  }
+
+  function trendCard(fmt) {
+    var id = esc(fmt.id);
+    var real = fmt.real || [];
+    var decided = fmt.decision;
+    var html = '<article class="card trend-card' + (decided === "want" ? " is-wanted" : decided === "pass" ? " is-passed" : "")
+         + '" data-trend-card="' + id + '" id="format-' + id + '" tabindex="-1">';
+    html += '<div class="trend-top">';
+    html += trendExampleHtml(fmt);
+    html += '<div class="trend-head"><h2>' + esc(fmt.name) + "</h2>";
+    html += '<p class="trend-what">' + esc(fmt.what) + "</p>";
+    html += '<div class="trend-decide" role="group" aria-label="Your choice on ' + esc(fmt.name) + '">';
+    if (decided === "want") {
+      html += '<p class="trend-said"><span class="tag is-ready">On your big ideas list</span></p>'
+           + '<button class="btn quiet" type="button" data-trend-decide="' + id + '" data-choice="">Take it off the list</button>';
+    } else if (decided === "pass") {
+      html += '<p class="trend-said">You said not for you.</p>'
+           + '<button class="btn quiet" type="button" data-trend-decide="' + id + '" data-choice="">Change my mind</button>';
+    } else {
+      html += '<button class="btn primary" type="button" data-trend-decide="' + id + '" data-choice="want">I want this one</button>'
+           + '<button class="btn" type="button" data-trend-decide="' + id + '" data-choice="pass">Not for me</button>';
+    }
+    html += "</div></div>";
+    html += '<div class="trend-about">';
+    if (real[0] && real[0].watch) html += '<p class="trend-line"><strong>In the example: </strong>' + esc(real[0].watch) + "</p>";
+    html += '<p class="trend-line"><strong>Why people watch it: </strong>' + esc(fmt.why) + "</p>";
+    html += "</div></div>";
+    if (fmt.studio_example_url) {
+      html += '<details class="format-steps-box studio-film"><summary>Watch TCE edit this format</summary>'
+           + '<video controls playsinline preload="none" aria-label="' + esc(fmt.name) + ' editing example" src="'
+           + esc(apiV1 + '/' + fmt.studio_example_url) + '"></video>'
+           + '<p class="trend-line">Studio example made with original ceramic images and synthetic audio.</p></details>';
+    }
+    if (real.length > 1) {
+      html += '<p class="trend-more">More real examples: ';
+      html += real.slice(1).map(function (r) {
+        return '<a href="' + esc(r.url) + '" target="_blank" rel="noopener">' + esc(r.title) + "</a> (" + esc(r.channel) + ")";
+      }).join(", ");
+      html += "</p>";
+    }
+    html += '<details class="format-steps-box"><summary>How you would film it, in ' + fmt.steps.length + " steps</summary>";
+    html += '<p class="trend-line">' + esc(fmt.edit) + " " + esc(fmt.song) + "</p>";
+    html += '<ol class="format-steps">';
+    fmt.steps.forEach(function (step) {
+      html += '<li class="format-step"><img src="' + esc(formatDrawing(fmt, step)) + '" alt="Drawing: '
+           + esc(step.label) + '" loading="lazy"><div><strong>' + esc(step.label) + "</strong><span>"
+           + esc(step.does) + "</span>"
+           + (step.screen ? '<span class="format-step-screen">On screen: ' + esc(step.screen) + "</span>" : "")
+           + "</div></li>";
+    });
+    html += "</ol></details>";
+    html += "</article>";
+    return html;
+  }
+
+  async function trendDecide(id, choice) {
+    if (trendBusy) return;
+    trendBusy = true;
+    status(choice === "want" ? "Putting it on your big ideas list" : choice === "pass" ? "Saving your no" : "Taking your choice back");
+    try {
+      var data = await api("/hooks/formats/" + encodeURIComponent(id) + "/decide", { method: "POST", body: { choice: choice || null } });
+      if (state.route === "trends") paintTrends(data);
+    } catch (error) {
+      status(error && error.message ? error.message : "That did not save. Try again.");
+    } finally {
+      trendBusy = false;
+    }
+  }
+
+  document.addEventListener("click", function (event) {
+    var target = event.target.closest("[data-trend-decide],[data-trend-play]");
+    if (!target || state.route !== "trends") return;
+    var d = target.dataset;
+    if (d.trendDecide !== undefined) {
+      trendDecide(d.trendDecide, d.choice);
+      return;
+    }
+    // The stills become the real video in place, playing, with YouTube's own controls.
+    var fmt = (state.hooks && state.hooks.formats || []).filter(function (f) { return f.id === d.trendPlay; })[0];
+    var real = fmt && (fmt.real || [])[0];
+    if (!real) return;
+    var frame = document.createElement("iframe");
+    frame.className = "trend-video";
+    frame.src = real.embed;
+    frame.title = real.title + " by " + real.channel;
+    frame.setAttribute("allow", "autoplay; encrypted-media; picture-in-picture; fullscreen");
+    frame.setAttribute("allowfullscreen", "");
+    target.replaceWith(frame);
+  });
+
+  /* T-26074: the format script boxes, the "Show real examples" word search and moving a
+     format between videos left the page with the trend card above (T-25834, T-26039). The
+     server still keeps a pick and its script for the recording cards. */
+
+  /* T-25711: his color for every hook and headline in the Creatorz edit. Swatches only:
+     each stays readable as the editor's 3D letters. */
+  function hookStyle(style) {
+    if (!style || !style.swatches) return "";
+    var current = style.accent || "";
+    var named = style.swatches.filter(function (s) { return s.hex === current; })[0];
+    var html = '<section class="card hook-style" aria-labelledby="hookStyleTitle">';
+    html += '<h2 id="hookStyleTitle">Your color</h2>';
+    html += '<p class="hook-style-now" id="hookStyleNow">' + (named
+      ? "Every hook and headline in your Creatorz edits is drawn in " + esc(named.name) + "."
+      : "Each video picks its color from its own footage. Choose one to use it on every video.") + "</p>";
+    html += '<div class="hook-swatches">';
+    style.swatches.forEach(function (s) {
+      var on = s.hex === current;
+      html += '<button type="button" class="hook-swatch' + (on ? " is-on" : "") + '" data-hook-accent="' + esc(s.hex)
+           + '" aria-pressed="' + (on ? "true" : "false") + '"><span class="hook-swatch-dot" style="background:'
+           + esc(s.hex) + '"></span>' + esc(s.name) + "</button>";
+    });
+    html += '<button type="button" class="hook-swatch' + (current ? "" : " is-on") + '" data-hook-accent=""'
+         + ' aria-pressed="' + (current ? "false" : "true") + '">From the footage</button>';
+    return html + "</div></section>";
+  }
+
+  /* T-26418, Ziv: "Show vidoes of those trending". Each trending video shows YouTube's
+     own stills in turn, the same as a trend card, and plays in place on a tap. */
+  function hookTrendPlayHtml(v) {
+    if (!v.embed || !(v.frames || []).length) return "";
+    var html = '<button type="button" class="trend-play hook-trend-play" data-hook-trend-play="' + esc(v.video_id)
+         + '" aria-label="Play ' + esc(v.title || "the video") + (v.channel ? " by " + esc(v.channel) : "") + '">';
+    (v.frames || []).forEach(function (src, i) {
+      html += '<img src="' + esc(src) + '" alt="" loading="lazy" style="--i:' + i + '">';
+    });
+    return html + '<span class="trend-play-badge" aria-hidden="true">&#9654; Play</span></button>';
+  }
+
+  function trendingHtml(t) {
+    var html = '<p class="hook-trending-said" id="hookTrendingSaid">' + esc(t.said) + "</p>";
+    if (t.videos && t.videos.length) {
+      html += '<ol class="hook-trending-list">';
+      t.videos.forEach(function (v) {
+        html += '<li class="hook-trend" data-trend="' + esc(v.video_id) + '">'
+             + hookTrendPlayHtml(v)
+             + '<a href="' + esc(v.url) + '" target="_blank" rel="noopener">' + esc(v.title || "Untitled") + "</a>"
+             + '<span class="hook-trend-meta">' + esc(v.channel) + ", " + esc(Number(v.views).toLocaleString("en-US"))
+             + " views, " + esc(Number(v.views_per_hour).toLocaleString("en-US")) + " an hour</span>"
+             + (v.considered
+               ? '<span class="hook-trend-on">On the list to prove</span>'
+               : '<button type="button" class="btn quiet" data-hook-consider="' + esc(v.video_id) + '">Consider as a hook</button>')
+             + "</li>";
+      });
+      html += "</ol>";
+      html += '<p class="hook-trending-note">' + esc(t.note) + "</p>";
+      html += '<button type="button" class="btn quiet" data-hook-trending="again">Look again</button>';
+    }
+    if (t.proposals && t.proposals.length) {
+      html += '<h3 class="hook-proposals-title">New hooks to prove</h3><ul class="hook-proposals">';
+      t.proposals.forEach(function (p) {
+        html += "<li>" + esc(p.title) + ": " + esc(p.state) + "</li>";
+      });
+      html += "</ul>";
+    }
+    return html;
+  }
+
+  async function trendingAction(path, method, sentence) {
+    var box = $("hookTrending");
+    if (!box || hookBusy) return;
+    hookBusy = true;
+    status(sentence);
+    box.setAttribute("aria-busy", "true");
+    try {
+      var t = await api(path, { method: method });
+      if (state.route !== "hooks" || !$("hookTrending")) return;
+      $("hookTrending").innerHTML = trendingHtml(t);
+      status(t.said);
+    } catch (error) {
+      status(error && error.message ? error.message : "That did not load. Try again.");
+    } finally {
+      hookBusy = false;
+      if ($("hookTrending")) $("hookTrending").removeAttribute("aria-busy");
+    }
+  }
+
+  /* T-25911: the autoplay attribute alone left all ten clips frozen on their first frame in
+     a real browser (27 Nov), and a phone saving battery can refuse it too. The page starts
+     each clip itself while it is on screen and stops it once scrolled past, so ten clips
+     never decode at once. A refused start marks the clip still: its badge says Play,
+     and the first touch anywhere on the page starts every clip in view. */
+  var hookClipWatch = null;
+
+  function hookClipState(video, moving) {
+    var box = video.closest(".hook-clip");
+    if (box) box.classList.toggle("is-still", !moving);
+  }
+
+  function playHookClip(video) {
+    if (!video.isConnected) return;
+    video.muted = true;
+    var started;
+    try { started = video.play(); } catch (error) { hookClipState(video, false); return; }
+    if (started && started.then) {
+      started.then(function () { hookClipState(video, true); }, function () { hookClipState(video, false); });
+    }
+  }
+
+  function hookClipOnScreen(video) {
+    var r = video.getBoundingClientRect();
+    return r.bottom > 0 && r.top < (window.innerHeight || document.documentElement.clientHeight);
+  }
+
+  function startHookClips() {
+    if (hookClipWatch) { hookClipWatch.disconnect(); hookClipWatch = null; }
+    var clips = Array.prototype.slice.call(document.querySelectorAll("video.hook-preview"));
+    if (!clips.length) return;
+    clips.forEach(function (video) {
+      video.defaultMuted = true;
+      video.muted = true;
+      video.addEventListener("playing", function () { hookClipState(video, true); });
+      // A pause the page did not make (the phone stopped it) shows the Play badge too.
+      video.addEventListener("pause", function () {
+        if (video.dataset.offscreen !== "1") hookClipState(video, false);
+      });
+    });
+    if (!("IntersectionObserver" in window)) { clips.forEach(playHookClip); return; }
+    hookClipWatch = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        var video = entry.target;
+        if (entry.isIntersecting) { video.dataset.offscreen = ""; playHookClip(video); }
+        else if (!video.paused) { video.dataset.offscreen = "1"; video.pause(); }
+      });
+    }, { threshold: 0 });
+    clips.forEach(function (video) { hookClipWatch.observe(video); });
+  }
+
+  function wakeStillHookClips() {
+    Array.prototype.forEach.call(document.querySelectorAll(".hook-clip.is-still video.hook-preview"), function (video) {
+      if (hookClipOnScreen(video)) playHookClip(video);
+    });
+  }
+  document.addEventListener("pointerdown", wakeStillHookClips, { passive: true });
 
   function hookTally(data) {
     return data.picked + " " + plural(data.picked, "hook") + " picked for this week, "
          + data.favorites + " " + plural(data.favorites, "favorite");
   }
 
+  /* 28-Nov (T-26347): openings not proved yet, so he can see what take each one needs.
+     Read only: nothing here can be picked until its proof clip passes and it moves up. */
+  function hookWaiting(list) {
+    if (!list.length) return "";
+    var html = '<section class="card hook-waiting" aria-labelledby="hookWaitingTitle">'
+      + '<h2 id="hookWaitingTitle">Not ready yet: ' + list.length + " more " + plural(list.length, "opening") + "</h2>"
+      + '<p class="hook-waiting-lede">Each joins the openings above once a proof clip is made from one of your takes and passes the frame check.</p>'
+      + '<ul class="hook-waiting-list">';
+    list.forEach(function (hook) {
+      html += '<li data-hook-waiting="' + esc(hook.id) + '"><h3>' + esc(hook.name) + "</h3>"
+        + '<p class="hook-what">' + esc(hook.what) + "</p>"
+        + '<p class="hook-record"><strong>On camera: </strong>' + esc(hook.record) + "</p>"
+        + '<p class="hook-needs"><strong>Needs: </strong>' + esc(hook.waiting_for) + "</p></li>";
+    });
+    return html + "</ul></section>";
+  }
+
   function hookCard(hook, data) {
     var id = esc(hook.id);
-    var html = '<article class="card hook-card' + (hook.pick ? " is-picked" : "") + '" data-hook-card="' + id + '">';
-    html += '<video class="hook-preview" src="' + esc(apiV1 + "/" + hook.preview_url)
-         + '" muted loop playsinline autoplay preload="metadata" aria-label="Preview of '
-         + esc(hook.name) + '"></video>';
+    var html = '<article class="card hook-card' + (hook.pick ? " is-picked" : "") + '" data-hook-card="' + id + '" id="recipe-' + id + '" tabindex="-1">';
+    // T-25911: the example on the left loops on its own on a phone. #t=0.6 paints a real
+    // frame while it waits (a dark box read as nothing there), and startHookClips() plays it
+    // as it scrolls into view; a phone that refuses gets a Play badge, not a still.
+    html += '<div class="hook-clip" data-hook-clip="' + id + '">'
+         + '<video class="hook-preview" src="' + esc(apiV1 + "/" + (window.TCE_SCOPED ? "hooks/" + encodeURIComponent(hook.id) + "/demo" : hook.preview_url)) + '?v=pinwheel1#t=0.6"'
+         + ' muted loop playsinline autoplay preload="auto" aria-label="Moving example of '
+         + esc(hook.name) + '"></video>'
+         + '<span class="hook-clip-play" aria-hidden="true">&#9654; Play</span></div>';
     html += '<div class="hook-body"><div class="card-title-row"><h3>' + esc(hook.name) + "</h3>";
     html += '<button class="star' + (hook.favorite ? " is-on" : "") + '" type="button" data-hook-fav="' + id
          + '" aria-pressed="' + (hook.favorite ? "true" : "false") + '" aria-label="'
          + (hook.favorite ? "Remove from favorites" : "Add to favorites") + '">'
          + (hook.favorite ? "&#9733;" : "&#9734;") + "</button></div>";
     html += '<p class="hook-what">' + esc(hook.what) + "</p>";
+    if (!window.TCE_SCOPED && hook.has_example_footage) {
+      html += '<details class="format-steps-box studio-film"><summary>Watch TCE edit the practice clip</summary>'
+           + '<video controls playsinline preload="none" aria-label="' + esc(hook.name) + ' practice example" src="'
+           + esc(apiV1 + '/hooks/' + encodeURIComponent(hook.id) + '/demo?v=pinwheel1') + '"></video></details>';
+    }
     html += '<p class="hook-record"><strong>On camera: </strong>' + esc(hook.record) + "</p>";
+    html += '<a class="btn" href="make?hook=' + encodeURIComponent(id) + (hook.pick && hook.pick.candidate_id ? '&amp;candidate=' + encodeURIComponent(hook.pick.candidate_id) : '') + '">' + (hook.pick ? 'Open my video' : 'Try on my clip') + '</a>';
     if (hook.pick) {
       html += '<p class="hook-placed"><span class="tag is-ready">This week</span> '
            + (hook.pick.title ? "On “" + esc(hook.pick.title) + "”. " : "")
            + esc(hook.pick.why) + "</p>";
+      if (hook.pick.script && hook.pick.script.detail) {
+        html += '<p class="hook-script" data-hook-script="' + esc(hook.pick.script.state || "") + '">'
+             + '<strong>Script: </strong>' + esc(hook.pick.script.detail) + "</p>";
+      }
       if (data.videos.length > 1) {
         html += '<label class="hook-move"><span>Put it on another video</span><select data-hook-move="' + id + '">';
         data.videos.forEach(function (video) {
@@ -1148,9 +1625,36 @@
   }
 
   document.addEventListener("click", function (event) {
-    var target = event.target.closest("[data-hook-fav],[data-hook-pick],[data-hook-unpick]");
+    var target = event.target.closest("[data-hook-fav],[data-hook-pick],[data-hook-unpick],[data-hook-accent],[data-hook-trending],[data-hook-consider],[data-hook-trend-play]");
     if (!target || state.route !== "hooks") return;
     var d = target.dataset;
+    if (d.hookTrendPlay !== undefined) {
+      var li = target.closest(".hook-trend");
+      var link = li && li.querySelector("a");
+      var frame = document.createElement("iframe");
+      frame.className = "trend-video hook-trend-video";
+      frame.src = "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(d.hookTrendPlay) + "?autoplay=1&playsinline=1&rel=0";
+      frame.title = link ? link.textContent : "Trending video";
+      frame.setAttribute("allow", "autoplay; encrypted-media; picture-in-picture; fullscreen");
+      frame.setAttribute("allowfullscreen", "");
+      target.replaceWith(frame);
+      return;
+    }
+    if (d.hookTrending !== undefined) {
+      trendingAction("/hooks/trending" + (d.hookTrending === "again" ? "?again=1" : ""), "GET",
+                     "Looking up this week's trending short videos on YouTube");
+      return;
+    }
+    if (d.hookConsider !== undefined) {
+      trendingAction("/hooks/trending/" + encodeURIComponent(d.hookConsider) + "/consider", "POST",
+                     "Putting it on the list of new hooks to prove");
+      return;
+    }
+    if (d.hookAccent !== undefined) {
+      hookAction("/hooks/style", "POST", { accent: d.hookAccent || null },
+                 d.hookAccent ? "Saving your color" : "Each video will pick its color from its footage");
+      return;
+    }
     if (d.hookFav !== undefined) {
       var on = target.getAttribute("aria-pressed") !== "true";
       hookAction("/hooks/" + encodeURIComponent(d.hookFav) + "/favorite", "POST", { on: on },
@@ -1185,13 +1689,22 @@
           (names[hook.pick.candidate_id] = names[hook.pick.candidate_id] || []).push(hook.name);
         }
       });
+      var formatNames = {};  // T-25834: the trend format on each video
+      (data.formats || []).forEach(function (fmt) {
+        if (fmt.pick && fmt.pick.candidate_id) {
+          (formatNames[fmt.pick.candidate_id] = formatNames[fmt.pick.candidate_id] || []).push(fmt.name);
+        }
+      });
+      // T-26676: a link, not one more button that looks like every card's buttons.
       box.innerHTML = '<h2>Hooks for this week</h2><p class="section-hint">'
-        + esc(hookTally(data)) + ". " + data.proved + " visual openings to choose from.</p>"
-        + '<div class="actions"><button class="btn" type="button" data-go="/hooks">Choose hooks</button></div>';
+        + esc(hookTally(data)) + ". " + data.proved + " visual openings to choose from. "
+        + '<a href="hooks" data-go="/hooks">Choose hooks</a></p>';
       Array.prototype.forEach.call(document.querySelectorAll("[data-hook-on]"), function (line) {
         var list = names[line.dataset.hookOn];
-        if (!list) return;
-        line.textContent = "Opens with: " + list.join(", ");
+        var shapes = formatNames[line.dataset.hookOn];
+        if (!list && !shapes) return;
+        line.textContent = [list ? "Opens with: " + list.join(", ") : "", shapes ? "Format: " + shapes.join(", ") : ""]
+          .filter(Boolean).join(". ");
         line.hidden = false;
       });
     }).catch(function () { /* the week stands without it */ });
@@ -1223,7 +1736,87 @@
     view.innerHTML = roomHtml(state.room, state.roomVoice);
     state.painted = "room:" + candidateId;
     status(roomStatus(state.room));
+    paintRoomHook(candidateId);
   }
+
+  /* T-26074 (Ziv, 27-Nov): "when I actually go into a specific video then I should have an
+     option add a visual hook if it doesn't have an assigned hook and then I can choose for
+     that specific video ... choosing a hook on a specific script before I record that
+     actually does make some sense to me." Read after the topic is drawn, so a slow read
+     never holds the page; a failed read leaves the topic exactly as it was. Owner only. */
+  var roomHookOpen = false;
+
+  function paintRoomHook(candidateId, data) {
+    var box = $("roomHook");
+    if (!box || (window.TCE_SCOPED && !window.TCE_STUDIO_PILOT)) return;
+    var read = data ? Promise.resolve(data) : api("/hooks", { retry: false });
+    read.then(function (lib) {
+      if (!box.isConnected) return;
+      state.roomHooks = lib;
+      var inWeek = (lib.videos || []).some(function (v) { return v.candidate_id === candidateId; });
+      var on = (lib.hooks || []).filter(function (h) { return h.pick && h.pick.candidate_id === candidateId; });
+      var html = "<h2>Visual hook</h2>";
+      if (on.length) {
+        on.forEach(function (hook) {
+          html += '<p class="room-hook-on"><span class="tag is-ready">Opens with</span> <strong>' + esc(hook.name)
+               + "</strong>. " + esc(hook.what) + "</p>";
+          if (hook.pick.script && hook.pick.script.detail) {
+            html += '<p class="section-hint" data-room-hook-script="' + esc(hook.pick.script.state || "") + '">'
+                 + esc(hook.pick.script.detail) + "</p>";
+          }
+        });
+      } else if (inWeek) {
+        html += '<p class="section-hint">No visual hook on this video yet. Choose one before you record and '
+             + "TCE writes the opening line for it.</p>";
+      } else {
+        html += '<p class="section-hint">Visual hooks go on this week\'s videos. Put this topic in this week first, '
+             + "then add one here.</p>";
+      }
+      if (inWeek) {
+        html += '<div class="actions"><button class="btn' + (on.length ? "" : " primary") + '" type="button" data-room-hook-open="1"'
+             + ' aria-expanded="' + (roomHookOpen ? "true" : "false") + '">'
+             + (on.length ? "Change the visual hook" : "Add a visual hook") + "</button></div>";
+        if (roomHookOpen) {
+          html += '<ul class="room-hook-list" aria-label="Visual hooks to choose from">';
+          (lib.hooks || []).forEach(function (hook) {
+            var here = hook.pick && hook.pick.candidate_id === candidateId;
+            html += '<li class="room-hook-item"><div><strong>' + esc(hook.name) + (hook.favorite ? " &#9733;" : "")
+                 + "</strong><span>" + esc(hook.what) + "</span></div>"
+                 + (here ? '<span class="tag is-ready">On this video</span>'
+                         : '<button class="btn" type="button" data-room-hook-pick="' + esc(hook.id) + '">Use this one</button>')
+                 + "</li>";
+          });
+          html += "</ul>";
+          html += '<p class="section-hint"><a href="hooks" data-go="/hooks">See every hook play on the Hooks page</a></p>';
+        }
+      }
+      box.innerHTML = html;
+      box.hidden = false;
+    }).catch(function () { /* the topic stands without it */ });
+  }
+
+  document.addEventListener("click", function (event) {
+    var target = event.target.closest("[data-room-hook-open],[data-room-hook-pick]");
+    if (!target || state.route !== "room" || !state.room) return;
+    var candidateId = state.room.candidate_id;
+    if (target.dataset.roomHookOpen !== undefined) {
+      roomHookOpen = !roomHookOpen;
+      paintRoomHook(candidateId, state.roomHooks);
+      return;
+    }
+    if (hookBusy) return;
+    hookBusy = true;
+    status("Putting the hook on this video and writing its opening");
+    api("/hooks/" + encodeURIComponent(target.dataset.roomHookPick) + "/pick",
+        { method: "POST", body: { candidate_id: candidateId } })
+      .then(function (data) {
+        roomHookOpen = false;
+        if (state.route === "room" && state.room && state.room.candidate_id === candidateId) paintRoomHook(candidateId, data);
+        status("Hook added. TCE is writing the opening line for it.");
+      })
+      .catch(function (error) { status(error && error.message ? error.message : "That did not save. Try again."); })
+      .then(function () { hookBusy = false; });
+  });
 
   function roomStatus(data) { return "Version " + ((data.brief || {}).version || 1); }
 
@@ -1279,6 +1872,9 @@
              + esc(data.candidate_id) + '">Prepare the script</button></div>';
       }
     }
+
+    // T-26074: the video's own visual hook, filled in by paintRoomHook (owner only).
+    html += '<section class="room-hook hooks-entry" id="roomHook" aria-live="polite" hidden></section>';
 
     if ((data.history || []).length > 1) {
       html += "<h2>History</h2>";
@@ -4945,8 +5541,10 @@
       return { href: prefix + "/record?candidate=" + state.workshop.candidate_id,
                label: "Start recording" };
     }
+    /* T-26676: not on This week. Every card there has its own main button, and a
+       second green record button in the bar was one more look-alike to choose from. */
     var first = firstReadyThisWeek();
-    if ((route.name === "week" || route.name === "today") && first) {
+    if (route.name === "today" && first) {
       return { href: prefix + "/record?candidate=" + first.candidate_id,
                label: "Start recording" };
     }
@@ -5025,7 +5623,9 @@
       if (route.name === "today") await renderToday();
       else if (route.name === "topics") await renderTopics();
       else if (route.name === "week") await renderWeek();
+      else if (route.name === "make") await window.TCEStudio.make($("view"), { api: api, go: go, esc: esc, status: status, prefix: prefix });
       else if (route.name === "hooks") await renderHooks();
+      else if (route.name === "trends") await renderTrends();
       else if (route.name === "library") await renderLibrary();
       else if (route.name === "rules") await renderRules();
       else if (route.name === "settings") await renderSettings();

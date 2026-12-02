@@ -399,6 +399,7 @@ def upload_json(u: RecordingUpload) -> dict[str, Any]:
         "duration_s": u.duration_s,
         "status": u.status,
         "status_detail": u.status_detail,
+        "edit_running": u.status in BUSY_STATUSES or AUTO_MARK in (u.job_ids or []),
         "has_transcript": bool(u.transcript),
         "transcript": u.transcript,
         "edit_plan": plan,
@@ -610,6 +611,8 @@ async def upload_recording(
             .limit(1)
         )
     ).scalar_one_or_none()
+    from tce.hooks import edit_open
+    edit_open.capture(final, edit_open.binding(ws, candidate.id, packet.id if packet else None))
     row = RecordingUpload(
         id=upload_id,
         workspace_id=ws,
@@ -1123,6 +1126,19 @@ async def _compute_plan(
             for i, m in sorted(marks.items())
             if m == "phone cut its end short" and i in kept
         ]
+    from tce.hooks import edit_open
+    snapshot = edit_open.frozen(row)
+    candidate_id = getattr(row, "candidate_id", None)
+    if snapshot is None and candidate_id is not None and edit_open.hook_on(ws, candidate_id) is not None:
+        snapshot = edit_open.binding(ws, candidate_id, getattr(row, "packet_id", None))
+    if snapshot is not None and snapshot.get("hook_id"):
+        plan["studio_opening"] = snapshot
+        # Preserve explicit opening choices on a phrase-level transcript or a freshly computed cut.
+        durable = {k:v for k,v in (previous.get("overrides") or {}).items() if k in {"style","studio_inputs","pictures"}}
+        if durable:
+            plan["overrides"] = {**(plan.get("overrides") or {}), **durable}
+    if "studio_revisions" in previous:
+        plan["studio_revisions"] = previous["studio_revisions"]
     row.edit_plan = plan
     mc = plan["meaning_check"]
     drops = [d for d in plan["dropped"] if d["reason"] != "pause"]
@@ -1236,6 +1252,7 @@ class _Styled:
     keep: list[list[float]]  # what the file was cut on: the edit with the air taken out
     cache: dict[str, Any]
     backdrop: dict[str, Any] | None = None  # 18-Nov: what the new-backgrounds step did
+    opening: str = ""  # T-25711: how the edit opens on the hook picked for this topic
 
     def detail(self, length: str, top_text: str | None, denoise: str | None) -> str:
         # The engine's three short-reel pacing lines (first word on frame 1, a 0.2 s tail, no
@@ -1256,16 +1273,18 @@ class _Styled:
             f"Creatorz style ready: {self.shots} shots, {length} long, checklist {passed} of {len(scored)}"
             + (f". This style leaves out {' and '.join(missing)}" if missing else "")
             + backdrop_config.said(self.backdrop)
+            + (f". {self.opening.rstrip('.')}" if self.opening else "")
         )[:500]
 
 
 async def _render_creatorz(
     upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, src: Path, plan: dict[str, Any], keep: list[list[float]],
     size: tuple[int, int], out: Path, lang: str, transcript: list[dict[str, Any]], report,
-    late_ms: int = 0,
+    late_ms: int = 0, hook: Any = None, fmt: Any = None,
 ) -> tuple[_Styled | None, str | None]:
     """The finished Creatorz file at `out` and what the render needs to say about it, or
     (None, why) so the same render makes the Pill version instead."""
+    from tce.hooks import edit_open, format_edit, library as hook_library
     from tce.llm import LLMUnavailable
     from tce.llm.queue import QueueError
 
@@ -1276,7 +1295,7 @@ async def _render_creatorz(
         return None, "this video has no word-by-word transcript"
     levels = await _levels(src)
     tight = [list(r) for r in keep]
-    if levels:
+    if levels and not (fmt and fmt.id == "beat-montage"):
         floor = tightcut.find_activity(levels).low_db + 2.0  # this recording's own "speech has stopped" level
         tight = creatorz_reels.tighten_keep(
             keep, levels, words, protect=laugh_rules.spans(plan), transcript=transcript, edge_db=floor
@@ -1285,6 +1304,12 @@ async def _render_creatorz(
         return None, "there is no voice in this edit"
     pictures = creatorz_reels.pictures_of(plan)
     key = creatorz_reels.moments_key(tight, words, pictures)
+    if hook is not None:  # T-25711: a hook picked for this topic asks the moments again
+        key = f"{key}-{hook.id}-{edit_open.RECIPE_VERSION}-{(plan.get('studio_opening') or {}).get('opening_version','legacy')}"
+    if fmt is not None:  # T-25834: so does a trend format
+        # Distinct approved packet versions can share footage and have different spoken anchors.
+        anchors = hashlib.sha256(repr(getattr(fmt, "approved_lines", ())).encode()).hexdigest()[:12]
+        key = f"{key}-{fmt.id}-studio4-{anchors}"
 
     async def ask(prompt: str, system: str, schema: dict[str, Any], try_no: int) -> dict[str, Any]:
         try:
@@ -1300,21 +1325,41 @@ async def _render_creatorz(
     work = src.with_name(f".{src.stem}-creatorz-{attempt}")
     try:
         saved = plan.get("creatorz") or {}
-        if saved.get("key") == key and saved.get("moments"):
+        reuse_moments = saved.get("key") == key and saved.get("moments")
+        shots = await asyncio.to_thread(creatorz_reels.shots_for, tight, words) if hook or fmt or not reuse_moments else []
+        inputs = (plan.get("overrides") or {}).get("studio_inputs") or (plan.get("studio_opening") or {}).get("inputs") or {}
+        recipe = edit_open.recipe(hook, shots, pictures, inputs) if hook is not None else None
+        if recipe and fmt:
+            from tce.hooks import format_edit
+            recipe["format_labels"] = format_edit.ensure_beats([], shots, fmt)[2]
+        if reuse_moments:
             chosen = {"moments": saved["moments"], "punchline": saved.get("punchline")}
+            if saved.get("opening"):
+                chosen["opening"] = saved["opening"]
         else:
             await report("Creatorz style: choosing the words that pop, on the subscription")
-            shots = await asyncio.to_thread(creatorz_reels.shots_for, tight, words)
-            chosen = await creatorz_reels.get_moments(shots, lang, ask, pictures=pictures)
+            try:
+                chosen = await creatorz_reels.get_moments(shots, lang, ask, pictures=pictures, hook=hook, fmt=fmt)
+            except creatorz_reels.CreatorzFailed:
+                if recipe is None:
+                    raise
+                # The opening and trend cues are deterministic. An unavailable creative writer cannot erase the user's edit.
+                beats, detail, _ = format_edit.ensure_beats([], shots, fmt) if fmt else ([], "", [])
+                chosen = {"moments":beats, "punchline":None, "opening":detail}
         # 11-Nov: the engine gets each picture as its file; the saved moments keep the ids.
         moments, missing = creatorz_reels.with_picture_files(
             chosen["moments"], pictures, creatorz_reels.pictures_dir(src)
         )
         if missing:
             _log.warning("creatorz %s: left out picture(s) %s, the file is gone", upload_id, ", ".join(missing))
+        if fmt is not None:
+            chosen["format_receipt"] = format_edit.receipt(fmt, shots, moments)
         made = await creatorz_reels.render_reel(
             src=src, words=words, keep=tight, lang=lang, work=work, moments=moments,
-            punchline=chosen["punchline"], bed=creatorz_reels.bed_for(upload_id), on_status=report,
+            **({"studio_opening":recipe, "studio_pictures":{
+                str(p["id"]):str(creatorz_reels.pictures_dir(src) / Path(str(p["file"])).name) for p in pictures
+            }} if recipe else {}),
+            punchline=chosen["punchline"], bed=None if fmt and fmt.id=="beat-montage" else creatorz_reels.bed_for(upload_id), on_status=report,
             caption_gap_s=caption_gap_s(plan.get("overrides")),
             caption_anchors=[w["caption_anchor"] for w in wordbox.on_edit_timeline(
                 plan.get("words") or [], tight, (plan.get("overrides") or {}).get("caption_anchors")
@@ -1323,6 +1368,8 @@ async def _render_creatorz(
             backdrop=backdrop_config.for_render(ws, upload_id, src, plan),
             # 19-Nov: the sound a moment later when this recording's lips trail it.
             **({"sound_delay_ms": late_ms} if late_ms else {}),
+            # T-25711: his color from the hook studio, when he chose one.
+            **({"accent": accent} if (accent := hook_library.accent_rgb(ws)) else {}),
         )
         os.replace(made.voice, creatorz_voice_path(out))
         os.replace(made.out, out)
@@ -1333,9 +1380,17 @@ async def _render_creatorz(
     finally:
         shutil.rmtree(work, ignore_errors=True)
     await media.make_light_copy(out, report)
+    actual = getattr(made, "studio_opening", None)
+    if hook is not None:
+        applied = actual and actual.get("state") == "applied"
+        chosen["studio_receipt"] = actual or {"id": hook.id, "state":"needs_input", "reason":"The opening has no rendered frames."}
+        reason = chosen["studio_receipt"].get("reason") or "The selected opening was not rendered."
+        chosen["opening"] = f"Opens with {hook.name}." if applied else f"{hook.name}: {reason}"
+    if fmt is not None and (hook is not None or missing):
+        chosen["opening"] = " ".join(filter(None, [chosen["opening"] if hook is not None else "", chosen["format_receipt"]["detail"]]))
     return _Styled(made.shots, made.checklist, made.captions, tight, {
         "key": key, "keep": tight, **chosen, "pictures": creatorz_reels.pictures_seen(pictures),
-    }, made.backdrop), None
+    }, made.backdrop, chosen.get("opening", "")), None
 
 
 async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: str, *,
@@ -1347,8 +1402,18 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
         async with session_factory()() as s:
             row = await _load(s, upload_id, ws)
             src, plan, duration = Path(row.storage_path), dict(row.edit_plan or {}), row.duration_s
+            candidate_id, packet_id = row.candidate_id, row.packet_id
+            packet_lines = None
+            if packet_id and mode == "cut" and src.suffix.lower() not in media.AUDIO_EXTS:
+                packet_lines = await s.scalar(select(RecordingPacket.script_phrases).where(
+                    RecordingPacket.id == packet_id, RecordingPacket.workspace_id == ws,
+                    RecordingPacket.candidate_id == candidate_id,
+                ))
             words = list(row.transcript or [])
             previous_ref = row.render_ref
+            from tce.hooks import edit_open
+            requested_opening = edit_open.frozen(row) or edit_open.binding(ws, row.candidate_id, row.packet_id)
+            plan["studio_opening"] = requested_opening
             first_preview = not (row.edited_path or previous_ref)
             if qc_retry and row.edited_path and previous_ref:
                 previous = _read_render_sidecar(row.edited_path)
@@ -1371,7 +1436,12 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
         late_ms = 0 if audio_only else media.sound_delay_for(await media.picture_gap_ms(src))
         if size is None:
             raise RuntimeError("could not read the video frame size with ffprobe")
-        out = src.with_name(f"{src.stem}-edited.mp4")
+        # Keep the bytes of a Studio revision immutable even if a superseded attempt finishes late.
+        from tce.hooks import format_edit
+        fmt = format_edit.format_on(ws, candidate_id, packet_id, packet_lines) if mode == "cut" and not audio_only else None
+        studio_revision = bool(requested_opening.get("hook_id") or fmt or plan.get("studio_revisions"))
+        file_tag = "-" + hashlib.sha256(attempt.encode()).hexdigest()[:14] if studio_revision else ""
+        out = src.with_name(f"{src.stem}{file_tag}-edited.mp4")
         # TJ's look (28-Sep): the word being said on an orange box, when every caption
         # word has its own timing and Roboto can draw it; the plain captions otherwise.
         band_dir = src.with_name(f".{src.stem}-captions-{attempt}")
@@ -1392,11 +1462,52 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
         # stays, only how the edit looks; if it cannot run he gets the Pill version and why.
         styled: _Styled | None = None
         style_failure = None
-        if mode == "cut" and not audio_only and creatorz_reels.style_of(plan) == creatorz_reels.CREATORZ:
+        # T-25711: the hook picked for this topic in the hook library. A video with no style
+        # chosen gets the Creatorz edit when the editor can draw that hook, so it opens with it.
+        # T-25834: so does a trend format on the topic; the edit puts its words on screen.
+        from tce.hooks import edit_open
+
+        hook = edit_open.for_upload(ws, row) if mode == "cut" and not audio_only else None
+        chosen_style = (plan.get("overrides") or {}).get("style")
+        wants_creatorz = creatorz_reels.style_of(plan) == creatorz_reels.CREATORZ or (
+            chosen_style is None
+            and ((hook is not None and hook.id in edit_open.DRAWN) or fmt is not None)
+            and (hook is not None or fmt is not None or creatorz_reels.enabled_for(ws))
+        )
+        montage_opening = None
+        silent_montage = bool(fmt and fmt.id=="beat-montage" and not spoken)
+        plain_footage = bool(hook and hook.id in edit_open.SPEECH_OPTIONAL and not spoken and not fmt)
+        if silent_montage or plain_footage:
+            source_media = await media.probe_media(src)
+            if silent_montage:
+                from tce.hooks import montage
+                await report("Cutting your source clips to the original 120 BPM beat")
+                keep = montage.spans(keep, duration)
+                await montage.render(src, out, keep)
+            else:
+                from tce.hooks import original_footage
+                await report("Cutting the original footage and keeping its recorded sound")
+                await original_footage.render(src, out, keep, bool(source_media.get("has_audio")))
+            if hook is not None:
+                from tce.production.creatorz.engine.creatorz_reel.opening import overlay_encoded
+                pictures = creatorz_reels.pictures_of(plan)
+                files = {str(p["id"]):creatorz_reels.pictures_dir(src)/Path(str(p["file"])).name for p in pictures}
+                recipe = edit_open.recipe(hook, creatorz_reels.shots_for(keep, []), pictures, requested_opening.get("inputs"))
+                if hook.id == "hands-sound-first" and (not source_media.get("has_audio") or silent_montage):
+                    recipe.update(state="needs_input", reason="Use an edit that keeps the recorded action sound.")
+                await report("Compositing the selected opening over your footage")
+                montage_opening = await asyncio.to_thread(overlay_encoded, out, size, recipe, files)
+            await media.make_light_copy(out, report)
+            plan = {**plan, "keep": keep}
+            cues, srt_text, on_edit = [], "", []
+        elif mode == "cut" and not audio_only and wants_creatorz:
+            if fmt and fmt.id == "beat-montage":
+                from tce.hooks import montage
+                keep = montage.spans(keep, duration)
             styled, style_failure = await _render_creatorz(
                 upload_id, ws, attempt, src, plan, keep, size, out, lang,
                 [w for w in words if w.get("start_s") is not None and w.get("end_s") is not None], report,
-                late_ms=late_ms,
+                late_ms=late_ms, hook=hook, fmt=fmt,
             )
         if styled is not None:
             # From here on this render's clock is the one it was cut on, for every reader.
@@ -1407,7 +1518,7 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
             on_edit = wordbox.on_edit_timeline(spoken, keep, (plan.get("overrides") or {}).get("caption_anchors"))
         top = None
         made: dict[str, Any] = {}
-        if styled is None:
+        if styled is None and not (silent_montage or plain_footage):
             if not audio_only and on_edit and wordbox.usable(on_edit, lang):
                 await report(f"Drawing {len(on_edit)} caption words, each boxed while you say it")
                 pages = wordbox.pages(on_edit, lang, gap_s=caption_gap_s(plan.get("overrides")))
@@ -1441,9 +1552,9 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
                 )
             finally:
                 shutil.rmtree(band_dir, ignore_errors=True)
-        srt = src.with_name(f"{src.stem}-edited.srt")
+        srt = out.with_suffix(".srt")
         srt.write_text(srt_text, encoding="utf-8")
-        src.with_name(f"{src.stem}-edited.vtt").write_text(to_vtt(cues), encoding="utf-8")
+        out.with_suffix(".vtt").write_text(to_vtt(cues), encoding="utf-8")
         # 3-Oct, Jennifer's check: what this render's captions were drawn from, and what
         # the render did about loudness, kept beside the file. The check reads the
         # render's own data, never a plan that may have moved on since.
@@ -1462,6 +1573,14 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
             "denoise": made.get("denoise"),
             "top_caption": top_text if top else None,
         }
+        if silent_montage:
+            sidecar["trend_format"] = {"id": "beat-montage", "name":fmt.name, "state":"applied", "bpm":120,
+                                       "track":"original", "detail":"Cut to the original 120 BPM rhythm."}
+        elif fmt is not None:
+            sidecar["trend_format"] = (styled.cache.get("format_receipt") if styled else None) or {
+                "id": fmt.id, "name": fmt.name, "state": "needs_input",
+                "detail": style_failure or "Choose the Creatorz style and apply your video format.",
+            }
         if styled is not None:
             sidecar["style"] = creatorz_reels.CREATORZ
             sidecar["checklist"] = styled.checklist
@@ -1481,8 +1600,12 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
             sidecar["sound_delay_ms"] = late_ms
         _write_render_sidecar(out, sidecar)
         async with session_factory()() as s:
-            row = await _load(s, upload_id, ws)
+            row = (await s.execute(select(RecordingUpload).where(
+                RecordingUpload.id == upload_id, RecordingUpload.workspace_id == ws).with_for_update())).scalar_one()
             if not _owns(row, attempt):
+                if studio_revision:
+                    for path in (out,srt,out.with_suffix(".vtt"),media.preview_path(out),render_sidecar(out),creatorz_voice_path(out)):
+                        path.unlink(missing_ok=True)
                 return
             if styled is not None:
                 row.edit_plan = {**dict(row.edit_plan or {}), "creatorz": styled.cache}
@@ -1494,6 +1617,18 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
             # say it is the file he watches.
             row.rendered_keep = frame_keep(keep)
             row.render_ref = delivered_ref
+            actual_opening = montage_opening or (styled.cache.get("studio_receipt") if styled is not None else None) or {}
+            revisions = dict((row.edit_plan or {}).get("studio_revisions") or {})
+            revisions[delivered_ref] = {
+                **requested_opening, "render_ref": delivered_ref, "requested_hook_id":requested_opening.get("hook_id"),
+                "hook_id":actual_opening.get("id") if actual_opening.get("state")=="applied" else None,
+                "state": actual_opening.get("state") or ("needs_input" if requested_opening.get("hook_id") else "none"),
+                "reason": actual_opening.get("reason") or (style_failure or ""),
+                **({"trend_format": sidecar["trend_format"]} if "trend_format" in sidecar else {}),
+                "file":out.name if studio_revision else None,
+            }
+            if studio_revision:
+                row.edit_plan = {**(row.edit_plan or {}), "studio_opening":requested_opening, "studio_revisions":revisions}
             kept_s = sum(e - b for b, e in keep)
             what = (
                 "Uncut captioned MP4 ready (nothing removed)"
@@ -1507,8 +1642,15 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
                 + (", word-box captions" if band else f", {len(cues)} captions burned in")
                 + ", plus a subtitle track and SRT and VTT sidecars"
             )
-            if styled is not None:
+            if silent_montage or plain_footage:
+                row.status_detail = (f"Beat montage ready: {len(keep)} source clips on an original 120 BPM rhythm."
+                                     if silent_montage else "Original footage edited without captions.")
+                if hook:
+                    row.status_detail += f" Opens with {hook.name}." if actual_opening.get("state")=="applied" else " " + (actual_opening.get("reason") or "The opening needs another input.")
+            elif styled is not None:
                 row.status_detail = styled.detail(fmt_ts(kept_s), top_text, denoise)
+            elif hook and not wants_creatorz:
+                row.status_detail = f"{hook.name} needs the Creatorz edit style. " + row.status_detail
             elif style_failure:
                 row.status_detail = f"Creatorz style could not be made ({style_failure}), so this is the Pill version. {row.status_detail}"[:500]
             row.job_ids = _with_lease(row.job_ids, None)
@@ -1642,8 +1784,17 @@ async def render_upload(
     await reconcile_interrupted_uploads(db, ws)
     row = await _upload(db, ws, upload_id)
     body = body or RenderRequest()
-    if not row.edit_plan:
-        raise HTTPException(status_code=409, detail="Plan the edit before rendering")
+    if not (row.edit_plan or {}).get("keep"):
+        from tce.hooks import edit_open, format_edit, montage
+        fmt = format_edit.format_on(ws, row.candidate_id, row.packet_id)
+        hook = edit_open.for_upload(ws, row)
+        if body.mode == "cut" and not row.transcript and row.duration_s and (
+            (fmt and fmt.id == "beat-montage") or (not fmt and hook and hook.id in edit_open.SPEECH_OPTIONAL)
+        ):
+            keep = montage.spans([], row.duration_s) if fmt else [[0.0, row.duration_s]]
+            row.edit_plan = {**(row.edit_plan or {}), "keep":keep, "words":[], "meaning_check":{"status":"ok","issues":[]}}
+        else:
+            raise HTTPException(status_code=409, detail="Plan the edit before rendering")
     await _refuse_while_sitting(db, ws, row.id)
     if (
         body.mode == "cut"
@@ -1869,7 +2020,9 @@ async def _picture_row(
         await reconcile_interrupted_uploads(db, ws)
     row = await _upload(db, ws, upload_id)
     if changing:
-        if not row.edit_plan or not row.storage_path:
+        from tce.api.private_access import studio_pilot
+        studio_workspace = studio_pilot(ws) or str(ws) == str(settings.editor_default_workspace_id)
+        if not row.storage_path or (not row.edit_plan and not studio_workspace):
             raise HTTPException(status_code=409, detail="This video has no edit to add pictures to yet")
         await _refuse_while_sitting(db, ws, row.id)
         busy = upload_busy(row)
@@ -2218,6 +2371,15 @@ async def edited_file(
     if not row.edited_path or not Path(row.edited_path).exists():
         raise HTTPException(status_code=404, detail="No edited file yet")
     edited = Path(row.edited_path)
+    revision = request.query_params.get("opening_ref")
+    if revision and revision != row.render_ref:
+        saved = ((row.edit_plan or {}).get("studio_revisions") or {}).get(revision) or {}
+        name = saved.get("file")
+        if not name or Path(name).name != name:
+            raise HTTPException(404, detail="This opening version has no saved video.")
+        edited = Path(row.storage_path).parent / name
+        if not edited.is_file() or _read_render_sidecar(edited).get("render_ref") != revision:
+            raise HTTPException(404, detail="This opening version is unavailable.")
     light = media.preview_path(edited)
     if preview and not download and light.exists() and light.stat().st_mtime >= edited.stat().st_mtime:
         edited = light
@@ -2411,6 +2573,12 @@ async def recording_queue(
         if candidate is not None and packet is not None and candidate.workspace_id == ws:
             rows.append((candidate, packet))
     ideas: list[dict[str, Any]] = []
+    # T-25711: the visual hook picked for each video in the hook library, so the
+    # studio coaches it without a second request. A workspace with no library has none.
+    from tce.hooks import format_library
+    from tce.hooks import library as hook_library
+
+    hook_week = lineup_service.week_start_for(None).date().isoformat()
     for candidate, packet in rows:
         active = (
             await db.execute(
@@ -2441,6 +2609,12 @@ async def recording_queue(
                 "packet_format": "v2" if packet.hook_options and packet.beats else "legacy",
                 "active_session_id": str(active.id) if active else None,
                 "active_session_status": active.status if active else None,
+                "visual_hooks": [
+                    {**hook, "preview_url": f"hooks/{hook['id']}/preview"}
+                    for hook in hook_library.for_video(ws, hook_week, str(candidate.id))
+                ],
+                # T-25834: the trend format on this video, step by step for the recording cards
+                "trend_formats": format_library.for_video(ws, hook_week, str(candidate.id), packet.id, packet.script_phrases),
             }
         )
     # 25-Nov: the studio's "To continue recording" tab. Videos he stopped partway
@@ -5621,6 +5795,28 @@ def _media_token(upload_id: uuid.UUID) -> str:
     return hashlib.sha256(f"social-media|{upload_id}|{key}".encode()).hexdigest()[:40]
 
 
+async def _talk_for_posts(
+    row: RecordingUpload, words: list[dict[str, Any]], keep: list[list[float]],
+    kept: list[dict[str, Any]] | None, persona: Any,
+) -> tuple[str, str] | None:
+    """30-Nov: a filmed talk with an agent is written up as the conversation it is:
+    (its lines by speaker, its brief) for the post writer. None for any other video,
+    and for a filmed book session (a listening session, not a talk with an agent)."""
+    if getattr(row, "source", None) != agent_talks.SOURCE:
+        return None
+    if agent_talks.book_episode(row.agent_name) is not None:
+        return None
+    agent = agent_talks.display_name(row.agent_name)
+    host = (getattr(persona, "name", None) or "Ziv") if persona is not None else "Ziv"
+    try:
+        voices = await talk_voices(row, words)
+    except Exception:  # noqa: BLE001 - the posts are still written, as one voice
+        voices = None
+    speakers = dict(voices.labels) if voices is not None and voices.known else None
+    spoken = publishing.spoken_dialogue(words, keep, kept, speakers, agent, host)
+    return spoken, publishing.talk_brief(agent, host, known=speakers is not None)
+
+
 async def draft_posts(upload_id: uuid.UUID, ws: uuid.UUID, *, rewrite: bool = False) -> None:
     """Write the four posts from what he says in the edit. Never touches a post that
     is already out, going out, or scheduled."""
@@ -5655,6 +5851,11 @@ async def draft_posts(upload_id: uuid.UUID, ws: uuid.UUID, *, rewrite: bool = Fa
                 script_posts = {"facebook": packet.facebook_post or "", "linkedin": packet.linkedin_post or ""}
         candidate_id = row.candidate_id
         spoken = publishing.spoken_text(words, keep, (row.edit_plan or {}).get("words"))
+        talk = await _talk_for_posts(row, words, keep, (row.edit_plan or {}).get("words"), persona)
+        if talk is not None:
+            spoken, brief = talk
+        else:
+            brief = None
         from tce.editorial import lineup as lineup_service
 
         rules = await lineup_service.post_rules(s, ws)
@@ -5672,7 +5873,7 @@ async def draft_posts(upload_id: uuid.UUID, ws: uuid.UUID, *, rewrite: bool = Fa
     try:
         answer = await _ask(
             publishing.COPY_JOB,
-            publishing.copy_prompt(title, spoken, rules, script_posts),
+            publishing.copy_prompt(title, spoken, rules, script_posts, talk=brief),
             system,
             schema,
             ws,
@@ -5758,6 +5959,11 @@ async def revise_posts(upload_id: uuid.UUID, ws: uuid.UUID, request: str) -> Non
         current = {p: dict(pub.copy or {}) for p, pub in pubs.items()}
         locked = [p for p, pub in pubs.items() if pub.status in ("posted", "scheduled", "posting")]
     spoken = publishing.spoken_text(words, keep, kept_words)
+    persona = await _persona(ws)
+    talk = await _talk_for_posts(row, words, keep, kept_words, persona)
+    brief = None
+    if talk is not None:
+        spoken, brief = talk
 
     async def finish(detail: str | None, copies: dict[str, dict[str, Any]] | None) -> None:
         async with session_factory()() as s:
@@ -5769,7 +5975,6 @@ async def revise_posts(upload_id: uuid.UUID, ws: uuid.UUID, request: str) -> Non
                 pub.status, pub.detail = "draft", detail
             await s.commit()
 
-    persona = await _persona(ws)
     refused = _no_owner_writer(ws, persona)
     if refused:
         await finish(refused, None)
@@ -5777,7 +5982,7 @@ async def revise_posts(upload_id: uuid.UUID, ws: uuid.UUID, request: str) -> Non
     try:
         answer = await _ask(
             publishing.REVISE_JOB,
-            publishing.revise_prompt(title, spoken, rules, current, locked, request),
+            publishing.revise_prompt(title, spoken, rules, current, locked, request, talk=brief),
             publishing.revise_system(persona),
             publishing.copy_schema(persona),
             ws,
@@ -6051,6 +6256,11 @@ async def _publish_side_by_side(
     try:
         for platform in platforms:
             await mark(platform, status="posting", detail="Making the upload copy of the video")
+        # The post is only attributed if its version stays the same from social encoding to the receipt.
+        from tce.hooks.studio_outcomes import revision
+        async with session_factory()() as db:
+            source_upload = await _load(db, upload_id, ws)
+            opening_sent = revision(source_upload, source_upload.render_ref)
         social = await _social_copy(upload_id, ws)
     except Exception as exc:  # noqa: BLE001
         for platform in platforms:
@@ -6093,8 +6303,14 @@ async def _publish_side_by_side(
         if candidate_id and result["post_id"]:
             async with rows:
                 async with session_factory()() as s:
+                    receipt_opening = None
+                    if opening_sent:
+                        current = await _load(s, upload_id, ws)
+                        if current.render_ref == opening_sent["render_ref"]:
+                            receipt_opening = {"studio_opening": opening_sent}
                     s.add(
                         PublicationReceipt(
+                            outcome=receipt_opening,
                             workspace_id=ws, candidate_id=candidate_id, platform=platform,
                             external_post_id=str(result["post_id"])[:300], url=url,
                             published_at=_utcnow(),

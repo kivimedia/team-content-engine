@@ -76,6 +76,21 @@ async def _pending_reviews(db: AsyncSession, ws: uuid.UUID) -> int:
     return int(result.scalar_one() or 0)
 
 
+
+def _continuing_rows(continuing: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The videos sent back to be finished, as the owner's Record card needs them."""
+    return [
+        {
+            "continue_upload_id": item["continue_upload_id"],
+            "candidate_id": item["candidate_id"],
+            "title": item["title"],
+            "repeat_line": item.get("repeat_line"),
+            # Being joined to its first part: it cannot be opened until that is done.
+            "building": item.get("active_session_status") == "finalizing",
+        }
+        for item in continuing
+    ]
+
 def _next_action(
     *,
     week: dict[str, Any],
@@ -230,6 +245,10 @@ async def build(db: AsyncSession, ws: uuid.UUID, *, sessionmaker: Any = None) ->
             "pending_reviews": pending_reviews,
             "to_continue": len(continuing),
         },
+        # 1-Dec (QC call), Ziv: "it should prioritize in the queue stuff that you need to
+        # finalize a video over new stuff on the today". The owner's Record card and its
+        # batch read these, oldest sent first, before any new script.
+        "continuing": _continuing_rows(continuing),
         "worker": {
             "online": bool(worker.get("online")),
             # Shown only when it is false, so a healthy engine stays silent.

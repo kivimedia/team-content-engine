@@ -109,6 +109,34 @@
       </div>
     </section>
 
+    <section id="visualHookSheet" class="visual-hook-sheet" hidden role="dialog" aria-modal="true" aria-labelledby="visualHookSheetTitle">
+      <div class="visual-hook-sheet-inner">
+        <span class="visual-hook-label">Visual hook for this video</span>
+        <h2 id="visualHookSheetTitle"></h2>
+        <video id="visualHookClip" class="visual-hook-clip" muted loop playsinline preload="metadata"></video>
+        <p id="visualHookWhat" class="visual-hook-what"></p>
+        <strong class="visual-hook-label">Before you press record</strong>
+        <ul id="visualHookCoach" class="visual-hook-coach"></ul>
+        <button id="visualHookReady" type="button" class="visual-hook-ready">Ready to record</button>
+      </div>
+    </section>
+
+    <section id="formatSheet" class="visual-hook-sheet format-sheet" hidden role="dialog" aria-modal="true" aria-labelledby="formatSheetTitle">
+      <div class="visual-hook-sheet-inner">
+        <span class="visual-hook-label" id="formatSheetKicker"></span>
+        <h2 id="formatSheetTitle"></h2>
+        <img id="formatStepDrawing" class="format-step-drawing" alt="">
+        <p id="formatStepSay" class="format-step-say"></p>
+        <p id="formatStepScreen" class="format-step-screen"></p>
+        <strong class="visual-hook-label">On camera</strong>
+        <ul id="formatStepCoach" class="visual-hook-coach"></ul>
+        <div class="format-step-nav">
+          <button id="formatStepBack" type="button" class="visual-hook-how">Back</button>
+          <button id="formatStepNext" type="button" class="visual-hook-ready">Next step</button>
+        </div>
+      </div>
+    </section>
+
     <section id="studioView" class="studio-view" hidden>
       <div class="camera-stage">
         <video id="camera" playsinline muted></video>
@@ -117,6 +145,7 @@
           <strong>Front camera</strong>
           <span>Camera and microphone start only when you press Record.</span>
           <span id="cameraTip" class="record-tip">Framing tip: hold the phone at arm's length on the wide lens, with a little sky or wall above your head. It leaves room for text and keeps your head in the frame.</span>
+          <span id="cameraHookTip" class="record-tip camera-hook-tip" hidden></span>
         </div>
         <div id="recordingFlag" class="recording-flag" hidden><span></span> Recording</div>
         <div id="timer" class="camera-timer" hidden>00:00</div>
@@ -127,6 +156,14 @@
         <h1 id="scriptTitle"></h1>
         <p id="bigIdea"></p>
         <div id="hookPanel" class="hook-panel"></div>
+        <div id="visualHook" class="visual-hook" hidden>
+          <span class="visual-hook-line">Visual hook: <strong id="visualHookTitle"></strong></span>
+          <button id="visualHookHow" type="button" class="visual-hook-how">How to film it</button>
+        </div>
+        <div id="trendFormat" class="visual-hook trend-format-line" hidden>
+          <span class="visual-hook-line">Format: <strong id="trendFormatTitle"></strong></span>
+          <button id="trendFormatHow" type="button" class="visual-hook-how">Step by step</button>
+        </div>
         <section id="hookChooser" class="hook-chooser" hidden aria-labelledby="hookChooserTitle">
           <div class="hook-chooser-head">
             <strong id="hookChooserTitle">Choose the opening</strong>
@@ -207,7 +244,7 @@
     </form>
   </dialog>
 
-  <!-- The same five destinations as the rest of the workspace. The studio is
+  <!-- The same destinations as the rest of the workspace. The studio is
        still one page of its own, but choosing what to record should not feel
        like leaving the app. It is hidden once the studio opens, where the
        recording controls own the bottom of the screen. Hrefs get the /tce
@@ -218,9 +255,50 @@
     <a href="/week"    data-route="week"><span class="glyph" aria-hidden="true">&#9635;</span>This week</a>
     <a href="/record"  data-route="record" aria-current="page"><span class="glyph" aria-hidden="true">&#9679;</span>Record</a>
     <a href="/library" data-route="library"><span class="glyph" aria-hidden="true">&#9638;</span>Library</a>
+    <a href="/hooks"   data-route="hooks" class="hooks-entry"><span class="glyph" aria-hidden="true">&#10022;</span>Hooks</a>
+    <a href="/trends"  data-route="trends" class="hooks-entry"><span class="glyph" aria-hidden="true">&#9650;</span>Trends</a>
     <a href="/book"    data-route="book" class="book-entry"><span class="glyph" aria-hidden="true">&#9636;</span>Book</a>
   </nav>
 
+<script>
+/* T-26416 (Ziv, 29-Nov-2026): "All buttons on kmbot and tce must be fully seen and
+   not blocked." The page keeps room under its last button for the fixed bars at the
+   bottom of the screen. This measures their real height, so the room is right when a
+   label wraps or the action bar appears: --nav-room is the tab bar, and
+   --bar-room-bottom everything fixed at the bottom together. Reads only. */
+(function () {
+  var root = document.documentElement, queued = false;
+  function shown(el) {
+    if (el.hidden) return null;
+    var s = getComputedStyle(el);
+    if (s.display === "none" || s.position !== "fixed") return null;
+    var r = el.getBoundingClientRect();
+    return r.height > 0 ? r : null;
+  }
+  function measure() {
+    queued = false;
+    var nav = document.querySelector(".bottom-nav"), r = nav && shown(nav);
+    root.style.setProperty("--nav-room", (r ? Math.ceil(r.height) : 0) + "px");
+    var room = 0, bars = document.querySelectorAll(".bottom-nav, .action-bar");
+    for (var i = 0; i < bars.length; i++) {
+      var b = shown(bars[i]);
+      if (b) room = Math.max(room, window.innerHeight - b.top);
+    }
+    root.style.setProperty("--bar-room-bottom", Math.ceil(room) + "px");
+  }
+  function soon() { if (!queued) { queued = true; requestAnimationFrame(measure); } }
+  measure();
+  window.addEventListener("resize", soon);
+  window.addEventListener("load", soon);
+  var watch = document.querySelectorAll(".bottom-nav, .action-bar");
+  if (window.ResizeObserver) { var ro = new ResizeObserver(soon); for (var i = 0; i < watch.length; i++) ro.observe(watch[i]); }
+  if (window.MutationObserver) {
+    var mo = new MutationObserver(soon);
+    mo.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    for (var j = 0; j < watch.length; j++) mo.observe(watch[j], { attributes: true, attributeFilter: ["hidden", "class", "style"], childList: true });
+  }
+})();
+</script>
   <script src="take-reward.js" defer></script>
   <script src="recording-resume.js" defer></script>
   <script src="recording.js" defer></script>

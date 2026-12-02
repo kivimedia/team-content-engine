@@ -82,10 +82,50 @@ def _headline(it):
     it['img'], it['pos'] = img, [W // 2, round(cy)]
 
 
+def _source_credit_image(credit):
+    import textwrap
+    from PIL import Image
+
+    lines = textwrap.wrap("Source: " + credit[:120], width=44)
+    labels = [draw.text_img(line, draw.fit(line, 740, 42, W - 160), draw.WHITE, margin=5, shadow=False)
+              for line in lines]
+    width = min(W - 80, max(label.width for label in labels) + 32)
+    height = sum(label.height for label in labels) + 22
+    band = Image.new('RGBA', (width, height), (16, 19, 25, 238))
+    y = 11
+    for label in labels:
+        band.alpha_composite(label, (16, y))
+        y += label.height
+    return band
+
+
+def _reaction_inset_widths(width):
+    inset_width, border = round(width * 0.28), max(2, width // 300)
+    left = width - inset_width - 2 * border - width // 18
+    return left, inset_width, border
+
+
+def _reaction_cutaway(frame, creator_frame, credit):
+    """Keep the creator visible over the cleared source and stamp its credit into the actual pixels."""
+    from PIL import Image, ImageOps
+
+    width, height = frame.size
+    left, inset_width, border = _reaction_inset_widths(width)
+    inset_size = (inset_width, round(height * 0.25))
+    inset = ImageOps.fit(creator_frame.convert('RGB'), inset_size, method=Image.Resampling.LANCZOS)
+    inset = ImageOps.expand(inset, border=border, fill='white').convert('RGBA')
+    frame.alpha_composite(inset, (left, height - inset.height - height // 7))
+    frame.alpha_composite(credit, (width // 18, height // 12))
+    return frame
+
+
 def _images(spec, lang):
     """image(s) and spot per item; scenes get a function of their tick count"""
     for it in spec['items']:
         m, k, fo, cap_y = it['m'], it['kind'], it.get('face'), it.get('cap_y', layout.CAP_Y)
+        if k == 'insert' and m.get('source_credit'):
+            # The source itself is a full-screen cutaway; a normal badge would be hidden behind it.
+            it['source_credit_img'] = _source_credit_image(m['source_credit'])
         if k == 'headline':
             _headline(it)
         elif k == 'pair':
@@ -237,13 +277,27 @@ def run(plan, stills=None):
     caps = spec['captions']
     cap_cache = {}
 
-    def cap_img(txt):
-        if txt not in cap_cache:
-            cap_cache[txt] = draw.caption(txt)
-        return cap_cache[txt]
+    def cap_img(txt, max_width=800):
+        key = (txt, max_width)
+        if key not in cap_cache:
+            cap_cache[key] = draw.caption(txt, max_width)
+        return cap_cache[key]
 
     def cap_line(t):
         return next((y for a, b, y in spec['cap_lines'] if a <= t < b), layout.CAP_Y)
+
+    def paint_caption(frame, t, scene):
+        spoken = next((c for c in caps if c['t0'] <= t < c['t1']), None)
+        if spoken is None:
+            return
+        cx, max_width = W / 2, 800
+        if scene and scene.get('source_credit_img') is not None:
+            # The creator occupies the right side of this cutaway. Keep even a long
+            # caption readable in its own column, clear of the inset and its border.
+            inset_left = _reaction_inset_widths(W)[0]
+            cx, max_width = inset_left / 2, inset_left - 2 * layout.SIDE_SAFE
+        ci = cap_img(spoken['text'], max_width)
+        frame.alpha_composite(ci, (int(cx - ci.width / 2), int(cap_line(t) - ci.height / 2)))
 
     def scene_at(t):
         return next((it for it in items if it['layer'] == 'scene' and any(a <= t < b for a, b in it['windows'])), None)
@@ -369,6 +423,11 @@ def run(plan, stills=None):
         ['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', str(fps), '-i', '-',
          '-c:v', 'libx264', '-crf', '15', '-preset', 'medium', '-pix_fmt', 'yuv420p', os.path.join(work, 'overlay.mp4')],
         stdin=subprocess.PIPE)
+    from .opening import OpeningRenderer, SourceFrames
+    source_frames = SourceFrames(os.path.join(work, 'base.mp4'), (W,H), fps)
+    opener = OpeningRenderer(plan.get('studio_opening'), (W,H), source_frames,
+                             lambda t: _mask(work, round(t*fps)), plan.get('studio_pictures') or {},
+                             plan.get('accent') or draw.accent()[0])
     white = Image.new('RGBA', (W, H), (255, 255, 255, 255))
     for fi in range(nf):
         buf = dec.stdout.read(W * H * 3)
@@ -390,6 +449,8 @@ def run(plan, stills=None):
         scene = scene_at(t)
         if scene:
             frame = scene_frame(scene, t)
+            if scene.get('source_credit_img') is not None:
+                frame = _reaction_cutaway(frame, base, scene['source_credit_img'])
         else:
             frame = base.copy()
             act = [it for it in items if it['t0'] <= t < it['t1'] and it['layer'] != 'scene']
@@ -408,20 +469,39 @@ def run(plan, stills=None):
                     for img, cx, cy, e0, en in parts(it, t):
                         place(frame, img, cx, cy, t, e0, en)
         if scene or not hidden(t):                     # over a scene the captions always run: nothing else is saying the words
-            c = next((c for c in caps if c['t0'] <= t < c['t1']), None)
-            if c:
-                ci = cap_img(c['text'])
-                frame.alpha_composite(ci, (int(W / 2 - ci.width / 2), int(cap_line(t) - ci.height / 2)))
+            paint_caption(frame, t, scene)
         for ft in spec['flashes']:
             k = int(round((t - ft) * fps))
             if 0 <= k < 3:
                 frame = Image.blend(frame, white, (0.85, 0.45, 0.15)[k])
+        if opener.id and t < opener.plan.get('end_s',0):
+            # Apply to the actual take so an unrelated auto-generated cutaway cannot hide the opening.
+            prior = opener.frames
+            # Fit the fully composed picture under the question so that later format
+            # labels and speech captions cannot land on top of its reserved strip.
+            question = opener.id == "comment-answer" and opener.plan.get("state") == "ready"
+            overlay = base.copy() if question else opener.draw(base, t)
+            if question or opener.frames > prior:
+                frame = overlay
+                if scene and scene.get('source_credit_img') is not None:
+                    frame = _reaction_cutaway(scene_frame(scene, t), overlay, scene['source_credit_img'])
+                labels = set(opener.plan.get('format_labels') or ())
+                active_labels = [it for it in items if it['kind'] == 'headline' and it['t0'] <= t < it['t1']
+                                 and it['m'].get('text') in labels]
+                for it in active_labels:
+                    for img, cx, cy, e0, en in parts(it, t):
+                        place(frame, img, cx, cy, t, e0, en)
+                if not active_labels and opener.id not in {'hands-sound-first', 'word-by-word', 'proof-pop'}:
+                    paint_caption(frame, t, scene)
+                if question:
+                    frame = opener.draw(frame, t)
         if want is not None:
             frame.convert('RGB').save(os.path.join(work, 'stills', f't{fi / fps:06.2f}.png'))
             continue
         enc.stdin.write(frame.convert('RGB').tobytes())
         if fi % 200 == 0:
             print(f'compose: frame {fi}/{nf}', flush=True)
+    source_frames.close()
     if enc:
         enc.stdin.close()
         enc.wait()
@@ -431,6 +511,13 @@ def run(plan, stills=None):
               'ticks': sorted({x for it in items for x in it.get('ticks', [])}),
               'captions': [(round(c['t0'], 2), round(c['t1'], 2), c['text']) for c in caps], 'sky': decisions, 'look': look,
               'accent': look['accents'], 'whips': spec['whips']}
+    if opener.id:
+        events['studio_opening'] = opener.receipt()
+        if opener.receipt()['state'] == 'applied':
+            if opener.id == 'hands-sound-first':
+                events['sfx'] = [s for s in events['sfx'] if s[0] >= 1.25]
+            if opener.id == 'big-number':
+                events['sfx'].append((opener.plan['cue_s'], 'ding', -5))
     json.dump(events, open(os.path.join(work, 'events.json'), 'w', encoding='utf8'), indent=1, ensure_ascii=False)
     for d in decisions:
         print(f"compose: sky '{d['text']}' -> {d['layer']} (max hidden {d['max_hidden']}, worst letter {d['worst_letter']})")

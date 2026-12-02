@@ -181,6 +181,7 @@ FOUND = {"status": 200, "data": {"status": "found", "topic": TOPIC, "candidates"
 
 VOICE_TOOLS = [
     "tce_week",
+    "tce_trend_action",
     "tce_topic",
     "tce_edit",
     "tce_decide",
@@ -266,7 +267,7 @@ def test_every_family_loads_on_the_real_sdk(sdk_installed, tmp_path):
     assert approve["inputSchema"]["properties"]["decision"]["enum"] == ["approve", "reject"]
 
 
-def test_the_voice_seat_gets_its_13_tools_and_a_call_reaches_the_api(sdk_installed, tmp_path):
+def test_the_voice_family_lists_its_tools_and_a_call_reaches_the_api(sdk_installed, tmp_path):
     out = run(
         {
             "families": "voice",

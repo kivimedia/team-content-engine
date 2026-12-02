@@ -46,6 +46,9 @@ MISSING_WORDS = {
 # Without these three he cannot decide on the spot.
 REQUIRED = ("why_now", "evidence", "takeaway")
 
+# Words a minute he speaks on camera, for "about N seconds" (150 a minute).
+WORDS_A_SECOND = 2.5
+
 
 def _clip(value: Any, limit: int) -> str:
     text = re.sub(r"\s+", " ", str(value or "")).strip()
@@ -115,6 +118,41 @@ def _evidence_lines(evidence: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+def _seconds(phrases: list[str]) -> int:
+    words = sum(len(str(p).split()) for p in phrases)
+    if not words:
+        return 0
+    return max(5, int(round(words / WORDS_A_SECOND / 5.0)) * 5)
+
+
+def _takes(detail: dict[str, Any]) -> str:
+    """What making it takes, from what is stored: is there a script, how long it
+    runs, and is anything still holding it (18 Nov: "nothing says what it would
+    take to make")."""
+    script = detail.get("script") or {}
+    research = detail.get("research") or {}
+    parts: list[str] = []
+    phrases = [str(p).strip() for p in (script.get("script_phrases") or []) if str(p).strip()]
+    if not script:
+        parts.append("No script yet: once it is chosen, one takes a few minutes to write")
+    else:
+        n = len(phrases)
+        size = (f"{n} line" if n == 1 else f"{n} lines") if phrases else "the points only"
+        seconds = _seconds(phrases)
+        if seconds:
+            size += f", about {seconds} seconds on camera"
+        if str(script.get("status")) == "ready":
+            parts.append(f"The script is written ({size}), so it can be recorded")
+        else:
+            parts.append(
+                f"A script is written ({size}) but the safety check is holding it, "
+                "so it needs a look before recording"
+            )
+    if research and research.get("state") not in (None, "done", "failed"):
+        parts.append("research on it is still running")
+    return "; ".join(parts) + "."
+
+
 def build(detail: dict[str, Any], evidence: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """The pack for one topic, from topic_detail's own dict.
 
@@ -148,6 +186,7 @@ def build(detail: dict[str, Any], evidence: list[dict[str, Any]] | None = None) 
         "takeaway": takeaway,
         "takeaway_proposed": takeaway_proposed,
         "points": points[:POINTS],
+        "takes": _takes(detail),
     }
     missing = [key for key in MISSING_WORDS if not pack[key]]
     pack["missing"] = [MISSING_WORDS[key] for key in missing]

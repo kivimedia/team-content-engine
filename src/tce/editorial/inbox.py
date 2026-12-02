@@ -256,6 +256,15 @@ def _matches(
     decided = effective_decision(candidate, decision)
 
     if news_rules.owner_policy(getattr(candidate, "workspace_id", None)):
+        # 30-Nov (T-26676), Ziv: once he marks a topic Good it is decided, and
+        # the Topics page exists to sort ideas into types. All ideas and the
+        # source tabs (From my calls, builds, news) show only what he has not
+        # sorted yet: Good lives on This week, Bad and Needs AI work in their
+        # own tabs. Needs my thinking still waits on him, so it stays.
+        if filter_key in ("all", "calls", "builds", "code", "news") and decided in (
+            *FILED_AWAY, "this_week"
+        ):
+            return False
         if filter_key == "all":
             return True
         if filter_key == "later":

@@ -33,6 +33,8 @@ from tce.editorial.common import (
     replay_request,
 )
 from tce.editorial.safety import scan_public_text
+from tce.editorial.spoken_hooks import CRITIC_RULE as SPOKEN_HOOKS_CRITIC_RULE
+from tce.editorial.spoken_hooks import prompt_rule as spoken_hooks_rule
 from tce.editorial.voice import HOOK_RULE, first_banned
 from tce.llm import LLMRequest, LLMUnavailable
 from tce.models.editorial import EvidenceSource, RecordingPacket, TopicCandidate
@@ -103,6 +105,7 @@ rules: they give the idea and stop. No long dashes.
 - interviewer_prompt: one question an interviewer could ask so Ziv answers in his own words.
 """
     + HOOK_RULE
+    + spoken_hooks_rule()
     + """
 - beats: one beat for each walking bullet. Use stable phrase IDs p001, p002 and so on and map
   every beat to an ordered inclusive phrase range.
@@ -1091,7 +1094,8 @@ VOICE_PASS_PROMPT_VERSION = "recording_voice.v1"
 # Same bar the Facebook and LinkedIn critic uses.
 VOICE_PASS_MARK = 7
 
-VOICE_PASS_SYSTEM = """\
+VOICE_PASS_SYSTEM = (
+    """\
 You are the Voice Critic for Ziv Raviv's recording scripts. You judge the OPENINGS
 of a script that is already written, against his documented voice, and you replace
 them when they fail.
@@ -1112,9 +1116,12 @@ return exactly three replacement openings, each:
 - naming the belief it contradicts,
 - citing only the evidence moment ids given to you, copied verbatim,
 - with a payoff_phrase_id that exists in the script,
-- with the first one being the strongest.
+- with the first one being the strongest."""
+    + SPOKEN_HOOKS_CRITIC_RULE
+    + """
 
 Return only JSON matching the schema."""
+)
 
 VOICE_PASS_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -1199,7 +1206,8 @@ MORE_HOOKS_PROMPT_VERSION = "recording_hooks.v1"
 # a person who wants more usually wants a different angle, not a longer list.
 MAX_HOOK_OPTIONS = 9
 
-MORE_HOOKS_SYSTEM = """\
+MORE_HOOKS_SYSTEM = (
+    """\
 You write alternative openings for a video Ziv is about to record.
 
 The script, the lesson and the evidence are fixed. Only the first spoken line
@@ -1212,9 +1220,12 @@ changes, and the rest of the script must still follow from it.
 - Cite only the evidence moment ids given to you, copied verbatim.
 - Be different from the openings that already exist: a new angle, a different
   entry point, not a rewording. Say in the rationale what is different about it.
-- No hype, no promise the evidence does not support, no long dashes.
+- No hype, no promise the evidence does not support, no long dashes."""
+    + spoken_hooks_rule()
+    + """
 
 Return only JSON matching the schema."""
+)
 
 MORE_HOOKS_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -1250,7 +1261,9 @@ MORE_HOOKS_SCHEMA: dict[str, Any] = {
 }
 
 
-def build_more_hooks_prompt(packet: RecordingPacket, cand: TopicCandidate, wanted: int) -> str:
+def build_more_hooks_prompt(
+    packet: RecordingPacket, cand: TopicCandidate, wanted: int, visual_hook: Any = None
+) -> str:
     existing = [
         {"id": h.get("id"), "text": h.get("text"), "question": h.get("question")}
         for h in (packet.hook_options or [])
@@ -1267,9 +1280,26 @@ def build_more_hooks_prompt(packet: RecordingPacket, cand: TopicCandidate, wante
         }
         for c in (cand.citations_private or [])
     ]
+    sections = []
+    if visual_hook is not None:
+        # T-25711: a visual hook from the hook library is picked for this video, so
+        # the opening is written for it: the edit needs something from the first line.
+        sections.append(
+            "THE VISUAL HOOK THIS VIDEO OPENS WITH (write every new opening for it):\n"
+            + json.dumps(
+                {
+                    "name": visual_hook.name,
+                    "what_the_viewer_sees": visual_hook.what,
+                    "the_first_line_must_give_it": visual_hook.script_need,
+                },
+                indent=1,
+            )
+            + f'\nStart each rationale with "Fits {visual_hook.name}: " and say what in the line the edit uses.'
+        )
     return "\n\n".join(
         [
             f"WRITE {wanted} NEW OPENING(S).",
+            *sections,
             "THE IDEA:\n" + json.dumps({"title": cand.title, "lesson": cand.lesson}, indent=1),
             "OPENINGS THAT ALREADY EXIST (do not repeat or reword these):\n"
             + json.dumps(existing, indent=1),
@@ -1333,8 +1363,13 @@ async def more_hook_options(
     packet_id: uuid.UUID | str,
     *,
     wanted: int = 3,
+    visual_hook: Any = None,
 ) -> PacketOutcome:
     """Ask for more openings for a packet, as a new immutable version.
+
+    With `visual_hook` (a hook library Hook, T-25711) the new openings are written
+    for that visual opening, and an earlier finished job is not reused: it was
+    written without it.
 
     The script, the bullets and the evidence do not change: only the list of
     openings grows, and the one in use stays in use. A take set already holding
@@ -1404,7 +1439,7 @@ async def more_hook_options(
                 .limit(1)
             )
         ).scalar_one_or_none()
-        if done is not None and done.id != packet.job_id:
+        if done is not None and done.id != packet.job_id and visual_hook is None:
             applied = await _apply_more_hooks(session, ws, packet, cand, done.result_json, done.id)
             if applied.status == "ok":
                 return applied
@@ -1417,7 +1452,7 @@ async def more_hook_options(
                 {
                     "role": "user",
                     "content": f"MORE OPENINGS: {nonce}\n\n"
-                    + build_more_hooks_prompt(packet, cand, wanted),
+                    + build_more_hooks_prompt(packet, cand, wanted, visual_hook),
                 }
             ],
             system=MORE_HOOKS_SYSTEM,
@@ -1426,7 +1461,8 @@ async def more_hook_options(
             prompt_version=MORE_HOOKS_PROMPT_VERSION,
             workspace_id=ws,
             run_id=cand.id,
-            idempotency_key=f"more-hooks:{ws}:{packet.id}:{nonce}",
+            idempotency_key=f"more-hooks:{ws}:{packet.id}:{nonce}"
+            + (f":{visual_hook.id}" if visual_hook is not None else ""),
         )
         try:
             llm = await _llm.complete(request)

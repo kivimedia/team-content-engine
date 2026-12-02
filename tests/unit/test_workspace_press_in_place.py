@@ -380,6 +380,19 @@ def _card(page, title):
     return page.locator("#view article.card", has=page.locator("h3", has_text=re.compile("^" + re.escape(title) + "$")))
 
 
+def _more(card):
+    """T-26676: a week card shows one main button; the rest are under More."""
+    fold = card.locator("details.more-actions")
+    if fold.get_attribute("open") is None:
+        fold.locator("summary").click()
+    return card
+
+
+def _close_folds(page):
+    """A fold he opened is his, not the read's, so a fresh load draws it closed."""
+    page.evaluate("() => document.querySelectorAll('#view details[open]').forEach(d => d.open = false)")
+
+
 def _fresh(page):
     """The same server state, drawn by a fresh load of the page."""
     page.reload()
@@ -505,13 +518,13 @@ def test_week_moves_answer_at_once_and_each_goes_in_order(server, browser, tmp_p
     assert page.evaluate(TITLES) == ["Week A", "Week B", "Week C", "Week D"]
 
     held = Hold(page, "**/api/v1/editorial/weeks/current/lineup", "PATCH")
-    _card(page, "Week A").get_by_role("button", name="Move down").click()
+    _more(_card(page, "Week A")).get_by_role("button", name="Move down").click()
     held.wait(page)
     assert page.evaluate(TITLES) == ["Week B", "Week A", "Week C", "Week D"]
     assert page.locator("#view article.card").nth(1).locator(".rank").text_content() == "2"
     # The moved card is locked while its move is out; the next card is not.
     assert _card(page, "Week A").get_attribute("aria-busy") == "true"
-    _card(page, "Week C").get_by_role("button", name="Make first").click()
+    _more(_card(page, "Week C")).get_by_role("button", name="Make first").click()
     assert page.evaluate(TITLES) == ["Week C", "Week B", "Week A", "Week D"]
     page.screenshot(path=str(shots / "b8-week-after-moves-phone.png"), full_page=False)
     page.wait_for_timeout(200)
@@ -527,6 +540,9 @@ def test_week_moves_answer_at_once_and_each_goes_in_order(server, browser, tmp_p
     held.routes[1].continue_()
     _settle(page, "/weeks/current/lineup", reads)
     assert page.evaluate(TITLES) == ["Week C", "Week B", "Week A", "Week D"]
+    # The More he opened on Week A stayed open through both moves.
+    assert _card(page, "Week A").locator("details.more-actions").get_attribute("open") is not None
+    _close_folds(page)
     after = page.inner_html("#view"), page.text_content("#pageStatus")
     assert _fresh(page) == after
     assert page.errors == [], page.errors
@@ -710,7 +726,7 @@ def test_the_moment_after_a_press_at_desktop_width(server, browser, tmp_path):
     assert page.evaluate(news_read)
     assert page.get_by_text("Possible replacements").count() == 0
     assert page.evaluate(TITLES) == ["Week A", "Week B", "Week C", "Idea 1", "Week D"]
-    assert _card(page, "Week D").get_by_role("button", name="Not this week, keep as a spare").count() == 1
+    assert _more(_card(page, "Week D")).get_by_role("button", name="Not this week, keep as a spare").count() == 1
     page.screenshot(path=str(shots / "b8-week-after-move-desktop.png"), full_page=False)
     moves.routes[0].continue_()
     page.wait_for_function("() => !document.querySelector('#view [aria-busy]')")

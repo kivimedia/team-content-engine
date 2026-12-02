@@ -127,7 +127,14 @@ def _localize(html: str, request: Request) -> str:
     ws = _scoped_workspace(request)
     if ws is None:
         return html
-    html = html.replace("</head>", _lane_tabs_head(ws) + _scoped_head(ws), 1)
+    from tce.api.private_access import studio_pilot
+
+    scoped_head = _scoped_head(ws)
+    if studio_pilot(ws):
+        scoped_head = scoped_head.replace(",.hooks-entry", "").replace(
+            "</head>", "<script>window.TCE_STUDIO_PILOT = true;</script></head>"
+        )
+    html = html.replace("</head>", _lane_tabs_head(ws) + scoped_head, 1)
     if _page_language(request) != "he":
         return html
     html = html.replace('<html lang="en">', '<html lang="he" dir="rtl">', 1)
@@ -234,7 +241,9 @@ async def _workspace_page(request: Request | None = None) -> HTMLResponse | Redi
 @router.get("/today", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/topics", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/week", response_class=HTMLResponse, include_in_schema=False)
+@router.get("/make", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/hooks", response_class=HTMLResponse, include_in_schema=False)
+@router.get("/trends", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/library", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/settings", response_class=HTMLResponse, include_in_schema=False)
 async def workspace_shell(request: Request):
@@ -264,6 +273,27 @@ async def workspace_notes_sheet(upload_id: str, request: Request):
 @router.get("/library/rules", response_class=HTMLResponse, include_in_schema=False)
 async def workspace_rules(request: Request):
     return await _workspace_page(request)
+
+
+@router.get("/creator-studio.js", include_in_schema=False)
+async def creator_studio_js():
+    from fastapi.responses import FileResponse
+
+    return FileResponse(Path(__file__).with_name("creator-studio.js"), media_type="application/javascript")
+
+
+@router.get("/creator-research.js", include_in_schema=False)
+async def creator_research_js():
+    from fastapi.responses import FileResponse
+
+    return FileResponse(Path(__file__).with_name("creator-research.js"), media_type="application/javascript")
+
+
+@router.get("/creator-studio.css", include_in_schema=False)
+async def creator_studio_css():
+    from fastapi.responses import FileResponse
+
+    return FileResponse(Path(__file__).with_name("creator-studio.css"), media_type="text/css")
 
 
 @router.get("/workspace.css", include_in_schema=False)
