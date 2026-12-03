@@ -1024,3 +1024,50 @@ async def _queue_versions(sessionmaker) -> list[int]:
 
     async with sessionmaker() as s:
         return [r.version for r in (await s.execute(select(RecordingPacket))).scalars().all()]
+
+
+def test_phone_opening_is_asked_again_on_a_video_answered_before(studio, tmp_path):
+    """T-27290 (3-Dec): the batch's second video opened straight in the studio
+    because the phone remembered an earlier answer for that script version. Every
+    video asks its opening, recommended first, until a clip binds the take set."""
+    from playwright.sync_api import Error as PlaywrightError
+    from playwright.sync_api import sync_playwright
+
+    cid = studio["candidate_id"]
+    with sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch(
+                headless=True,
+                args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+            )
+        except PlaywrightError as exc:  # pragma: no cover - environment dependent
+            pytest.skip(f"Chromium is not installed for Playwright: {exc}")
+        context = browser.new_context(
+            viewport=PHONE, device_scale_factor=2, is_mobile=True, has_touch=True,
+            permissions=["camera", "microphone"],
+        )
+        # What the phone carried on 3-Dec: this version answered on an earlier visit.
+        context.add_init_script(f"localStorage.setItem('tce-hook-chosen-{cid}-v1', '1')")
+        page = context.new_page()
+        page.goto(f"{studio['base']}/record")
+        page.wait_for_selector(".idea-card")
+        page.click(".idea-card")
+        page.locator("#hookView").wait_for(state="visible", timeout=10000)
+        layout = page.evaluate(LAYOUT_JS)
+        assert layout["overflowX"] is False, layout
+        assert layout["cardCount"] == 3 and layout["smallTargets"] == 0, layout
+        assert layout["firstRank"].startswith("Recommended"), layout
+        assert page.locator("#studioView").is_hidden()
+        page.screenshot(path=str(tmp_path / "opening-asked-again-phone.png"))
+
+        # Keeping the recommended one opens the studio, and that Record press records.
+        page.locator("#hookView .hook-option").first.locator(".hook-use").click()
+        page.wait_for_selector("#studioView:not([hidden])")
+        page.wait_for_timeout(1000)
+        page.click("#recordButton")
+        page.wait_for_function(
+            "() => document.getElementById('studioView').classList.contains('is-recording')",
+            timeout=20000,
+        )
+        assert page.locator("#hookChooser").is_hidden()
+        browser.close()

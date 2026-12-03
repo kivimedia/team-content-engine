@@ -130,11 +130,15 @@ MEASURE = """
 
 
 def _open(page, base, cid, version=1):
-    # The opening was already chosen for this version, so the studio opens straight away.
+    # T-27290: every video asks its opening first, even one chosen before; a
+    # remembered answer on the phone no longer skips it. Keep the current one.
     page.add_init_script(f"localStorage.setItem('tce-hook-chosen-{cid}-v{version}', '1')")
     page.goto(f"{base}/record")
     page.wait_for_selector(".idea-card")
     page.click(".idea-card")
+    page.wait_for_selector("#hookView:not([hidden]) .hook-use, #studioView:not([hidden])")
+    if page.locator("#hookView").is_visible():
+        page.locator("#hookView .hook-option").first.locator(".hook-use").click()
     page.wait_for_selector("#studioView:not([hidden])")
 
 

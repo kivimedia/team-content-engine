@@ -1413,6 +1413,8 @@ function rebindIdeas(ideas, next) {
         showNotice(`Opening changed. Packet version ${next.packet_version} is bound to this take set.`, 6000);
       }
       hookProgress("");
+      // He just answered the opening question: his next Record press records.
+      state.openingConfirmed = true;
       closeHookChooser();
       await ensureSession();
     } catch (error) {
@@ -1494,7 +1496,13 @@ function rebindIdeas(ideas, next) {
       clipCount: (state.session?.clips || []).length,
       recorderActive: Boolean(state.recorder && state.recorder.state !== "inactive"),
     });
-    // T-27290: the opening is asked at Record, every press, not once here.
+    /* T-27290 (3-Dec): every video asks its opening, the batch's second one
+       too; nothing on the phone remembers an earlier answer. A take set that
+       already holds a clip keeps its opening and opens straight in the studio. */
+    if (model.show) {
+      showHookStep(idea, model);
+      return;
+    }
     enterStudio(idea, model.locked ? model.reason : "");
   }
 
