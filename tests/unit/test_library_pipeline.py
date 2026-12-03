@@ -361,3 +361,26 @@ async def test_a_scheduled_post_past_its_time_is_published(editorial_sessionmake
     async with editorial_sessionmaker() as db:
         published = await library.list_library(db, WS, filter_key="published")
     assert [i["title"] for i in published["items"]] == ["Went out yesterday"]
+
+
+async def test_a_video_whose_linkedin_still_waits_is_published_once_the_others_are_due(editorial_sessionmaker):
+    """3-Dec, the live shape: every stuck video had all four posts scheduled at one time,
+    LinkedIn included. Instagram, Facebook and YouTube count as out once the time is past;
+    the LinkedIn row is left for kmboards to answer, and the video still reads Published."""
+    at = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=2)
+    async with editorial_sessionmaker() as db:
+        cand = _candidate(WS, "All four at one time")
+        up = _upload(WS, cand, "edited", edited=True, watched=True)
+        db.add_all([cand, up])
+        await db.flush()
+        for platform in ("instagram", "facebook", "youtube", "linkedin"):
+            db.add(VideoPublication(workspace_id=WS, upload_id=up.id, candidate_id=cand.id,
+                                    platform=platform, status="scheduled", scheduled_for=at,
+                                    detail="Scheduled for later", copy={}))
+        await db.commit()
+        result = await library.list_library(db, WS, filter_key="all")
+
+    item, = result["items"]
+    assert item["stage"] == "published"
+    status = {p["platform"]: p["status"] for p in item["publishing"]}
+    assert status == {"instagram": "posted", "facebook": "posted", "youtube": "posted", "linkedin": "scheduled"}
