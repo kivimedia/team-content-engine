@@ -494,6 +494,15 @@ def _publishing_json(pubs: dict[str, VideoPublication]) -> list[dict[str, Any]]:
     return out
 
 
+def _speed(upload: Any) -> float:
+    """The speed the edit plays at (T-27469); 1 before speeds or without an edit."""
+    from tce.production.media import speed_value
+
+    if not getattr(upload, "edited_path", None):
+        return 1.0
+    return speed_value((getattr(upload, "edit_plan", None) or {}).get("rendered_speed"))
+
+
 def _has_preview(upload: RecordingUpload) -> bool:
     """The light copy the player streams exists and is not older than the edit."""
     if not upload.edited_path:
@@ -910,6 +919,7 @@ async def list_library(
                 "has_preview": _has_preview(upload),
                 # 30-Sep: the render he would be watching; the player puts it on the address.
                 "render_ref": upload.render_ref if upload.edited_path else None,
+                "speed": _speed(upload),
                 "publishing": _publishing_json(pubs_by_upload.get(upload.id, {})),
                 # 9-Nov: where a tap on Write the posts stands, so the card says it
                 # after he leaves and comes back (writing, waiting, or why it failed).
@@ -1747,6 +1757,7 @@ def sitting_to_json(
         "state": sitting.state,
         "render_ref": sitting.render_ref,
         "file_url": edit_file_url(upload, sitting.render_ref),
+        "speed": _speed(upload),
         "edit_length_s": round(edit_length(keep), 3),
         "last_seen": _iso(sitting.last_seen),
         "submitted_at": _iso(sitting.submitted_at),

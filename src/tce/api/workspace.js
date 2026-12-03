@@ -3210,7 +3210,9 @@
         var play = file + (query.length ? "?" + query.join("&") : "");
         // 1-Dec: playing the edit a few seconds is what moves it out of Newly recorded.
         buf += '<button class="btn' + (action.key === "watch_edit" ? " primary" : "")
-             + '" type="button" data-watch="' + play + '"' + (action.key === "watch_edit"
+             + '" type="button" data-watch="' + play + '"'
+             + (action.key === "watch_edit" ? ' data-speed="' + esc(String(item.speed || 1)) + '"' : "")
+             + (action.key === "watch_edit"
                  ? ' data-watched-upload="' + esc(item.upload_id) + '"'
                    + (item.render_ref ? ' data-review-upload="' + esc(item.upload_id) + '" data-review-ref="' + esc(item.render_ref) + '"' : "")
                  : "") + '>' + esc(action.label) + "</button>";
@@ -4158,6 +4160,7 @@
                   + '<button class="btn quiet" type="button" data-watch-close>Close</button>';
     box.hidden = false;
     var video = box.querySelector("video");
+    playAtSpeed(video, button.getAttribute("data-speed") || 1);
     video.dataset.reviewRef = button.dataset.reviewRef || "";
     trackWatchedCut(video, button.dataset.reviewUpload);
     markWatched(video, button.dataset.watchedUpload);
@@ -4488,7 +4491,7 @@
     foot.hidden = false;
     foot.innerHTML = '<div class="ns-talk"></div><div class="ns-make-row"></div>';
     sheet.video = body.querySelector(".ns-player");
-    setNotesVideo(sheet, payload.file_url);
+    setNotesVideo(sheet, payload.file_url, payload.speed);
     // 1-Dec: watching the edit here is watching it too (Newly recorded -> the next step).
     if (payload.file_url) markWatched(sheet.video, payload.upload_id);
     // The typed note says the second it will be pinned to, as the player moves.
@@ -4559,9 +4562,32 @@
   }
 
   // The address carries the render's id, so a new render never plays from the old one's cached pieces.
-  function setNotesVideo(sheet, url) {
+  /* T-27469 (Ziv, 3-Dec): an edit plays at its speed, 1.25x unless a note chose another.
+     The file stays on the recording's clock, so the second a note is pinned to is the
+     same second Jennifer reads; only the playing is faster. The voice keeps its pitch. */
+  function playAtSpeed(video, speed) {
+    var rate = Number(speed);
+    if (!video || !(rate >= 0.5 && rate <= 2)) rate = 1;
+    if (!video) return;
+    video.dataset.speed = String(rate);
+    video.defaultPlaybackRate = rate;
+    video.playbackRate = rate;
+    if ("preservesPitch" in video) video.preservesPitch = true;
+    if (!video.dataset.speedHooked) {
+      video.dataset.speedHooked = "1";
+      // A new source resets the rate in some browsers; put it back once it loads.
+      video.addEventListener("loadedmetadata", function () {
+        var r = Number(video.dataset.speed) || 1;
+        video.defaultPlaybackRate = r;
+        video.playbackRate = r;
+      });
+    }
+  }
+
+  function setNotesVideo(sheet, url, speed) {
     var video = sheet.video;
     if (!video) return;
+    playAtSpeed(video, speed);
     if (!url) { notesSay(sheet, "There is no edited file to play yet.", true); return; }
     var src = url.indexOf("/api/") === 0 ? prefix + url : url;
     if (video.getAttribute("src") === src) return;
@@ -4859,7 +4885,7 @@
       var payload = await api("/production/recordings/" + encodeURIComponent(sheet.uploadId) + "/talk", { method: "POST" });
       if (state.notesSheet !== sheet) return;
       sheet.sitting = payload;
-      setNotesVideo(sheet, payload.file_url);
+      setNotesVideo(sheet, payload.file_url, payload.speed);
       root.innerHTML = "";
       startTalking(sheet, payload);
     } catch (error) {

@@ -659,6 +659,74 @@ async def render_edit(
     return out
 
 
+def speed_value(speed: Any) -> float:
+    """A render's speed as a number; 1.0 (as recorded) for an edit made before speeds."""
+    try:
+        value = float(speed)
+    except (TypeError, ValueError):
+        return 1.0
+    return value if 0.5 <= value <= 2.0 else 1.0
+
+
+def speed_path(edited: str | Path, speed: Any) -> Path:
+    """The copy of an edit that plays at `speed`, beside it: "<name>-x1.25.mp4"."""
+    p = Path(edited)
+    return p.with_name(f"{p.stem}-x{speed_value(speed):g}{p.suffix}")
+
+
+def speed_args(speed: Any) -> list[str]:
+    """ffmpeg filters that play a file at `speed` with the voice at its own pitch
+    (T-27469); none at 1x. atempo takes 0.5 to 2 in one step."""
+    value = speed_value(speed)
+    if abs(value - 1.0) < 1e-6:
+        return []
+    return ["-filter:v", f"setpts=PTS/{value:g}", "-filter:a", f"atempo={value:g}"]
+
+
+def clear_speed_copies(edited: str | Path, keep: Path | None = None) -> None:
+    """Remove the speed copies of an edit other than `keep`, so a download never serves
+    the copy of an earlier speed."""
+    p = Path(edited)
+    for old in p.parent.glob(f"{glob_escape(p.stem)}-x*{p.suffix}"):
+        if keep is None or old.resolve() != Path(keep).resolve():
+            old.unlink(missing_ok=True)
+
+
+def glob_escape(text: str) -> str:
+    return "".join(f"[{c}]" if c in "*?[" else c for c in text)
+
+
+async def make_speed_copy(out: str | Path, speed: Any, on_status: StatusCallback) -> Path | None:
+    """The edit at its speed, full quality, for everything that leaves TCE (T-27469, Ziv
+    3-Dec: "by default one twenty five x"). The edit itself stays on the recording's
+    clock, so every note time, caption and check still reads it as before; the player
+    plays it at the same speed. None at 1x. A failure leaves no half file, and the
+    download then gives the edit as recorded rather than a wrong one."""
+    out = Path(out)
+    args = speed_args(speed)
+    target = speed_path(out, speed)
+    if not args:
+        clear_speed_copies(out)
+        return None
+    ff = ffmpeg_path()
+    if not ff:
+        raise StepUnavailableError("Render unavailable: ffmpeg is not installed on this server")
+    part = out.parent / f".{target.stem}-{os.urandom(4).hex()}{out.suffix}"
+    try:
+        await on_status(f"Making the {speed_value(speed):g}x copy that gets downloaded and posted")
+        await _ffmpeg(
+            ff,
+            ["-y", "-i", str(out), "-map", "0:v:0", "-map", "0:a:0", *args, *MASTER_VIDEO,
+             "-c:a", "aac", "-b:a", "160k", "-ar", str(SAMPLE_RATE), "-movflags", "+faststart", str(part)],
+            cwd=out.parent,
+        )
+        os.replace(part, target)
+        clear_speed_copies(out, keep=target)
+    finally:
+        part.unlink(missing_ok=True)
+    return target
+
+
 async def make_light_copy(out: str | Path, on_status: StatusCallback) -> None:
     """The light copy for an edit made elsewhere (Creatorz style, 10-Nov). If it fails, the
     old copy must not keep playing in place of the new edit: without one the player
