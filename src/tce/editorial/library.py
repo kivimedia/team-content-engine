@@ -316,6 +316,41 @@ def _publishing_module():
     return publishing
 
 
+# 3-Dec: a post scheduled on Instagram, Facebook or YouTube is handed to kmboards, which
+# posts it at its time and tells TCE nothing back. "Swap the networking event..." went out
+# on 2-Dec and still said Scheduled, its video under Pending publishing. Once its time is
+# this far behind us, it went out. LinkedIn is not guessed: kmboards is asked about it
+# (production.reconcile_linkedin), because "now" there is a queue, not a time.
+SCHEDULE_GRACE = timedelta(minutes=30)
+_GUESSED_PLATFORMS = ("instagram", "facebook", "youtube")
+
+
+async def settle_due_schedules(db: AsyncSession, ws: uuid.UUID, *, now: datetime | None = None) -> int:
+    """Mark every scheduled post whose time has passed (by SCHEDULE_GRACE) as posted.
+
+    Only ever moves scheduled -> posted, never back (a video that went out stays out).
+    Times are stored as naive UTC, as the publish route writes them."""
+    now = now or datetime.now(UTC).replace(tzinfo=None)
+    due = (
+        await db.execute(
+            select(VideoPublication).where(
+                VideoPublication.workspace_id == ws,
+                VideoPublication.status == "scheduled",
+                VideoPublication.platform.in_(_GUESSED_PLATFORMS),
+                VideoPublication.scheduled_for.is_not(None),
+                VideoPublication.scheduled_for <= now - SCHEDULE_GRACE,
+            )
+        )
+    ).scalars().all()
+    for pub in due:
+        pub.status = "posted"
+        pub.posted_at = pub.scheduled_for
+        pub.detail = None
+    if due:
+        await db.commit()
+    return len(due)
+
+
 def _publishing_json(pubs: dict[str, VideoPublication]) -> list[dict[str, Any]]:
     """The four posts, in a fixed order; empty until they are written."""
     if not pubs:
@@ -517,6 +552,7 @@ async def list_library(
 ) -> dict[str, Any]:
     if filter_key not in LIBRARY_FILTERS:
         raise LibraryError("bad_filter", f"unknown filter {filter_key}", status=400)
+    await settle_due_schedules(db, ws)
 
     # A synthetic take proving the pipeline works is not something he recorded,
     # and it must not sit in his library looking like one. The older /recorded
