@@ -398,7 +398,8 @@ def test_a_flagged_opening_keeps_the_studio_closed_and_says_why(studio, tmp_path
             lambda r: r.url.endswith("/recording-sessions") and r.request.method == "POST",
             timeout=60000,
         ) as take_set:
-            page.locator("#hookView .hook-option").first.locator(".hook-use").click()
+            # By id: his pick (the flagged one) is now the recommended, first card.
+            page.locator("#hookView .hook-option[data-hook-id='hook-1'] .hook-use").click()
         assert fixed.value.status == 200
         assert (fixed.value.json()["version"], fixed.value.json()["status"]) == (3, "ready")
         assert take_set.value.status == 201
