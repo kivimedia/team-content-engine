@@ -275,6 +275,9 @@ def keep_scripts(raw: list[dict[str, Any]], clean: list[dict[str, Any]]) -> list
         # the next time he presses Record on this video.
         if original.get("chosen_by") == "owner":
             kept["chosen_by"] = "owner"
+        # An opening he wrote himself (T-27344) stays marked as his words.
+        if original.get("written_by") == "owner":
+            kept["written_by"] = "owner"
         out.append(kept)
     return out
 
