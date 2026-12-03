@@ -89,8 +89,22 @@ async def probe_media(path: str | Path) -> dict[str, Any]:
     data = json.loads(out.decode("utf-8", "replace") or "{}")
     streams = data.get("streams") or []
     duration = (data.get("format") or {}).get("duration")
+
+    # 3-Dec (T-27298): the container length is the longest stream. A first part with
+    # 29.4 s of picture had sound timestamps running to 14,235 s, so each stream's own
+    # length is read too (None where the file does not say, as a phone's webm).
+    def stream_length(kind: str) -> float | None:
+        item = next((x for x in streams if x.get("codec_type") == kind), None)
+        value = (item or {}).get("duration")
+        try:
+            return float(value) if value not in (None, "N/A") else None
+        except ValueError:
+            return None
+
     return {
         "duration_s": float(duration) if duration not in (None, "N/A") else None,
+        "video_duration_s": stream_length("video"),
+        "audio_duration_s": stream_length("audio"),
         "has_audio": any(item.get("codec_type") == "audio" for item in streams),
         "has_video": any(item.get("codec_type") == "video" for item in streams),
         "format_name": (data.get("format") or {}).get("format_name"),
@@ -100,6 +114,7 @@ async def probe_media(path: str | Path) -> dict[str, Any]:
                 "codec": item.get("codec_name"),
                 "width": item.get("width"),
                 "height": item.get("height"),
+                "time_base": item.get("time_base"),
             }
             for item in streams
         ],

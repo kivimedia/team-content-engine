@@ -266,12 +266,12 @@ async def test_taken_back_after_the_rest_is_joined_is_refused(editorial_session,
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 
 
-def _clip(path, size, vcodec, acodec, seconds):
+def _clip(path, size, vcodec, acodec, seconds, *extra):
     subprocess.run(
         [shutil.which("ffmpeg"), "-y", "-v", "error",
          "-f", "lavfi", "-i", f"color=c=blue:s={size}:d={seconds}:r=15",
          "-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}:sample_rate=48000",
-         "-c:v", vcodec, "-c:a", acodec, "-shortest", str(path)],
+         "-c:v", vcodec, "-c:a", acodec, "-shortest", *extra, str(path)],
         check=True, capture_output=True,
     )
     return path
@@ -295,6 +295,63 @@ async def test_parts_from_the_same_device_join_by_copying(tmp_path):
     rest = _clip(tmp_path / "rest.mp4", "64x114", "libx264", "aac", 2)
     proof = await sessions.assemble_continuation([first, rest], tmp_path / "out" / "c.mp4")
     assert proof["has_audio"] and 3.5 < proof["duration_s"] < 4.6
+
+
+def _sound_past_picture(path, picture_s, sound_s):
+    """3-Dec (T-27298): a first part from 22-Nov had 29.4 s of picture and sound that
+    ran to 14,235 s, so the video joined to it read 7.5 hours. Its picture was stored
+    at 1000 frames a second in a 1/16000 time base; the phone's new take uses 1/30000."""
+    subprocess.run(
+        [shutil.which("ffmpeg"), "-y", "-v", "error",
+         "-f", "lavfi", "-i", f"color=c=blue:s=64x114:d={picture_s}:r=1000",
+         "-f", "lavfi", "-i", f"sine=frequency=440:duration={sound_s}:sample_rate=48000",
+         "-c:v", "libx264", "-c:a", "aac", "-video_track_timescale", "16000", str(path)],
+        check=True, capture_output=True,
+    )
+    return path
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize(
+    "rest_name,size,vcodec,acodec,extra",
+    [
+        ("rest.mp4", "64x114", "libx264", "aac", ("-video_track_timescale", "30000")),
+        ("rest.webm", "96x96", "libvpx", "libopus", ()),
+    ],
+)
+async def test_a_first_part_whose_sound_outruns_its_picture_is_cut_to_the_picture(
+    tmp_path, rest_name, size, vcodec, acodec, extra
+):
+    first = _sound_past_picture(tmp_path / "first.mp4", 3, 60)
+    rest = _clip(tmp_path / rest_name, size, vcodec, acodec, 2, *extra)
+    proof = await sessions.assemble_continuation([first, rest], tmp_path / "out" / "c.mp4")
+    assert proof["has_audio"] and proof["has_video"]
+    assert 4.5 < proof["duration_s"] < 5.6, proof["duration_s"]
+    assert proof["audio_duration_s"] < 5.6 and proof["video_duration_s"] < 5.6
+    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["c.mp4"], "no cut copies left"
+
+
+@needs_ffmpeg
+async def test_the_seam_is_where_the_first_parts_picture_ends(editorial_session, tmp_path):
+    db, ws = editorial_session, uuid.uuid4()
+    candidate, packet, upload = await seed(db, ws, heard=LINES[:2])
+    await continuation.send_back(db, ws, upload.id)
+    upload.storage_path = str(_sound_past_picture(tmp_path / "first.mp4", 3, 60))
+    upload.duration_s = 60.0  # what the broken file's container says
+    await db.commit()
+    rest = await sessions.create_session(db, ws, candidate.id, packet.id, continues_upload_id=upload.id)
+    clip = await _ready_clip(db, ws, rest, tmp_path, 30.0)
+
+    async def joined(paths, output):
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(b"joined")
+        return {"duration_s": 33.0}
+
+    finished, video = await sessions.finalize_session(db, ws, rest.id, [clip.id], tmp_path, assembler=joined)
+    seam = video.continuation["seam_s"]
+    assert 2.9 < seam < 3.1, seam
+    assert finished.timeline_map[0]["timeline_end_s"] == seam
+    assert finished.timeline_map[1]["timeline_start_s"] == seam
 
 
 async def test_a_take_set_for_a_video_taken_back_is_not_joined(editorial_session, tmp_path):
