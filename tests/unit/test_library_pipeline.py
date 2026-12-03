@@ -28,6 +28,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import select
 
 from tce.editorial import library
 from tce.editorial.common import ORIGIN_TECHNICAL_VALIDATION
@@ -443,3 +444,64 @@ async def test_a_due_post_is_asked_and_a_failed_one_never_reads_published(editor
     assert by_title["YouTube not public yet"]["stage"] == "pending_publishing"
     assert post["Skill would not answer"]["status"] == "posted"
     assert post["No row id kept"]["status"] == "posted"
+
+
+async def test_a_post_the_old_guess_called_published_is_asked_once(editorial_sessionmaker, monkeypatch):
+    """3-Dec (T-27266, second pass): before the asking went live the 30-minute guess had
+    already called 12 Facebook and 12 YouTube posts Published with nothing behind it. A
+    Posted row only the guess made (no link, posted at exactly its time, a row id kept,
+    from the last two weeks) is asked once: refused shows Failed with why, not out yet goes
+    back to Scheduled with "not confirmed yet", out keeps Posted and gains its link. A post
+    with a link, one posted straight away, and one older than the window are not asked."""
+    monkeypatch.setattr(library, "_rechecked", set(), raising=False)
+    monkeypatch.setattr(library, "_last_asked", {})
+    now = datetime.now(UTC).replace(tzinfo=None)
+    at = now - timedelta(hours=10)
+    answers = {
+        "row-fb": {"state": "failed", "post_id": None, "url": None, "reason": "Facebook could not process the video"},
+        "row-yt": {"state": "waiting", "post_id": None, "url": None, "reason": None},
+        "row-ig": {"state": "posted", "post_id": "17", "url": "https://www.instagram.com/reel/17", "reason": None},
+        "row-silent": None,
+    }
+    asked = []
+
+    async def check(platform, row_id):
+        asked.append((platform, row_id))
+        return answers[row_id]
+
+    # title: (platform, row id, scheduled_for, posted_at, url)
+    takes = {
+        "Guessed, refused on Facebook": ("facebook", "row-fb", at, at, None),
+        "Guessed, YouTube not public": ("youtube", "row-yt", at, at, None),
+        "Guessed, out on Instagram": ("instagram", "row-ig", at, at, None),
+        "Guessed, skill silent": ("facebook", "row-silent", at, at, None),
+        "Confirmed with a link": ("facebook", "row-linked", at, at, "https://www.facebook.com/5"),
+        "Posted straight away": ("facebook", "row-direct", None, at, None),
+        "Guessed weeks ago": ("youtube", "row-old", now - timedelta(days=20), now - timedelta(days=20), None),
+    }
+    async with editorial_sessionmaker() as db:
+        for title, (platform, row_id, sched, posted, url) in takes.items():
+            cand = _candidate(WS, title)
+            up = _upload(WS, cand, "edited", edited=True, watched=True)
+            db.add_all([cand, up])
+            await db.flush()
+            db.add(VideoPublication(workspace_id=WS, upload_id=up.id, candidate_id=cand.id,
+                                    platform=platform, status="posted", scheduled_for=sched,
+                                    posted_at=posted, url=url, external_id=row_id, copy={}))
+        await db.commit()
+        changed = await library.settle_due_schedules(db, WS, check=check)
+        again = await library.settle_due_schedules(db, WS, check=check)
+
+    assert sorted(asked) == sorted([("facebook", "row-fb"), ("youtube", "row-yt"),
+                                    ("instagram", "row-ig"), ("facebook", "row-silent")])
+    assert changed == 2 and again == 0
+    async with editorial_sessionmaker() as db:
+        rows = {p.external_id: p for p in (await db.execute(select(VideoPublication))).scalars()}
+    assert rows["row-fb"].status == "failed"
+    assert rows["row-fb"].detail == "Did not go out on Facebook Page: Facebook could not process the video"
+    assert rows["row-yt"].status == "scheduled" and rows["row-yt"].posted_at is None
+    assert rows["row-yt"].detail.startswith("Not confirmed yet: YouTube Short has not shown it as posted, 6")
+    assert rows["row-ig"].status == "posted" and rows["row-ig"].url == "https://www.instagram.com/reel/17"
+    assert rows["row-silent"].status == "posted"
+    for kept in ("row-linked", "row-direct", "row-old"):
+        assert rows[kept].status == "posted"

@@ -331,6 +331,14 @@ _GUESSED_PLATFORMS = ("instagram", "facebook", "youtube")
 ASK_EVERY = timedelta(minutes=5)
 _ASK_AT_ONCE = 6
 _last_asked: dict[uuid.UUID, datetime] = {}
+# 3-Dec (T-27266, second pass): before the asking went live, the guess had already called
+# 12 Facebook and 12 YouTube posts Published with nothing behind it. A Posted row the guess
+# made (no link, posted at exactly its scheduled time, a row id kept) from the last
+# RECHECK_WINDOW is asked once per run of the server too, after the scheduled ones: still
+# not out puts it back to Scheduled (it is then asked like any due post), failed shows
+# Failed with why, out keeps it Posted and adds the link when one comes back.
+RECHECK_WINDOW = timedelta(days=14)
+_rechecked: set[uuid.UUID] = set()
 
 PostCheck = Callable[[str, str], Awaitable[dict[str, Any] | None]]
 
@@ -341,6 +349,20 @@ def _post_check() -> PostCheck:
     return post_status.check_scheduled_post
 
 
+def _fail(pub: VideoPublication, answer: dict[str, Any]) -> None:
+    label = PUBLISH_LABELS.get(pub.platform, pub.platform)
+    pub.status = "failed"
+    pub.detail = f"Did not go out on {label}: {answer.get('reason') or 'it did not say why'}"
+    _last_asked.pop(pub.id, None)
+
+
+def _not_confirmed(pub: VideoPublication, answer: dict[str, Any], now: datetime) -> None:
+    label = PUBLISH_LABELS.get(pub.platform, pub.platform)
+    mins = int((now - pub.scheduled_for).total_seconds() // 60)
+    why = f" ({answer['reason']})" if answer.get("reason") else ""
+    pub.detail = f"Not confirmed yet: {label} has not shown it as posted, {mins} minutes after its time{why}"
+
+
 async def settle_due_schedules(
     db: AsyncSession, ws: uuid.UUID, *, now: datetime | None = None, check: PostCheck | None = None
 ) -> int:
@@ -348,7 +370,8 @@ async def settle_due_schedules(
 
     Asked first: Posted when the skill's record says it went out, Failed (with why) when
     it says it did not, left Scheduled with a "not confirmed yet" line while it waits.
-    Guessed Posted only when it cannot be asked. Never moves a posted one back.
+    Guessed Posted only when it cannot be asked. A Posted row only the guess made is asked
+    once too (RECHECK_WINDOW); a confirmed Posted row is never moved back.
     Times are stored as naive UTC, as the publish route writes them. Returns how many
     rows changed status."""
     now = now or datetime.now(UTC).replace(tzinfo=None)
@@ -363,13 +386,35 @@ async def settle_due_schedules(
             )
         )
     ).scalars().all()
-    if not due:
-        return 0
     check = check or _post_check()
     askable = [p for p in due if p.external_id]
     ask = [p for p in askable if now - _last_asked.get(p.id, datetime.min) >= ASK_EVERY][:_ASK_AT_ONCE]
+    guessed: list[VideoPublication] = []
+    if len(ask) < _ASK_AT_ONCE:
+        guessed = [
+            p for p in (
+                await db.execute(
+                    select(VideoPublication).where(
+                        VideoPublication.workspace_id == ws,
+                        VideoPublication.status == "posted",
+                        VideoPublication.platform.in_(_GUESSED_PLATFORMS),
+                        VideoPublication.external_id.is_not(None),
+                        VideoPublication.url.is_(None),
+                        VideoPublication.scheduled_for.is_not(None),
+                        VideoPublication.posted_at == VideoPublication.scheduled_for,
+                        VideoPublication.scheduled_for >= now - RECHECK_WINDOW,
+                        VideoPublication.scheduled_for <= now - SCHEDULE_GRACE,
+                    ).order_by(VideoPublication.scheduled_for.desc())
+                )
+            ).scalars().all()
+            if p.id not in _rechecked
+        ][: _ASK_AT_ONCE - len(ask)]
+    if not ask and not guessed and not due:
+        return 0
     for pub in ask:
         _last_asked[pub.id] = now
+    for pub in guessed:
+        _rechecked.add(pub.id)
 
     async def _ask(pub: VideoPublication) -> dict[str, Any] | None:
         try:
@@ -377,7 +422,8 @@ async def settle_due_schedules(
         except Exception:  # noqa: BLE001 - a check that broke is a check that did not answer
             return None
 
-    answers = dict(zip((p.id for p in ask), await asyncio.gather(*(_ask(p) for p in ask)), strict=True))
+    asked = ask + guessed
+    answers = dict(zip((p.id for p in asked), await asyncio.gather(*(_ask(p) for p in asked)), strict=True))
     changed = 0
     touched = False
     for pub in due:
@@ -392,19 +438,33 @@ async def settle_due_schedules(
             if answer and answer.get("url"):
                 pub.url = answer["url"]
             _last_asked.pop(pub.id, None)
+            _rechecked.add(pub.id)  # settled here: asked, or the skill just would not answer
             changed += 1
         elif state == "failed":
-            label = PUBLISH_LABELS.get(pub.platform, pub.platform)
-            pub.status = "failed"
-            pub.detail = f"Did not go out on {label}: {answer.get('reason') or 'it did not say why'}"
-            _last_asked.pop(pub.id, None)
+            _fail(pub, answer)
             changed += 1
         else:
-            label = PUBLISH_LABELS.get(pub.platform, pub.platform)
-            mins = int((now - pub.scheduled_for).total_seconds() // 60)
-            why = f" ({answer['reason']})" if answer.get("reason") else ""
-            pub.detail = f"Not confirmed yet: {label} has not shown it as posted, {mins} minutes after its time{why}"
+            _not_confirmed(pub, answer, now)
         touched = True
+    for pub in guessed:
+        answer = answers.get(pub.id)
+        if not answer:
+            continue  # could not be asked: the guess stands, as it would for a new post
+        if answer["state"] == "posted":
+            if answer.get("url"):
+                pub.url = answer["url"]
+                touched = True
+        elif answer["state"] == "failed":
+            _fail(pub, answer)
+            changed += 1
+            touched = True
+        else:
+            pub.status = "scheduled"
+            pub.posted_at = None
+            _not_confirmed(pub, answer, now)
+            _last_asked[pub.id] = now
+            changed += 1
+            touched = True
     if touched:
         await db.commit()
     return changed
