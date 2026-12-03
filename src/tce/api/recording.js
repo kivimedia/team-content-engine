@@ -1495,10 +1495,6 @@ function rebindIdeas(ideas, next) {
       recorderActive: Boolean(state.recorder && state.recorder.state !== "inactive"),
     });
     // T-27290: the opening is asked at Record, every press, not once here.
-    if (false && model.show && !hookAlreadyChosen(idea)) {
-      showHookStep(idea, model);
-      return;
-    }
     enterStudio(idea, model.locked ? model.reason : "");
   }
 
