@@ -98,6 +98,10 @@ function hookChooserModel(idea, context = {}) {
   const locked = Boolean(context.recorderActive) || clipCount > 0
     || ["recording", "finalizing"].includes(sessionStatus);
   const show = idea?.packet_format === "v2" && options.length >= 2 && !locked;
+  // An opening he picked himself for this video (T-27290) is the recommended
+  // one from then on; otherwise the first one written is.
+  const ownIndex = options.findIndex((hook) => hook && hook.chosen_by === "owner");
+  const recommendedIndex = ownIndex >= 0 ? ownIndex : 0;
   return {
     show,
     locked,
@@ -113,7 +117,8 @@ function hookChooserModel(idea, context = {}) {
         ? payoffPhrase(hook.script.script_phrases, hook.script.payoff_phrase_id)
         : payoffPhrase(phrases, hook.payoff_phrase_id),
       rank: index + 1,
-      recommended: index === 0,
+      recommended: index === recommendedIndex,
+      ownPick: index === ownIndex,
       current: hook.id === currentId,
     })),
   };
@@ -1255,7 +1260,7 @@ function rebindIdeas(ideas, next) {
       card.dataset.hookId = option.id;
       const rank = document.createElement("div");
       rank.className = "hook-rank";
-      rank.textContent = (option.recommended ? "Recommended" : `Option ${option.rank}`) + (option.current ? " · current opening" : "");
+      rank.textContent = (option.recommended ? (option.ownPick ? "Recommended · your pick" : "Recommended") : `Option ${option.rank}`) + (option.current ? " · current opening" : "");
       const text = document.createElement("p");
       text.className = "hook-text";
       text.textContent = option.text;

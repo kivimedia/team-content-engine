@@ -271,6 +271,10 @@ def keep_scripts(raw: list[dict[str, Any]], clean: list[dict[str, Any]]) -> list
         kept = {**option, SCRIPT_KEY: stored} if isinstance(stored, dict) else dict(option)
         if original.get("required_number"):
             kept["required_number"] = original["required_number"]
+        # Which opening he picked himself (T-27290): the recorder recommends it
+        # the next time he presses Record on this video.
+        if original.get("chosen_by") == "owner":
+            kept["chosen_by"] = "owner"
         out.append(kept)
     return out
 

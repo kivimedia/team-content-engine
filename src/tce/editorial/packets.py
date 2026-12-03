@@ -2063,6 +2063,12 @@ async def choose_hook(
     options = hook_scripts.switch_options(
         options, original.selected_hook_id, original, hook_id, target
     )
+    # He chose this opening himself (T-27290): it is the one recommended to him
+    # on his next Record press for this video, not the first one written.
+    for option in options:
+        option.pop("chosen_by", None)
+        if str(option.get("id")) == str(hook_id):
+            option["chosen_by"] = "owner"
     phrases = list(target["script_phrases"])
     phrases[0] = str(selected.get("text") or "").strip()
     if selected.get("required_number"):
