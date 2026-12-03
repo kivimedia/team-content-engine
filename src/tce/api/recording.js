@@ -119,6 +119,8 @@ function hookChooserModel(idea, context = {}) {
       rank: index + 1,
       recommended: index === recommendedIndex,
       ownPick: index === ownIndex,
+      // A line he wrote himself (T-27344), not one of the suggested ones.
+      own: hook.written_by === "owner",
       current: hook.id === currentId,
     })),
   };
@@ -1254,13 +1256,17 @@ function rebindIdeas(ideas, next) {
 
   function renderHookOptions(list, model, onChoose, labels = {}) {
     list.replaceChildren();
-    model.options.forEach((option) => {
+    // The recommended opening is always the first card (his own pick or line
+    // included, T-27344); the rest keep their order.
+    const ordered = [...model.options].sort((a, b) => Number(b.recommended) - Number(a.recommended));
+    ordered.forEach((option) => {
       const card = document.createElement("article");
       card.className = `hook-option${option.current ? " is-current" : ""}`;
       card.dataset.hookId = option.id;
       const rank = document.createElement("div");
       rank.className = "hook-rank";
-      rank.textContent = (option.recommended ? (option.ownPick ? "Recommended · your pick" : "Recommended") : `Option ${option.rank}`) + (option.current ? " · current opening" : "");
+      const own = option.own ? "your opening" : "your pick";
+      rank.textContent = (option.recommended ? (option.ownPick ? `Recommended · ${own}` : "Recommended") : (option.own ? "Your opening" : `Option ${option.rank}`)) + (option.current ? " · current opening" : "");
       const text = document.createElement("p");
       text.className = "hook-text";
       text.textContent = option.text;
@@ -1276,12 +1282,132 @@ function rebindIdeas(ideas, next) {
       use.textContent = option.current ? (labels.recordLabel || "Keep this opening") : "Use this opening";
       if (option.current && labels.recordLabel) use.classList.add("hook-record");
       use.addEventListener("click", () => onChoose(option.id));
-      card.append(rank, text, question, why, use);
+      card.append(rank, text);
+      if (!option.own) card.append(question, why);
+      card.append(use);
       list.appendChild(card);
     });
+    list.appendChild(ownHookBox());
+  }
+
+  /* T-27344 (Ziv, 3-Dec call): "you show me the recommended hook, and then you
+     allow me to change it or define it." Under the suggested openings, his own
+     line: saved on the list at once, then the whole script is written to follow
+     from it, exactly like picking one of the others. */
+  function ownHookBox() {
+    const box = document.createElement("div");
+    box.className = "hook-own";
+    const label = document.createElement("label");
+    label.className = "hook-own-label";
+    label.textContent = "Or write your own opening";
+    const input = document.createElement("textarea");
+    input.className = "hook-own-input";
+    input.rows = 2;
+    input.maxLength = 280;
+    input.placeholder = "The first line you will say on camera";
+    input.id = `hookOwn-${++ownHookBox.count}`;
+    label.htmlFor = input.id;
+    const use = document.createElement("button");
+    use.type = "button";
+    use.className = "hook-own-use";
+    use.textContent = "Use my opening";
+    use.disabled = true;
+    input.addEventListener("input", () => { use.disabled = !input.value.trim(); });
+    const note = document.createElement("p");
+    note.className = "hook-own-state";
+    note.setAttribute("role", "status");
+    note.setAttribute("aria-live", "polite");
+    use.addEventListener("click", () => applyOwnHook(input.value, box));
+    box.append(label, input, use, note);
+    return box;
+  }
+  ownHookBox.count = 0;
+
+  function ownHookSay(box, text) {
+    const note = box?.querySelector(".hook-own-state");
+    if (note) note.textContent = text;
+    const use = box?.querySelector(".hook-own-use");
+    if (use) use.classList.toggle("is-writing", Boolean(text) && use.disabled);
+  }
+
+  // The lists on screen, painted again for `idea` (his line added to them).
+  function repaintOpenings(idea) {
+    const model = hookChooserModel(idea, { clipCount: 0 });
+    if (!$("hookView").hidden) showHookStep(idea, model);
+    if (!$("hookChooser").hidden) {
+      if (state.chooserAsksBeforeRecord) askOpeningBeforeRecord();
+      else renderHookChooser(model);
+    }
+  }
+
+  async function applyOwnHook(text, box) {
+    const idea = state.idea;
+    const line = String(text || "").trim();
+    if (!idea || !line) return;
+    const buttons = [...$("hookOptions").querySelectorAll("button"), ...$("hookViewOptions").querySelectorAll("button")];
+    buttons.forEach((button) => { button.disabled = true; });
+    box.querySelector(".hook-own-input").readOnly = true;
+    ownHookSay(box, "Saving your opening");
+    let next = idea;
+    try {
+      const response = await fetch(`${apiV1}/editorial/packets/${idea.packet_id}/own-hook`, {
+        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: line }),
+      });
+      let data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = data.detail;
+        // His line can be saved while its script could not be written: it is on
+        // the list to pick later, and the opening in use did not move.
+        if (detail && typeof detail === "object" && detail.packet) {
+          next = packetToIdea(idea, detail.packet);
+          state.ideas = rebindIdeas(state.ideas, next);
+          state.idea = next;
+          renderQueue();
+        }
+        const words = typeof detail === "string" ? detail : detail?.message;
+        throw new Error(words || `Request failed with ${response.status}`);
+      }
+      if (response.status === 202) {
+        // Saved; its whole script is being written on the new version.
+        next = packetToIdea(idea, data.packet);
+        state.ideas = rebindIdeas(state.ideas, next);
+        state.idea = next;
+        renderQueue();
+        data = await waitForHookScript(next, (words) => ownHookSay(box, words));
+      }
+      next = packetToIdea(idea, data);
+      state.ideas = rebindIdeas(state.ideas, next);
+      state.idea = next;
+      renderQueue();
+      state.session = null;
+      ownHookSay(box, "");
+      const verdict = ideaVerdict(next);
+      if (!verdict.recordable) {
+        showFlagged(next, verdict);
+        return;
+      }
+      renderBeats();
+      setMode(state.mode);
+      showNotice(`Your opening is in. Packet version ${next.packet_version} is bound to this take set.`, 6000);
+      state.openingConfirmed = true;
+      closeHookChooser();
+      await ensureSession();
+    } catch (error) {
+      if (next !== idea) repaintOpenings(next);
+      buttons.forEach((button) => { button.disabled = false; });
+      // Painted again or not, the box on screen keeps his words and says why.
+      const shown = [...document.querySelectorAll(".hook-own")].find((el) => !el.closest("[hidden]")) || box;
+      const input = shown.querySelector(".hook-own-input");
+      input.readOnly = false;
+      if (!input.value) input.value = line;
+      shown.querySelector(".hook-own-use").disabled = false;
+      ownHookSay(shown, error.message);
+    }
   }
 
   function renderHookChooser(model) {
+    state.chooserAsksBeforeRecord = false;
     renderHookOptions($("hookOptions"), model, (hookId) => applyHookChoice(hookId));
     $("hookChooserTitle").textContent = "Choose the opening";
     $("hookChooserHint").textContent = HOOK_HINT;
@@ -1460,11 +1586,11 @@ function rebindIdeas(ideas, next) {
     }
   }
 
-  async function waitForHookScript(idea) {
+  async function waitForHookScript(idea, say = hookProgress) {
     const started = Date.now();
     for (;;) {
       const seconds = Math.round((Date.now() - started) / 1000);
-      hookProgress(seconds < 5
+      say(seconds < 5
         ? "Writing the whole script for this opening"
         : `Writing its whole script (${seconds}s so far)`);
       await new Promise((resolve) => setTimeout(resolve, 3000));
@@ -1513,6 +1639,7 @@ function rebindIdeas(ideas, next) {
     setStudioMode(false);
     $("hookViewIdea").textContent = idea.title;
     $("hookViewFlags").hidden = true;
+    window.scrollTo(0, 0);
     $("moreHooksState").textContent = "";
     $("moreHooksButton").disabled = false;
     renderHookOptions($("hookViewOptions"), model, (hookId) => {
@@ -1982,6 +2109,7 @@ function rebindIdeas(ideas, next) {
       sessionStatus: state.session?.status,
       clipCount: (state.session?.clips || []).length,
     });
+    state.chooserAsksBeforeRecord = true;
     renderHookOptions($("hookOptions"), model, (hookId) => {
       const same = hookId === model.currentId;
       state.openingConfirmed = true;

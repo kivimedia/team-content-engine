@@ -160,6 +160,17 @@ def test_model_recommends_the_opening_he_picked_himself():
     assert [o["recommended"] for o in model["options"]] == [True, False, False]
 
 
+def test_model_marks_the_opening_he_wrote_himself():
+    # T-27344: his own line is on the list as his, and once chosen it is the
+    # recommended and current one on the next Record press.
+    data = idea(selected_hook_id="h3")
+    data["hook_options"][2].update({"written_by": "owner", "chosen_by": "owner"})
+    model = run_js("hookChooserModel(idea)", idea=data)
+    assert [o["own"] for o in model["options"]] == [False, False, True]
+    assert [o["recommended"] for o in model["options"]] == [False, False, True]
+    assert model["currentId"] == "h3"
+
+
 def test_model_falls_back_to_the_first_option_when_nothing_is_selected():
     model = run_js("hookChooserModel(idea)", idea=idea(selected_hook_id=None))
     assert model["currentId"] == "h1"

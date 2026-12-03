@@ -1071,3 +1071,103 @@ def test_phone_opening_is_asked_again_on_a_video_answered_before(studio, tmp_pat
         )
         assert page.locator("#hookChooser").is_hidden()
         browser.close()
+
+
+OWN_JS = """
+() => {
+  const box = document.querySelector('#hookView .hook-own');
+  const input = box.querySelector('.hook-own-input');
+  const use = box.querySelector('.hook-own-use');
+  const vw = window.innerWidth;
+  const r = (el) => el.getBoundingClientRect();
+  const last = [...document.querySelectorAll('#hookView .hook-option')].pop();
+  return {
+    overflowX: document.documentElement.scrollWidth > vw + 1,
+    fits: r(box).left >= 0 && r(box).right <= vw + 1,
+    belowTheOpenings: r(box).top >= r(last).bottom - 1,
+    inputFontPx: parseFloat(getComputedStyle(input).fontSize),
+    buttonHeight: r(use).height,
+    buttonDisabled: use.disabled,
+    label: box.querySelector('.hook-own-label').textContent,
+  };
+}
+"""
+
+
+def test_phone_he_writes_his_own_opening_and_the_script_follows_it(studio, tmp_path, monkeypatch):
+    """T-27344 (3-Dec call): the opening step offered only the suggested openings.
+    He types his own line, it becomes the opening, and line two follows from it."""
+    from playwright.sync_api import sync_playwright
+
+    from tce.editorial import packets as packets_mod
+    from tce.llm import LLMUnavailable
+
+    mine = "Most coaches plan the lessons first, and that is why nobody finishes."
+
+    class Result:
+        def __init__(self, data):
+            self.structured, self.text, self.job_id = data, "", uuid.uuid4()
+
+    async def complete(request, *, wait_timeout_s=None, **_kw):
+        if wait_timeout_s == 0:
+            raise LLMUnavailable("timeout", "queued", job_id=uuid.uuid4())
+        await asyncio.sleep(4)  # the writer takes a while
+        import json
+
+        from tests.unit.test_recording_hook_choice import script_for
+
+        listed = json.loads(
+            request.messages[0]["content"]
+            .split("THE OPENINGS TO WRITE A WHOLE SCRIPT FOR:\n", 1)[1]
+            .split("\n\nEVIDENCE", 1)[0]
+        )
+        return Result({"scripts": [{"hook_id": h["hook_id"], **script_for(h["text"], "own")} for h in listed]})
+
+    monkeypatch.setattr(packets_mod._llm, "complete", complete)
+    with sync_playwright() as pw:
+        browser, page = _phone(pw)
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(f"{studio['base']}/record")
+        page.wait_for_selector(".idea-card")
+        page.click(".idea-card")
+        page.locator("#hookView").wait_for(state="visible")
+        before = page.evaluate(OWN_JS)
+        assert not before["overflowX"] and before["fits"] and before["belowTheOpenings"], before
+        assert before["inputFontPx"] >= 16 and before["buttonHeight"] >= 44, before
+        assert before["buttonDisabled"] and before["label"] == "Or write your own opening", before
+        # The existing openings stay exactly as they were: three cards, three buttons.
+        layout = page.evaluate(LAYOUT_JS)
+        assert layout["cardCount"] == 3 and layout["smallTargets"] == 0, layout
+
+        page.fill("#hookView .hook-own-input", mine)
+        page.locator("#hookView .hook-own").scroll_into_view_if_needed()
+        page.screenshot(path=str(tmp_path / "own-opening-typed-phone.png"))
+        page.click("#hookView .hook-own-use")
+        page.wait_for_function(
+            "() => /Writing|Saving/.test(document.querySelector('#hookView .hook-own-state').textContent)",
+            timeout=5000,
+        )
+        assert page.locator("#studioView").is_hidden()
+        page.screenshot(path=str(tmp_path / "own-opening-writing-phone.png"))
+        try:
+            page.wait_for_selector("#studioView:not([hidden])", timeout=30000)
+        except Exception:
+            raise AssertionError(page.locator("#hookView .hook-own-state").text_content()) from None
+        page.click("#scriptTab")
+        lines = page.locator("#reader .reader-line").all_text_contents()
+        assert lines[0].endswith(mine), lines
+        assert lines[1].endswith("Here is the own part people skip."), lines
+
+        # Next time the opening is asked, his line is the recommended, current one.
+        page.click("#homeButton")
+        page.wait_for_selector(".idea-card")
+        page.click(".idea-card")
+        page.locator("#hookView").wait_for(state="visible")
+        ranks = page.locator("#hookView .hook-rank").all_text_contents()
+        assert ranks[0] == "Recommended · your opening · current opening", ranks
+        mine_card = page.locator("#hookView .hook-option", has_text=mine)
+        assert mine_card.locator(".hook-why").count() == 0
+        page.screenshot(path=str(tmp_path / "own-opening-recommended-phone.png"))
+        browser.close()
+    assert not errors, errors
