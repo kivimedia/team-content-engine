@@ -121,6 +121,8 @@ function hookChooserModel(idea, context = {}) {
 
 // What picking an opening does (T-24293): the whole script is written for it.
 const HOOK_HINT = "Pick how it opens. The whole script, points and lines, is written to follow from that opening.";
+// T-27290: asked on every Record press; the recommended (current) opening is first.
+const OPENING_ASK_HINT = "The recommended opening is ready. Record with it, or pick another and the whole script follows it.";
 
 function packetToIdea(idea, packet) {
   // The choose-hook response is packet_to_json (id/version); the queue speaks
@@ -1245,7 +1247,7 @@ function rebindIdeas(ideas, next) {
     renderHookChooser(model);
   }
 
-  function renderHookOptions(list, model, onChoose) {
+  function renderHookOptions(list, model, onChoose, labels = {}) {
     list.replaceChildren();
     model.options.forEach((option) => {
       const card = document.createElement("article");
@@ -1266,7 +1268,8 @@ function rebindIdeas(ideas, next) {
       const use = document.createElement("button");
       use.type = "button";
       use.className = "hook-use";
-      use.textContent = option.current ? "Keep this opening" : "Use this opening";
+      use.textContent = option.current ? (labels.recordLabel || "Keep this opening") : "Use this opening";
+      if (option.current && labels.recordLabel) use.classList.add("hook-record");
       use.addEventListener("click", () => onChoose(option.id));
       card.append(rank, text, question, why, use);
       list.appendChild(card);
@@ -1275,6 +1278,7 @@ function rebindIdeas(ideas, next) {
 
   function renderHookChooser(model) {
     renderHookOptions($("hookOptions"), model, (hookId) => applyHookChoice(hookId));
+    $("hookChooserTitle").textContent = "Choose the opening";
     $("hookChooserHint").textContent = HOOK_HINT;
     $("hookPanel").hidden = true;
     $("hookChooser").hidden = false;
@@ -1472,6 +1476,7 @@ function rebindIdeas(ideas, next) {
   async function openIdea(idea) {
     state.idea = idea;
     state.session = null;
+    state.openingConfirmed = false;
     try {
       // An existing take set is already bound to this packet version; read it
       // before deciding whether the opening may still change.
@@ -1484,8 +1489,8 @@ function rebindIdeas(ideas, next) {
       clipCount: (state.session?.clips || []).length,
       recorderActive: Boolean(state.recorder && state.recorder.state !== "inactive"),
     });
-    // One decision on its own screen, then the studio is only camera and words.
-    if (model.show && !hookAlreadyChosen(idea)) {
+    // T-27290: the opening is asked at Record, every press, not once here.
+    if (false && model.show && !hookAlreadyChosen(idea)) {
       showHookStep(idea, model);
       return;
     }
@@ -1949,7 +1954,40 @@ function rebindIdeas(ideas, next) {
     try { state.wakeLock = await navigator.wakeLock?.request("screen"); } catch (_) { state.wakeLock = null; }
   }
 
+  /* T-27290 (Ziv, 3-Dec call): "the question about the hook is being presented
+     every time I click record. You show me the recommended hook, and then you
+     allow me to change it." Record on a take set whose opening can still change
+     asks first, every press, never remembered on the phone. A take set with clips
+     keeps its opening (the server refuses a change), so Record goes straight. */
+  function openingQuestionDue() {
+    if (!state.idea || state.openingConfirmed) return false;
+    return hookChooserModel(state.idea, {
+      sessionStatus: state.session?.status,
+      clipCount: (state.session?.clips || []).length,
+      recorderActive: Boolean(state.recorder && state.recorder.state !== "inactive"),
+    }).show;
+  }
+
+  function askOpeningBeforeRecord() {
+    const model = hookChooserModel(state.idea, {
+      sessionStatus: state.session?.status,
+      clipCount: (state.session?.clips || []).length,
+    });
+    renderHookOptions($("hookOptions"), model, (hookId) => {
+      const same = hookId === model.currentId;
+      state.openingConfirmed = true;
+      if (same) { closeHookChooser(); startRecording(); return; }
+      applyHookChoice(hookId);
+    }, { recordLabel: "Record with this opening" });
+    $("hookChooserTitle").textContent = "Before you record: the opening";
+    $("hookChooserHint").textContent = OPENING_ASK_HINT;
+    $("hookPanel").hidden = true;
+    $("hookChooser").hidden = false;
+    $("hookChooser").scrollIntoView({ block: "start" });
+  }
+
   async function startRecording() {
+    if (openingQuestionDue()) { askOpeningBeforeRecord(); return; }
     try {
       // Pressing Record with the chooser open confirms the current opening; the
       // walking reader carries no editorial detail from here on.
@@ -1987,6 +2025,7 @@ function rebindIdeas(ideas, next) {
         state.pendingWrites.push(task);
       };
       state.recorder.start(3000);
+      state.openingConfirmed = false;
       // The editorial workspace is a different page that can hold the microphone
       // for voice. Two things must never own the mic at once, and the studio
       // wins: it is capturing a take that cannot be redone. The workspace reads
