@@ -206,10 +206,12 @@ def test_phone_recording_screen_coaches_the_picked_hook(studio, tmp_path, monkey
         page.tap("#visualHookReady")
         page.wait_for_selector("#visualHookSheet", state="hidden")
         assert not errors, errors
-        # Seen once: opening the same video again goes straight to the studio, line kept.
+        # Seen once: opening the same video again asks only the opening (T-27290),
+        # then the studio, line kept and the visual hook screen not shown again.
         page.reload()
         page.wait_for_selector(".idea-card")
         page.click(".idea-card")
+        page.locator("#hookView .hook-option").first.locator(".hook-use").click()
         page.wait_for_selector("#visualHook:not([hidden])")
         page.wait_for_timeout(500)
         assert page.evaluate(MEASURE)["sheetOpen"] is False
