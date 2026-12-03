@@ -6431,6 +6431,10 @@ async def get_publishing(
 ):
     await _upload(db, ws, upload_id)
     await reconcile_linkedin(ws, upload_id)
+    async with session_factory()() as s:
+        from tce.editorial.library import settle_due_schedules
+
+        await settle_due_schedules(s, ws)
     await db.rollback()  # the reconcile wrote in its own session; read the rows fresh
     pubs = await _publications(db, ws, upload_id)
     persona = await _persona(ws, db)

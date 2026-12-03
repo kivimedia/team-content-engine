@@ -316,3 +316,48 @@ def test_the_page_says_watched_after_five_seconds_of_play_not_a_seek():
     assert after_seek == 0
     assert after_play == 1
     assert calls == ["/production/recordings/u1/watched", "/production/recordings/u2/watched"]
+
+
+# ------------------------------------------------------------ a schedule whose time has passed
+
+
+async def test_a_scheduled_post_past_its_time_is_published(editorial_sessionmaker):
+    """3-Dec: "Swap the networking event..." went out on Instagram on 2-Dec, yet the card
+    still said Scheduled and the video sat under Pending publishing. kmboards posts a
+    schedule at its time and says nothing back, so once the time is past it went out.
+    A future one, one inside the grace, and LinkedIn (asked for real) are left alone."""
+    now = datetime.now(UTC).replace(tzinfo=None)
+    takes = {
+        "Went out yesterday": ("instagram", now - timedelta(days=1)),
+        "Goes out tomorrow": ("facebook", now + timedelta(days=1)),
+        "Just now": ("youtube", now - timedelta(minutes=5)),
+        "LinkedIn queue": ("linkedin", now - timedelta(days=1)),
+    }
+    async with editorial_sessionmaker() as db:
+        for title, (platform, at) in takes.items():
+            cand = _candidate(WS, title)
+            up = _upload(WS, cand, "edited", edited=True, watched=True)
+            db.add_all([cand, up])
+            await db.flush()
+            db.add(VideoPublication(workspace_id=WS, upload_id=up.id, candidate_id=cand.id,
+                                    platform=platform, status="scheduled", scheduled_for=at,
+                                    detail="Scheduled for later", copy={}))
+        await db.commit()
+        result = await library.list_library(db, WS, filter_key="all")
+
+    stage = {i["title"]: i["stage"] for i in result["items"]}
+    assert stage == {
+        "Went out yesterday": "published",
+        "Goes out tomorrow": "pending_publishing",
+        "Just now": "pending_publishing",
+        "LinkedIn queue": "pending_publishing",
+    }
+    assert result["counts"]["published"] == 1
+    out = next(i for i in result["items"] if i["title"] == "Went out yesterday")
+    post, = out["publishing"]
+    assert post["status"] == "posted" and post["detail"] is None
+    assert post["posted_at"] == post["scheduled_for"]
+
+    async with editorial_sessionmaker() as db:
+        published = await library.list_library(db, WS, filter_key="published")
+    assert [i["title"] for i in published["items"]] == ["Went out yesterday"]
