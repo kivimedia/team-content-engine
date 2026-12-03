@@ -323,13 +323,34 @@ def _publishing_module():
 # (production.reconcile_linkedin), because "now" there is a queue, not a time.
 SCHEDULE_GRACE = timedelta(minutes=30)
 _GUESSED_PLATFORMS = ("instagram", "facebook", "youtube")
+# 3-Dec (T-27266): a guess can call a failed post Published, so each due post is asked
+# first (production.post_status). The guess stays only for a post the skill cannot be
+# asked about: no row id kept for it, or the skill would not answer. A post still not
+# confirmed is asked again at most every ASK_EVERY, a few at a time, so the library
+# never waits on many slow checks at once.
+ASK_EVERY = timedelta(minutes=5)
+_ASK_AT_ONCE = 6
+_last_asked: dict[uuid.UUID, datetime] = {}
+
+PostCheck = Callable[[str, str], Awaitable[dict[str, Any] | None]]
 
 
-async def settle_due_schedules(db: AsyncSession, ws: uuid.UUID, *, now: datetime | None = None) -> int:
-    """Mark every scheduled post whose time has passed (by SCHEDULE_GRACE) as posted.
+def _post_check() -> PostCheck:
+    from tce.production import post_status
 
-    Only ever moves scheduled -> posted, never back (a video that went out stays out).
-    Times are stored as naive UTC, as the publish route writes them."""
+    return post_status.check_scheduled_post
+
+
+async def settle_due_schedules(
+    db: AsyncSession, ws: uuid.UUID, *, now: datetime | None = None, check: PostCheck | None = None
+) -> int:
+    """Settle every scheduled post whose time has passed (by SCHEDULE_GRACE).
+
+    Asked first: Posted when the skill's record says it went out, Failed (with why) when
+    it says it did not, left Scheduled with a "not confirmed yet" line while it waits.
+    Guessed Posted only when it cannot be asked. Never moves a posted one back.
+    Times are stored as naive UTC, as the publish route writes them. Returns how many
+    rows changed status."""
     now = now or datetime.now(UTC).replace(tzinfo=None)
     due = (
         await db.execute(
@@ -342,13 +363,51 @@ async def settle_due_schedules(db: AsyncSession, ws: uuid.UUID, *, now: datetime
             )
         )
     ).scalars().all()
+    if not due:
+        return 0
+    check = check or _post_check()
+    askable = [p for p in due if p.external_id]
+    ask = [p for p in askable if now - _last_asked.get(p.id, datetime.min) >= ASK_EVERY][:_ASK_AT_ONCE]
+    for pub in ask:
+        _last_asked[pub.id] = now
+
+    async def _ask(pub: VideoPublication) -> dict[str, Any] | None:
+        try:
+            return await check(pub.platform, str(pub.external_id))
+        except Exception:  # noqa: BLE001 - a check that broke is a check that did not answer
+            return None
+
+    answers = dict(zip((p.id for p in ask), await asyncio.gather(*(_ask(p) for p in ask)), strict=True))
+    changed = 0
+    touched = False
     for pub in due:
-        pub.status = "posted"
-        pub.posted_at = pub.scheduled_for
-        pub.detail = None
-    if due:
+        if pub.external_id and pub.id not in answers:
+            continue  # asked a moment ago and still waiting; ask again later
+        answer = answers.get(pub.id)
+        state = answer["state"] if answer else "guess"
+        if state in ("posted", "guess"):
+            pub.status = "posted"
+            pub.posted_at = pub.scheduled_for
+            pub.detail = None
+            if answer and answer.get("url"):
+                pub.url = answer["url"]
+            _last_asked.pop(pub.id, None)
+            changed += 1
+        elif state == "failed":
+            label = PUBLISH_LABELS.get(pub.platform, pub.platform)
+            pub.status = "failed"
+            pub.detail = f"Did not go out on {label}: {answer.get('reason') or 'it did not say why'}"
+            _last_asked.pop(pub.id, None)
+            changed += 1
+        else:
+            label = PUBLISH_LABELS.get(pub.platform, pub.platform)
+            mins = int((now - pub.scheduled_for).total_seconds() // 60)
+            why = f" ({answer['reason']})" if answer.get("reason") else ""
+            pub.detail = f"Not confirmed yet: {label} has not shown it as posted, {mins} minutes after its time{why}"
+        touched = True
+    if touched:
         await db.commit()
-    return len(due)
+    return changed
 
 
 def _publishing_json(pubs: dict[str, VideoPublication]) -> list[dict[str, Any]]:

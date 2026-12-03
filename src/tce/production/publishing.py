@@ -487,7 +487,9 @@ _PATTERNS = {
     "youtube": re.compile(r"video id=(\S+)"),
     "linkedin": re.compile(r"linkedin_post_id=(\S+)"),
 }
-_ROW = re.compile(r"(?:Row created: id=|db_id=|post_id=|Scheduled[^\n]*?id=)([0-9a-f-]{8,})")
+# 3-Dec (T-27266): the YouTube skill names its row on "Queued: id=" before the upload;
+# without it a scheduled Short kept no row id, and its outcome could not be asked.
+_ROW = re.compile(r"(?:Row created: id=|Queued: id=|db_id=|post_id=|Scheduled[^\n]*?id=)([0-9a-f-]{8,})")
 
 
 def read_result(platform: str, stdout: str) -> dict[str, Any]:
