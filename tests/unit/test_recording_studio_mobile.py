@@ -1172,3 +1172,54 @@ def test_phone_he_writes_his_own_opening_and_the_script_follows_it(studio, tmp_p
         page.screenshot(path=str(tmp_path / "own-opening-recommended-phone.png"))
         browser.close()
     assert not errors, errors
+
+
+def test_phone_his_own_pick_is_the_recommended_opening_on_his_next_record_press(studio, tmp_path):
+    """T-27300 (Ziv, 3-Dec): an opening he picked himself for a video is the one
+    recommended, and already selected, the next time he presses Record on it,
+    not the first one the engine wrote."""
+    from playwright.sync_api import sync_playwright
+
+    hooks = studio["hooks"]
+    with sync_playwright() as pw:
+        browser, page = _phone(pw)
+        page.goto(f"{studio['base']}/record")
+        page.wait_for_selector(".idea-card")
+        page.click(".idea-card")
+        page.locator("#hookView").wait_for(state="visible", timeout=10000)
+        before = page.evaluate(LAYOUT_JS)
+        assert before["firstRank"].startswith("Recommended"), before
+
+        # Take 1: he picks the second opening himself.
+        with page.expect_response(
+            lambda r: "/choose-hook" in r.url and r.request.method == "POST"
+        ) as chosen:
+            page.locator("#hookView .hook-option").nth(1).locator(".hook-use").click()
+        assert chosen.value.status == 200
+        page.wait_for_selector("#studioView:not([hidden])")
+
+        # He leaves and presses Record on the same video again.
+        page.click("#homeButton")
+        page.wait_for_selector(".idea-card")
+        page.click(".idea-card")
+        page.locator("#hookView").wait_for(state="visible", timeout=10000)
+        after = page.evaluate(
+            """() => [...document.querySelectorAll('#hookView .hook-option')].map((c) => ({
+                 id: c.dataset.hookId,
+                 rank: c.querySelector('.hook-rank').textContent,
+                 current: c.classList.contains('is-current'),
+                 button: c.querySelector('.hook-use').textContent,
+               }))"""
+        )
+        layout = page.evaluate(LAYOUT_JS)
+        page.screenshot(path=str(tmp_path / "own-pick-recommended-phone.png"))
+        browser.close()
+
+    assert layout["overflowX"] is False and layout["smallTargets"] == 0, layout
+    mine = next(o for o in after if o["id"] == hooks[1]["id"])
+    first = next(o for o in after if o["id"] == hooks[0]["id"])
+    assert mine["rank"].startswith("Recommended · your pick"), after
+    assert mine["current"] and mine["button"] == "Keep this opening", after
+    assert not first["rank"].startswith("Recommended") and not first["current"], after
+    assert sum(o["rank"].startswith("Recommended") for o in after) == 1, after
+    Path(tmp_path / "own-pick-after.json").write_text(json.dumps(after, indent=2))
