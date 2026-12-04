@@ -114,6 +114,20 @@ async def test_make_speed_copy_plays_faster_and_keeps_sound(tmp_path):
     assert duration is not None and abs(duration - 4.0) < 0.2, duration
     assert info.get("has_audio")
     assert said == ["Making the 1.25x copy that gets downloaded and posted"]
+    # The picture is the edit's own frames, retimed, never encoded again, and the
+    # sound ends with the picture.
+    probe = str(Path(media.ffmpeg_path()).with_name("ffprobe"))
+
+    def stream(path, kind, entry):
+        return subprocess.run(
+            [probe, "-v", "error", "-select_streams", kind, "-show_entries", f"stream={entry}",
+             "-of", "csv=p=0", str(path)],
+            check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    assert stream(out, "v:0", "nb_frames") == stream(src, "v:0", "nb_frames") == "150"
+    v_end, a_end = float(stream(out, "v:0", "duration")), float(stream(out, "a:0", "duration"))
+    assert abs(v_end - a_end) < 0.1, (v_end, a_end)
     # 1x: no copy, and an older one goes.
     assert await media.make_speed_copy(src, 1.0, status) is None
     assert not out.exists()
