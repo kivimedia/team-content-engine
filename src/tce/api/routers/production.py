@@ -409,6 +409,8 @@ def upload_json(u: RecordingUpload) -> dict[str, Any]:
         "video_url": f"/api/v1/production/uploads/{u.id}/video" if u.storage_path else None,
         "edited_url": f"/api/v1/production/uploads/{u.id}/edited" if u.edited_path else None,
         "render_ref": u.render_ref,
+        # T-27469: the speed the edit plays at (1 for an edit made before speeds).
+        "speed": media.speed_value((plan or {}).get("rendered_speed")) if u.edited_path else 1.0,
         # 3-Oct: what Jennifer found on this render (the verdict, one line, the numbers).
         "qc": library_service.qc_json(u),
         # 3-Oct: "agent_talk" for a filmed voice call with an agent, null for a walk.
@@ -1607,6 +1609,20 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
         ]
         if late_ms:
             sidecar["sound_delay_ms"] = late_ms
+        # T-27469 (Ziv, 3-Dec): the edit plays at 1.25x unless a note chose another speed.
+        # The file above stays on the recording's clock for every reader; the copy that is
+        # downloaded and posted is made at the speed, and the player plays at it.
+        # Not a cut on the beat (its 120 BPM is the point) nor footage kept as it was shot.
+        speed = (autoedit.speed_of(plan.get("overrides"))
+                 if mode == "cut" and not audio_only and not (silent_montage or plain_footage) else 1.0)
+        try:
+            await media.make_speed_copy(out, speed, report)
+        except (RuntimeError, OSError) as exc:
+            _log.warning("speed copy for %s failed: %s", upload_id, exc)
+            await report(f"Edit ready at normal speed; the {speed:g}x copy failed ({str(exc)[:120]})")
+            media.clear_speed_copies(out)
+            speed = 1.0
+        sidecar["speed"] = speed
         _write_render_sidecar(out, sidecar)
         async with session_factory()() as s:
             row = (await s.execute(select(RecordingUpload).where(
@@ -1615,6 +1631,7 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
                 if studio_revision:
                     for path in (out,srt,out.with_suffix(".vtt"),media.preview_path(out),render_sidecar(out),creatorz_voice_path(out)):
                         path.unlink(missing_ok=True)
+                    media.clear_speed_copies(out)
                 return
             if styled is not None:
                 row.edit_plan = {**dict(row.edit_plan or {}), "creatorz": styled.cache}
@@ -1626,6 +1643,8 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
             # say it is the file he watches.
             row.rendered_keep = frame_keep(keep)
             row.render_ref = delivered_ref
+            # T-27469: the speed this file plays at, for the player and the Library.
+            row.edit_plan = {**dict(row.edit_plan or {}), "rendered_speed": speed}
             actual_opening = montage_opening or (styled.cache.get("studio_receipt") if styled is not None else None) or {}
             revisions = dict((row.edit_plan or {}).get("studio_revisions") or {})
             revisions[delivered_ref] = {
@@ -2399,6 +2418,12 @@ async def edited_file(
         if not edited.is_file() or _read_render_sidecar(edited).get("render_ref") != revision:
             raise HTTPException(404, detail="This opening version is unavailable.")
     light = media.preview_path(edited)
+    if download:
+        # T-27469: what is saved is the edit at its speed (1.25x unless a note chose
+        # another); the player plays the edit itself at that speed.
+        fast = media.speed_path(edited, _read_render_sidecar(edited).get("speed"))
+        if fast != edited and fast.is_file() and fast.stat().st_mtime >= edited.stat().st_mtime:
+            return serve_video(request, fast, "video/mp4", fast.name, download=True)
     if preview and not download and light.exists() and light.stat().st_mtime >= edited.stat().st_mtime:
         edited = light
     return serve_video(request, edited, "video/mp4", edited.name, download=download)
@@ -4447,6 +4472,7 @@ async def _request_inputs(request_id: uuid.UUID, ws: uuid.UUID) -> dict[str, Any
             "denoise": ((row.edit_plan or {}).get("overrides") or {}).get("denoise"),
             "top_caption": ((row.edit_plan or {}).get("overrides") or {}).get("top_caption"),
             "caption_gap_s": ((row.edit_plan or {}).get("overrides") or {}).get("caption_gap_s"),
+            "speed": autoedit.speed_of((row.edit_plan or {}).get("overrides")),
             "context": await _script_context(s, ws, row),
             "speakers": await _speakers(row),
             "text": req.request,
@@ -4501,6 +4527,7 @@ async def _apply_request(
             plan["overrides"] = autoedit.merge_overrides(
                 plan.get("overrides"), cut, restore, hold, trim, denoise, top,
                 (result or {}).get("caption_gap_s"), (result or {}).get("caption_anchors"),
+                speed=(result or {}).get("speed"),
             )
             row.edit_plan = plan
             if result is not None and req is not None:
@@ -4618,6 +4645,7 @@ async def run_edit_request(request_id: uuid.UUID, ws: uuid.UUID) -> None:
                 end_s=got["end_s"], kept=got["kept"], marks=marks, history=got["history"],
                 speakers=got.get("speakers"), denoise_now=got.get("denoise"),
                 top_caption_now=got.get("top_caption"), laughs=got.get("laughs"),
+                speed_now=got.get("speed"),
             )
             system = autoedit.edit_request_system(await _persona(ws))
             try:
@@ -4644,6 +4672,7 @@ async def run_edit_request(request_id: uuid.UUID, ws: uuid.UUID) -> None:
             denoise = autoedit.noise_change(got.get("denoise"), out.get("denoise"))
             top = autoedit.top_caption_change(got.get("top_caption"), out.get("top_caption"))
             gap = autoedit.caption_gap_change(got.get("caption_gap_s"), out.get("caption_gap"))
+            speed = autoedit.speed_change(got.get("speed"), out.get("speed"))
             if gap is not None and not is_word_level(words):
                 await settle("needs_you", {"question": autoedit.CAPTION_WORD_TIMES_NEEDED})
                 return
@@ -4651,7 +4680,7 @@ async def run_edit_request(request_id: uuid.UUID, ws: uuid.UUID) -> None:
             if bad_anchors:
                 await settle("needs_you", {"question": ". ".join(bad_anchors)})
                 return
-            looks = top is not None or gap is not None or bool(anchors)
+            looks = top is not None or gap is not None or bool(anchors) or speed is not None
             if not (applied or cut or restore or hold or trim or denoise or looks) and str(out.get("reply") or "").strip():
                 # An answer, not a change (30-Sep: "the phone cut the 's' off 'course'; no
                 # cut can bring it back" is the whole answer, not a question back to him).
@@ -4684,6 +4713,7 @@ async def run_edit_request(request_id: uuid.UUID, ws: uuid.UUID) -> None:
                 "top_caption": top,
                 "caption_gap_s": gap,
                 "caption_anchors": anchors,
+                "speed": speed,
                 "file": f"/api/v1/production/uploads/{upload_id}/edited",
                 "correction_targets": delivery.correction_targets(words, applied),
                 "restore_words": delivery.restored_words(words, restore),
@@ -4949,6 +4979,7 @@ async def _talk_inputs(session_id: uuid.UUID, ws: uuid.UUID) -> dict[str, Any] |
             "laughs": laugh_rules.spans(plan),
             "denoise": (plan.get("overrides") or {}).get("denoise"),
             "top_caption": (plan.get("overrides") or {}).get("top_caption"),
+            "speed": autoedit.speed_of(plan.get("overrides")),
             "plan_moved": bool(watched) and bool(plan_keep) and kept is None,
             "context": await _script_context(s, ws, row),
             "speakers": await _speakers(row),
@@ -5094,6 +5125,7 @@ def _note_outcome(
             "top_caption": o.get("top_caption"),
             "caption_gap_s": o.get("caption_gap_s"),
             "caption_anchors": o.get("caption_anchors") or [],
+            "speed": o.get("speed"),
             **({"backdrop_scene": o["backdrop_scene"]} if o.get("backdrop_scene") else {}),
             "file": file_url,
         }
@@ -5287,6 +5319,7 @@ async def run_talk_session(session_id: uuid.UUID, ws: uuid.UUID) -> None:
                     kept=got["kept"], marks=marks, history=got["history"], plan_moved=got["plan_moved"],
                     speakers=got.get("speakers"), denoise_now=got.get("denoise"),
                     top_caption_now=got.get("top_caption"), laughs=got.get("laughs"),
+                    speed_now=got.get("speed"),
                 )
                 system = autoedit.edit_batch_system(await _persona(ws))
                 key = talk_key(session_id, prompt, system, got["attempt"])
@@ -6069,7 +6102,8 @@ def _social_print(edited: Path) -> dict[str, Any]:
         size = os.fstat(f.fileno()).st_size
         for block in iter(lambda: f.read(1 << 20), b""):
             digest.update(block)
-    encode = " ".join(publishing.social_encode_args(Path("in"), Path("out")))
+    speed = _read_render_sidecar(edited).get("speed")
+    encode = " ".join(publishing.social_encode_args(Path("in"), Path("out"), speed))
     return {"edit_sha256": digest.hexdigest(), "edit_size": size,
             "encode": hashlib.sha256(encode.encode()).hexdigest()[:16]}
 
@@ -6121,7 +6155,7 @@ async def _pre_encode_social(upload_id: uuid.UUID, ws: uuid.UUID) -> None:
                 return  # already made from this very edit
             stamp.unlink(missing_ok=True)  # whatever copy is there is no longer this edit's
             part = ready.with_name(f"{ready.name}.{os.getpid()}-{uuid.uuid4().hex[:8]}.part.mp4")
-            argv = [ff, *publishing.social_encode_args(edited, part)]
+            argv = [ff, *publishing.social_encode_args(edited, part, _read_render_sidecar(edited).get("speed"))]
             nice = shutil.which("nice")
             proc = await asyncio.create_subprocess_exec(
                 *([nice, "-n", "10", *argv] if nice else argv),
@@ -6165,7 +6199,7 @@ async def _social_copy(upload_id: uuid.UUID, ws: uuid.UUID) -> Path:
             raise RuntimeError("ffmpeg is not installed")
         tmp = out.with_name(f".{out.name}.part.mp4")
         proc = await asyncio.create_subprocess_exec(
-            ff, *publishing.social_encode_args(edited, tmp),
+            ff, *publishing.social_encode_args(edited, tmp, _read_render_sidecar(edited).get("speed")),
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
         )
         _o, err = await proc.communicate()
@@ -6431,6 +6465,10 @@ async def get_publishing(
 ):
     await _upload(db, ws, upload_id)
     await reconcile_linkedin(ws, upload_id)
+    async with session_factory()() as s:
+        from tce.editorial.library import settle_due_schedules
+
+        await settle_due_schedules(s, ws)
     await db.rollback()  # the reconcile wrote in its own session; read the rows fresh
     pubs = await _publications(db, ws, upload_id)
     persona = await _persona(ws, db)

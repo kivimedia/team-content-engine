@@ -34,7 +34,7 @@ from tce.production.retakes import (
 )
 
 EDIT_REQUEST_JOB = "video_edit_request"
-EDIT_REQUEST_PROMPT_VERSION = "edit-request-v3"
+EDIT_REQUEST_PROMPT_VERSION = "edit-request-v4"
 AGENT_NAME = "video_editor"
 PROMPT_VERSION = "autoedit-v1"
 MAX_CORRECTIONS = 12
@@ -54,6 +54,9 @@ MIN_TRIM_S = 0.2  # a trim shorter than this is not a pause anyone hears (qc.MIN
 # media.DENOISE_FILTERS (kept here as names so this module stays pure).
 DENOISE_LEVELS = ("light", "medium", "strong")
 DENOISE_CHOICES = ("off", *DENOISE_LEVELS)
+# T-27469 (Ziv, 3-Dec): every new edit plays at 1.25x unless a note asks for another speed.
+DEFAULT_SPEED = 1.25
+SPEED_MIN, SPEED_MAX = 0.5, 2.0
 
 # His standing rules, one file both editor jobs read (30-Sep: "the editor agent needs to be
 # opus 5.5 with the right skill files"). Edited in the repo; the next job picks it up.
@@ -842,6 +845,11 @@ EDIT_REQUEST_SYSTEM = (
     "(up to 140 characters, his wording, not yours), 'off' takes it out, 'unchanged' "
     "leaves it as it is now. It is not the spoken captions at the bottom: those come from "
     "the words.\n"
+    "- speed: how fast the finished video plays, for the whole video. Every edit plays at "
+    "1.25 by default. When he asks for another speed ('1x', 'normal speed', '1.2', 'faster, "
+    "1.5', 'slower'), give the number: 1 is as recorded, 1.25 the default, anything from "
+    "0.5 to 2. 'Faster' with no number is 1.5, 'slower' with no number is 1. Give 0 to "
+    "leave it as it is now. It never changes which words stay.\n"
     "Times in the transcript are where each line lands in the EDITED video, the clock he "
     "watches. Do exactly what he asked and nothing more. If the request cannot be done "
     "with these tools, or you cannot tell what he means, set needs_you true and ask ONE "
@@ -907,6 +915,7 @@ EDIT_REQUEST_SCHEMA = {
         "trim": {"type": "array", "items": _TRIM},
         "denoise": {"type": "string", "enum": ["unchanged", *DENOISE_CHOICES]},
         "top_caption": _TOP_CAPTION,
+        "speed": {"type": "number"},
         "caption_gap": {"type": "string", "enum": ["unchanged", "short_pauses", "normal"]},
         "caption_anchor": {
             "type": "array", "items": {
@@ -917,7 +926,7 @@ EDIT_REQUEST_SCHEMA = {
         },
     },
     "required": [
-        "reply", "needs_you", "corrections", "cut", "restore", "hold", "trim", "denoise", "top_caption", "caption_gap", "caption_anchor",
+        "reply", "needs_you", "corrections", "cut", "restore", "hold", "trim", "denoise", "top_caption", "speed", "caption_gap", "caption_anchor",
     ],
 }
 
@@ -1008,6 +1017,41 @@ def noise_change(now: str | None, asked: Any) -> str | None:
     return want if want is not None and want != have else None
 
 
+def speed_of(overrides: Any) -> float:
+    """The speed a video renders at: a note's choice, else DEFAULT_SPEED (T-27469)."""
+    try:
+        value = float((overrides or {}).get("speed"))
+    except (AttributeError, TypeError, ValueError):
+        return DEFAULT_SPEED
+    return value if SPEED_MIN <= value <= SPEED_MAX else DEFAULT_SPEED
+
+
+def speed_change(now: Any, asked: Any) -> float | None:
+    """The speed a note asks for when it differs from the video's now, or None. 0, a
+    missing or an out-of-range answer changes nothing; a value is rounded to 0.05."""
+    try:
+        want = round(round(float(asked) * 20) / 20, 2)
+    except (TypeError, ValueError):
+        return None
+    if not SPEED_MIN <= want <= SPEED_MAX:
+        return None
+    try:
+        have = float(now)
+    except (TypeError, ValueError):
+        have = DEFAULT_SPEED
+    return want if abs(want - have) > 1e-6 else None
+
+
+def speed_line(speed: Any) -> str:
+    """What the editor is told about the video's speed now (T-27469)."""
+    try:
+        value = float(speed)
+    except (TypeError, ValueError):
+        value = DEFAULT_SPEED
+    tail = " (the default)" if abs(value - DEFAULT_SPEED) < 1e-6 else ""
+    return f"Playback speed of this video now: {value:g}x{tail}."
+
+
 def noise_line(level: str | None) -> str:
     """What the editor is told about the sound's cleaning now (19-Oct)."""
     return (
@@ -1033,12 +1077,14 @@ def edit_request_prompt(
     denoise_now: str | None = None,
     top_caption_now: str | None = None,
     laughs: list[list[float]] | None = None,
+    speed_now: float | None = None,
 ) -> str:
     where = ""
     if scope == "timestamp" and start_s is not None and end_s is not None:
         where = f"\nHe pointed at {_clock(start_s)} to {_clock(end_s)} in the edited video."
     return (
-        f"{context}\n\n{noise_line(denoise_now)}\n{top_caption_line(top_caption_now)}\n\n"
+        f"{context}\n\n{noise_line(denoise_now)}\n{top_caption_line(top_caption_now)}\n"
+        f"{speed_line(DEFAULT_SPEED if speed_now is None else speed_now)}\n\n"
         f"{_earlier_block(history)}His request now:\n{request.strip()}{where}\n\n"
         f"Transcript (index:word; ~~cut~~ words are not in the edit; /cut Ns/ is a join; "
         f"/quiet Ns/ is a pause still in the edit; /laughs Ns/ is a laugh kept on purpose, "
@@ -1074,7 +1120,7 @@ def _earlier_block(history: list[dict[str, Any]] | None) -> str:
 # transcript, so word numbers cannot drift from one note to the next.
 
 EDIT_BATCH_JOB = "video_edit_batch"
-EDIT_BATCH_PROMPT_VERSION = "edit-batch-v3"
+EDIT_BATCH_PROMPT_VERSION = "edit-batch-v4"
 
 EDIT_BATCH_RULES = (
     "THIS TIME HE GAVE SEVERAL NOTES IN ONE SITTING. He watched the edit and paused on it "
@@ -1164,6 +1210,7 @@ def edit_batch_prompt(
     denoise_now: str | None = None,
     top_caption_now: str | None = None,
     laughs: list[list[float]] | None = None,
+    speed_now: float | None = None,
 ) -> str:
     """Every note of the sitting, numbered in the order he gave them.
 
@@ -1190,7 +1237,8 @@ def edit_batch_prompt(
         if note.get("source_s") is not None and words:
             pins.setdefault(pin_index(words, float(note["source_s"]), kept), []).append(n)
     return (
-        f"{context}\n\n{noise_line(denoise_now)}\n{top_caption_line(top_caption_now)}\n\n"
+        f"{context}\n\n{noise_line(denoise_now)}\n{top_caption_line(top_caption_now)}\n"
+        f"{speed_line(DEFAULT_SPEED if speed_now is None else speed_now)}\n\n"
         f"{_earlier_block(history)}"
         f"His notes from this sitting, in the order he gave them:\n" + "\n".join(blocks) + "\n\n"
         + (PLAN_MOVED_LINE + "\n\n" if plan_moved else "")
@@ -1372,6 +1420,7 @@ def apply_batch(
         denoise = noise_change((merged or {}).get("denoise"), item.get("denoise"))
         top = top_caption_change((merged or {}).get("top_caption"), item.get("top_caption"))
         gap = caption_gap_change((merged or {}).get("caption_gap_s"), item.get("caption_gap"))
+        speed = speed_change(speed_of(merged), item.get("speed"))
         anchors, bad_anchors = caption_anchor_changes(words, item.get("caption_anchor"), keep, kept)
         skipped.extend(bad_anchors)
         if gap is not None and not is_word_level(words):
@@ -1396,13 +1445,17 @@ def apply_batch(
             "top_caption": top,
             "caption_gap_s": gap,
             "caption_anchors": anchors,
+            "speed": speed,
             "skipped": skipped,
         }
         proposed = any(item.get(k) for k in ("corrections", "cut", "restore", "hold", "trim"))
-        if valid or cut or restore or hold or trim or denoise or top is not None or gap is not None or anchors:
+        if (valid or cut or restore or hold or trim or denoise or top is not None or gap is not None
+                or anchors or speed is not None):
             fixes.extend(valid)
-            if cut or restore or hold or trim or denoise or top is not None or gap is not None or anchors:
-                merged = merge_overrides(merged, cut, restore, hold, trim, denoise, top, gap, anchors)
+            if (cut or restore or hold or trim or denoise or top is not None or gap is not None
+                    or anchors or speed is not None):
+                merged = merge_overrides(merged, cut, restore, hold, trim, denoise, top, gap, anchors,
+                                         speed=speed)
             changed = True
             entry["outcome"] = "change"
         elif skipped and (proposed or item.get("caption_anchor") or item.get("caption_gap") in ("short_pauses", "normal")):
@@ -1494,6 +1547,8 @@ def merge_overrides(
     top_caption: str | None = None,
     caption_gap: float | None = None,
     caption_anchors: list[dict[str, Any]] | None = None,
+    *,
+    speed: float | None = None,
 ) -> dict[str, Any]:
     """The newest instruction wins: restoring what an earlier request cut lifts that cut,
     and a new hold on the same word edge replaces the old one.
@@ -1531,6 +1586,10 @@ def merge_overrides(
     gap = old.get("caption_gap_s") if caption_gap is None else caption_gap
     if gap == SHORT_CAPTION_GAP_S:
         out["caption_gap_s"] = gap
+    # T-27469: a speed a note chose stays until a note changes it; the default is not stored.
+    pace = speed_of(old) if speed is None else speed
+    if abs(pace - DEFAULT_SPEED) > 1e-6:
+        out["speed"] = pace
     # 10-Nov: his Pill or Creatorz choice is not something a note changes.
     if old.get("style"):
         out["style"] = old["style"]
