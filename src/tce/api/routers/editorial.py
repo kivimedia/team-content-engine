@@ -42,6 +42,7 @@ from tce.editorial.packets import (
     HookScriptNeeded,
     PacketOutcome,
     PacketValidationError,
+    add_own_hook,
     build_packet,
     choose_hook,
     choose_hook_with_script,
@@ -91,6 +92,10 @@ class FeedbackRequest(BaseModel):
 
 class HookChoiceRequest(BaseModel):
     hook_id: str = Field(min_length=1, max_length=80)
+
+
+class OwnHookRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
 
 
 class StartPacketRequest(BaseModel):
@@ -915,6 +920,65 @@ async def choose_packet_hook(
     job_status.start(ws, "choose_hook", str(pid), "Writing the whole script for this opening")
     background.add_task(_run_choose_hook, sm, ws, pid, body.hook_id)
     return _choose_hook_running(pid)
+
+
+@router.post("/packets/{packet_id}/own-hook")
+async def own_packet_hook(
+    packet_id: str,
+    body: OwnHookRequest,
+    background: BackgroundTasks,
+    ws: uuid.UUID = Depends(require_private_workspace),
+    sm: Any = Depends(get_editorial_sessionmaker),
+) -> Any:
+    """His own opening line (T-27344): added to the list, then chosen like any other.
+
+    The line is saved at once as a new version (it is never lost), then its whole
+    script is written to follow from it, exactly as choose-hook does: 200 with the
+    new packet when it is ready, else 202 and the page polls choose-hook-status
+    on the packet_id it returns. If the writer cannot run, his line stays on the
+    list to pick later and the opening in use does not change.
+    """
+    from fastapi.responses import JSONResponse
+
+    pid = _parse_uuid(packet_id, "packet")
+    if job_status.is_running(ws, "choose_hook", str(pid)):
+        return _choose_hook_running(pid)
+    async with open_session(sm) as db:
+        try:
+            packet, hook_id = await add_own_hook(db, ws, pid, body.text)
+        except PacketValidationError as exc:
+            code = 404 if str(exc) == "packet not found" else 409
+            raise HTTPException(status_code=code, detail=str(exc)) from exc
+        await db.commit()
+        new_id = packet.id
+        added = packet_to_json(packet)
+    try:
+        outcome = await choose_hook_with_script(sm, ws, new_id, hook_id, wait_timeout_s=0)
+    except PacketValidationError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": f"Your opening is on the list, but not in use yet: {exc}.", "packet": added},
+        ) from exc
+    if outcome.status == "ok" and outcome.packet is not None:
+        return outcome.packet
+    if outcome.status != "timeout":
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "Your opening is on the list. " + hook_writer_words(outcome), "packet": added},
+        )
+    job_status.start(ws, "choose_hook", str(new_id), "Writing the whole script for your opening")
+    background.add_task(_run_choose_hook, sm, ws, new_id, hook_id)
+    return JSONResponse(
+        status_code=202,
+        content={
+            "status": "writing",
+            "packet_id": str(new_id),
+            "hook_id": hook_id,
+            "packet": added,
+            "message": "Writing the whole script for your opening",
+            "status_url": f"/api/v1/editorial/packets/{new_id}/choose-hook-status",
+        },
+    )
 
 
 def hook_writer_parked_words(retry_at: Any) -> str:

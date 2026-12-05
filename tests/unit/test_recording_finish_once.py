@@ -16,6 +16,7 @@ import asyncio
 import functools
 import uuid
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from sqlalchemy import select
@@ -190,3 +191,76 @@ async def test_a_build_left_behind_by_a_restart_can_be_finished_again(
     await drain()
     assert status == 202 and payload["started"] is True
     assert (await session_row(sm, ws, session_id)).status == "uploaded"
+
+
+class Rebuilt(Gate):
+    """Each build makes different bytes, as a fixed join does."""
+
+    async def __call__(self, paths, output):
+        proof = await super().__call__(paths, output)
+        output.write_bytes(output.read_bytes() + f"|build {self.calls}".encode())
+        return proof
+
+
+async def built_then_failed(sm, ws, session_id, clip_id):
+    await press(sm, ws, session_id, clip_id)
+    await drain()
+    [broken] = await uploads(sm, ws)
+    async with sm() as s:
+        row = (await s.execute(select(RecordingUpload).where(RecordingUpload.id == broken.id))).scalar_one()
+        row.status = "failed"
+        row.status_detail = "Transcription failed: Local transcription worker closed the connection"
+        await s.commit()
+    return broken
+
+
+async def test_a_video_that_failed_after_it_was_built_is_built_again_by_finish(
+    monkeypatch, filedb, tmp_path
+):
+    """3-Dec (T-27298): a joined video read 7.5 hours and its transcript failed. Finish
+    with the same take handed that broken video back, so it could never be rebuilt."""
+    sm = filedb
+    gate = Rebuilt()
+    gate.release.set()
+    wire(monkeypatch, sm, tmp_path, gate)
+    ws, session_id, clip_id = await seed(sm, tmp_path)
+    broken = await built_then_failed(sm, ws, session_id, clip_id)
+
+    status, payload = await press(sm, ws, session_id, clip_id)
+    await drain()
+    assert status == 202 and payload["started"] is True
+    assert gate.calls == 2
+    rows = {u.id: u for u in await uploads(sm, ws)}
+    built = rows[(await session_row(sm, ws, session_id)).canonical_upload_id]
+    assert built.id != broken.id and built.status == "uploaded"
+    assert built.storage_path != broken.storage_path, "the old file is never written over"
+    assert rows[broken.id].status == "superseded"
+
+    # Built well this time: Finish again hands back the same video.
+    status, again = await press(sm, ws, session_id, clip_id)
+    assert status == 200 and again["upload"]["id"] == str(built.id)
+
+
+async def test_built_again_into_the_same_video_sends_that_video_back_to_be_edited(
+    monkeypatch, filedb, tmp_path
+):
+    """The video was fine and failed later (the transcriber was down): the rebuild makes
+    the same bytes, which may not be stored twice, so the same row is edited again."""
+    sm = filedb
+    gate = Gate()
+    gate.release.set()
+    wire(monkeypatch, sm, tmp_path, gate)
+    ws, session_id, clip_id = await seed(sm, tmp_path)
+    broken = await built_then_failed(sm, ws, session_id, clip_id)
+
+    status, payload = await press(sm, ws, session_id, clip_id)
+    await drain()
+    assert status == 202 and payload["started"] is True and gate.calls == 2
+    [row] = await uploads(sm, ws)
+    assert row.id == broken.id and row.status == "uploaded"
+    assert "the same video" in row.status_detail
+    recording = await session_row(sm, ws, session_id)
+    assert recording.status == "uploaded" and recording.error_detail is None
+    assert sorted(p.name for p in Path(row.storage_path).parent.iterdir() if p.suffix == ".mp4") == [
+        "canonical.mp4"
+    ]

@@ -316,6 +316,160 @@ def _publishing_module():
     return publishing
 
 
+# 3-Dec: a post scheduled on Instagram, Facebook or YouTube is handed to kmboards, which
+# posts it at its time and tells TCE nothing back. "Swap the networking event..." went out
+# on 2-Dec and still said Scheduled, its video under Pending publishing. Once its time is
+# this far behind us, it went out. LinkedIn is not guessed: kmboards is asked about it
+# (production.reconcile_linkedin), because "now" there is a queue, not a time.
+SCHEDULE_GRACE = timedelta(minutes=30)
+_GUESSED_PLATFORMS = ("instagram", "facebook", "youtube")
+# 3-Dec (T-27266): a guess can call a failed post Published, so each due post is asked
+# first (production.post_status). The guess stays only for a post the skill cannot be
+# asked about: no row id kept for it, or the skill would not answer. A post still not
+# confirmed is asked again at most every ASK_EVERY, a few at a time, so the library
+# never waits on many slow checks at once.
+ASK_EVERY = timedelta(minutes=5)
+_ASK_AT_ONCE = 6
+_last_asked: dict[uuid.UUID, datetime] = {}
+# 3-Dec (T-27266, second pass): before the asking went live, the guess had already called
+# 12 Facebook and 12 YouTube posts Published with nothing behind it. A Posted row the guess
+# made (no link, posted at exactly its scheduled time, a row id kept) from the last
+# RECHECK_WINDOW is asked once per run of the server too, after the scheduled ones: still
+# not out puts it back to Scheduled (it is then asked like any due post), failed shows
+# Failed with why, out keeps it Posted and adds the link when one comes back.
+RECHECK_WINDOW = timedelta(days=14)
+_rechecked: set[uuid.UUID] = set()
+
+PostCheck = Callable[[str, str], Awaitable[dict[str, Any] | None]]
+
+
+def _post_check() -> PostCheck:
+    from tce.production import post_status
+
+    return post_status.check_scheduled_post
+
+
+def _fail(pub: VideoPublication, answer: dict[str, Any]) -> None:
+    label = PUBLISH_LABELS.get(pub.platform, pub.platform)
+    pub.status = "failed"
+    pub.detail = f"Did not go out on {label}: {answer.get('reason') or 'it did not say why'}"
+    _last_asked.pop(pub.id, None)
+
+
+def _not_confirmed(pub: VideoPublication, answer: dict[str, Any], now: datetime) -> None:
+    label = PUBLISH_LABELS.get(pub.platform, pub.platform)
+    mins = int((now - pub.scheduled_for).total_seconds() // 60)
+    why = f" ({answer['reason']})" if answer.get("reason") else ""
+    pub.detail = f"Not confirmed yet: {label} has not shown it as posted, {mins} minutes after its time{why}"
+
+
+async def settle_due_schedules(
+    db: AsyncSession, ws: uuid.UUID, *, now: datetime | None = None, check: PostCheck | None = None
+) -> int:
+    """Settle every scheduled post whose time has passed (by SCHEDULE_GRACE).
+
+    Asked first: Posted when the skill's record says it went out, Failed (with why) when
+    it says it did not, left Scheduled with a "not confirmed yet" line while it waits.
+    Guessed Posted only when it cannot be asked. A Posted row only the guess made is asked
+    once too (RECHECK_WINDOW); a confirmed Posted row is never moved back.
+    Times are stored as naive UTC, as the publish route writes them. Returns how many
+    rows changed status."""
+    now = now or datetime.now(UTC).replace(tzinfo=None)
+    due = (
+        await db.execute(
+            select(VideoPublication).where(
+                VideoPublication.workspace_id == ws,
+                VideoPublication.status == "scheduled",
+                VideoPublication.platform.in_(_GUESSED_PLATFORMS),
+                VideoPublication.scheduled_for.is_not(None),
+                VideoPublication.scheduled_for <= now - SCHEDULE_GRACE,
+            )
+        )
+    ).scalars().all()
+    check = check or _post_check()
+    askable = [p for p in due if p.external_id]
+    ask = [p for p in askable if now - _last_asked.get(p.id, datetime.min) >= ASK_EVERY][:_ASK_AT_ONCE]
+    guessed: list[VideoPublication] = []
+    if len(ask) < _ASK_AT_ONCE:
+        guessed = [
+            p for p in (
+                await db.execute(
+                    select(VideoPublication).where(
+                        VideoPublication.workspace_id == ws,
+                        VideoPublication.status == "posted",
+                        VideoPublication.platform.in_(_GUESSED_PLATFORMS),
+                        VideoPublication.external_id.is_not(None),
+                        VideoPublication.url.is_(None),
+                        VideoPublication.scheduled_for.is_not(None),
+                        VideoPublication.posted_at == VideoPublication.scheduled_for,
+                        VideoPublication.scheduled_for >= now - RECHECK_WINDOW,
+                        VideoPublication.scheduled_for <= now - SCHEDULE_GRACE,
+                    ).order_by(VideoPublication.scheduled_for.desc())
+                )
+            ).scalars().all()
+            if p.id not in _rechecked
+        ][: _ASK_AT_ONCE - len(ask)]
+    if not ask and not guessed and not due:
+        return 0
+    for pub in ask:
+        _last_asked[pub.id] = now
+    for pub in guessed:
+        _rechecked.add(pub.id)
+
+    async def _ask(pub: VideoPublication) -> dict[str, Any] | None:
+        try:
+            return await check(pub.platform, str(pub.external_id))
+        except Exception:  # noqa: BLE001 - a check that broke is a check that did not answer
+            return None
+
+    asked = ask + guessed
+    answers = dict(zip((p.id for p in asked), await asyncio.gather(*(_ask(p) for p in asked)), strict=True))
+    changed = 0
+    touched = False
+    for pub in due:
+        if pub.external_id and pub.id not in answers:
+            continue  # asked a moment ago and still waiting; ask again later
+        answer = answers.get(pub.id)
+        state = answer["state"] if answer else "guess"
+        if state in ("posted", "guess"):
+            pub.status = "posted"
+            pub.posted_at = pub.scheduled_for
+            pub.detail = None
+            if answer and answer.get("url"):
+                pub.url = answer["url"]
+            _last_asked.pop(pub.id, None)
+            _rechecked.add(pub.id)  # settled here: asked, or the skill just would not answer
+            changed += 1
+        elif state == "failed":
+            _fail(pub, answer)
+            changed += 1
+        else:
+            _not_confirmed(pub, answer, now)
+        touched = True
+    for pub in guessed:
+        answer = answers.get(pub.id)
+        if not answer:
+            continue  # could not be asked: the guess stands, as it would for a new post
+        if answer["state"] == "posted":
+            if answer.get("url"):
+                pub.url = answer["url"]
+                touched = True
+        elif answer["state"] == "failed":
+            _fail(pub, answer)
+            changed += 1
+            touched = True
+        else:
+            pub.status = "scheduled"
+            pub.posted_at = None
+            _not_confirmed(pub, answer, now)
+            _last_asked[pub.id] = now
+            changed += 1
+            touched = True
+    if touched:
+        await db.commit()
+    return changed
+
+
 def _publishing_json(pubs: dict[str, VideoPublication]) -> list[dict[str, Any]]:
     """The four posts, in a fixed order; empty until they are written."""
     if not pubs:
@@ -338,6 +492,15 @@ def _publishing_json(pubs: dict[str, VideoPublication]) -> list[dict[str, Any]]:
             }
         )
     return out
+
+
+def _speed(upload: Any) -> float:
+    """The speed the edit plays at (T-27469); 1 before speeds or without an edit."""
+    from tce.production.media import speed_value
+
+    if not getattr(upload, "edited_path", None):
+        return 1.0
+    return speed_value((getattr(upload, "edit_plan", None) or {}).get("rendered_speed"))
 
 
 def _has_preview(upload: RecordingUpload) -> bool:
@@ -517,6 +680,7 @@ async def list_library(
 ) -> dict[str, Any]:
     if filter_key not in LIBRARY_FILTERS:
         raise LibraryError("bad_filter", f"unknown filter {filter_key}", status=400)
+    await settle_due_schedules(db, ws)
 
     # A synthetic take proving the pipeline works is not something he recorded,
     # and it must not sit in his library looking like one. The older /recorded
@@ -755,6 +919,7 @@ async def list_library(
                 "has_preview": _has_preview(upload),
                 # 30-Sep: the render he would be watching; the player puts it on the address.
                 "render_ref": upload.render_ref if upload.edited_path else None,
+                "speed": _speed(upload),
                 "publishing": _publishing_json(pubs_by_upload.get(upload.id, {})),
                 # 9-Nov: where a tap on Write the posts stands, so the card says it
                 # after he leaves and comes back (writing, waiting, or why it failed).
@@ -1592,6 +1757,7 @@ def sitting_to_json(
         "state": sitting.state,
         "render_ref": sitting.render_ref,
         "file_url": edit_file_url(upload, sitting.render_ref),
+        "speed": _speed(upload),
         "edit_length_s": round(edit_length(keep), 3),
         "last_seen": _iso(sitting.last_seen),
         "submitted_at": _iso(sitting.submitted_at),
