@@ -35,6 +35,7 @@ EDITOR_OWNED = ("takeaway", "cta")
 
 _AUDIENCE_LABELS = {
     "coaches": "Coaches",
+    "builders_operators": "AI builders and small-business operators",
     "event_owners": "Event and service business owners",
     "both": "Coaches, and the service owners they work with",
 }

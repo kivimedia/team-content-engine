@@ -1596,6 +1596,7 @@ def test_hands_free_listens_while_paused_and_his_words_make_the_note_without_a_b
 
 
 def test_hands_free_saves_a_final_transcript_without_a_partial():
+    pytest.importorskip("playwright.sync_api")
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:

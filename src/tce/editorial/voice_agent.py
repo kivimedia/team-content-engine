@@ -2368,6 +2368,7 @@ async def gather_evidence(
             )
     # A news moment can be pruned while a supporting call still exists. Its
     # saved citation holds the headline, date and public announcement excerpt.
+    has_live_moments = bool(found)
     found_ids = {entry["moment_id"] for entry in found}
     for c in candidate.citations_private or []:
         if not isinstance(c, dict) or str(c.get("moment_id")) in found_ids:
@@ -2375,6 +2376,14 @@ async def gather_evidence(
         excerpt = c.get("span")
         if not excerpt and c.get("source_kind") == "news_item" and not c.get("sensitivity_flags"):
             excerpt = c.get("excerpt_private")
+        # If we have a live moment, a bare citation label is not a second
+        # piece of evidence. Keep such labels as the legacy last resort when
+        # there are no live moments. A pruned, quoted announcement still adds
+        # its own evidence alongside a live call.
+        if has_live_moments and not str(excerpt or "").strip():
+            continue
+        if c.get("moment_id"):
+            found_ids.add(str(c["moment_id"]))
         found.append({
             "moment_id": c.get("moment_id"),
             "source_kind": c.get("source_kind"),

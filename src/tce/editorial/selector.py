@@ -21,6 +21,8 @@ persisted as `status=rejected, origin=selector_rejected` rows for later sampling
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 import asyncio
 import hashlib
 import json
@@ -113,28 +115,23 @@ _OUTCOME_LANGUAGE = re.compile(
     re.IGNORECASE,
 )
 
-SYSTEM_PROMPT = """\
-You are the editorial selector for Ziv Raviv's coaching content. You act like an editor \
+_SYSTEM_TEMPLATE = """\
+You are the editorial selector for {editorial_scope}. You act like an editor \
 who was in the room: you pick the few ideas from real evidence (his calls and his team's \
 work) that are worth him saying on camera this week.
 
-Apply the strategy you are given. In short: audience is coaches first, event-industry \
-small business owners second. The offer is Super Coaching (coaching plus AI integration \
-inside the client's business). No call to action: an idea never asks the viewer for \
+{audience_brief} No call to action: an idea never asks the viewer for \
 anything (no strategy session, no booking, no comment, DM or follow asks). His post rules, \
 given with the strategy, win over any call to action the strategy mentions. Never \
 prices, never a giveaway.
 
 Every candidate must pass ALL four gates, each with a one-sentence reason:
-- small_service_business: applies to a small owner-led service business
-- coach_or_event_owner_relevance: a coach or event-business owner would use it in \
-day-to-day work
+{audience_gates}
 - concrete_supported_substance: the cited moments actually support the lesson as stated
 - connects_to_ziv_work: it grows out of Ziv's coaching or his team's delivery
 
 Rules:
-- One lesson per candidate. The idea is the decision or lesson, not the product release.
-- Keep coaching lessons that do not mention AI. Do not turn ideas into AI news commentary.
+{pitch_rules}
 - Cite only moment ids from the pool. Never invent ids.
 - Claims discipline: built, tested, deployed, used and measured are different. Never state \
 an outcome (saved, grew, increased, percentages, more clients) unless a cited moment has \
@@ -163,6 +160,51 @@ a verification_note naming what must be checked before recording.
 reader do something with it), support_strength (how directly the evidence supports it).
 
 Return only JSON matching the schema."""
+
+
+SYSTEM_PROMPT = _SYSTEM_TEMPLATE.format(
+    editorial_scope="Ziv Raviv's coaching content",
+    audience_brief=(
+        "Apply the strategy you are given. In short: audience is coaches first, event-industry "
+        "small business owners second. The offer is Super Coaching (coaching plus AI integration "
+        "inside the client's business)."
+    ),
+    audience_gates=(
+        "- small_service_business: applies to a small owner-led service business\n"
+        "- coach_or_event_owner_relevance: a coach or event-business owner would use it in "
+        "day-to-day work"
+    ),
+    pitch_rules=(
+        "- One lesson per candidate. The idea is the decision or lesson, not the product release.\n"
+        "- Keep coaching lessons that do not mention AI. Do not turn ideas into AI news commentary."
+    ),
+)
+OWNER_SYSTEM_PROMPT = _SYSTEM_TEMPLATE.format(
+    editorial_scope="Ziv Raviv's recording week",
+    audience_brief=(
+        "Ziv records coaching, software he has built, AI news, and copy decisions. His "
+        "audiences include coaches, event owners, AI builders and small-business operators. "
+        "His own businesses and software are sources of demonstrable examples."
+    ),
+    audience_gates=(
+        "- small_service_business: a small business can apply the idea, including through "
+        "the person building or running its software.\n"
+        "- coach_or_event_owner_relevance: name a concrete decision or job for one of Ziv's "
+        "audiences. Use audience builders_operators for AI builders or small-business operators "
+        "when the practical workflow matters to them."
+    ),
+    pitch_rules=(
+        "- For a build, try an on-screen demonstration first. What triggers the software, what "
+        "does it do, and what can the viewer see? Lead the title and lesson with the actual "
+        "capability. A product demonstration can be the whole video. Use a verified public "
+        "name when supplied and central. Reject routine changes without a useful, supported "
+        "demonstration.\n"
+        "- For a sourced AI release, identify what changed and a test the viewer could run. "
+        "For copy, use an evidenced wording decision, its reader and the promise it makes. "
+        "Keep useful coaching ideas. Apply the same citation and claim gates to every idea."
+    ),
+)
+OWNER_AUDIENCE = "builders_operators"
 
 _GATE_SCHEMA = {
     "type": "object",
@@ -221,6 +263,9 @@ OUTPUT_SCHEMA: dict[str, Any] = {
     },
     "required": ["candidates", "rejections"],
 }
+OWNER_OUTPUT_SCHEMA = deepcopy(OUTPUT_SCHEMA)
+OWNER_OUTPUT_SCHEMA["properties"]["candidates"]["items"]["properties"]["audience"]["enum"].append(OWNER_AUDIENCE)
+
 
 
 @dataclass
@@ -879,7 +924,7 @@ def _reject(
         "lesson": str(raw.get("lesson") or ""),
         "public_angle": str(raw.get("public_angle") or ""),
         "audience": raw.get("audience")
-        if raw.get("audience") in ("coaches", "event_owners", "both")
+        if raw.get("audience") in ("coaches", "event_owners", "both", OWNER_AUDIENCE)
         else "both",
         "gates": raw.get("gates") if isinstance(raw.get("gates"), dict) else {},
         # Present only on candidates that already passed every gate. They are what
@@ -1151,6 +1196,8 @@ def enforce_candidates(
     evidence is cited, one lane per idea, no invented memory, no method)."""
     gate_names = profile.gate_names if profile is not None else REJECTION_GATES
     audiences = profile.audiences if profile is not None else ("coaches", "event_owners", "both")
+    if profile is None and pool and news_rules.owner_policy(pool[0].source.workspace_id):
+        audiences = (*audiences, OWNER_AUDIENCE)
     by_id = {pm.id: pm for pm in pool}
     accepted: list[dict[str, Any]] = []
     rejected: list[dict[str, Any]] = []
@@ -1534,7 +1581,13 @@ Return only JSON matching the schema."""
 RANK_LANES_PROMPT_VERSION = "editorial_rank.v1.lanes"
 
 
-def rank_system_for(profile: Any = None) -> str:
+def rank_system_for(profile: Any = None, *, owner: bool = False) -> str:
+    if profile is None and owner:
+        return RANK_SYSTEM_PROMPT.replace("coaching content", "recording week", 1) + (
+            "\nFor Ziv's AI builders and small-business operators, compare the workflow the "
+            "viewer would see. Different demonstrations can teach the same broad lesson. "
+            "Keep distinct, evidence-backed jobs; collapse repeats of the same demonstration."
+        )
     if profile is None:
         return RANK_SYSTEM_PROMPT
     from tce.editorial.persona import swap
@@ -1875,7 +1928,7 @@ async def _global_rank(
                     ),
                 }
             ],
-            system=rank_system_for(lane_profile.profile_for(ws)),
+            system=rank_system_for(lane_profile.profile_for(ws), owner=news_rules.owner_policy(ws)),
             output_schema=RANK_OUTPUT_SCHEMA,
             # Every finalist remains explicit; reduction rounds can be added if measured
             # prompt size approaches the provider context window.
@@ -2223,11 +2276,14 @@ async def select_candidates(
     if profile is None and not source_ids and news_rules.owner_policy(ws):
         cap = lineup.MAX_VIDEOS_PER_WEEK
     max_candidates = max(0, min(int(max_candidates), cap))
-    system_prompt = profile.system_prompt if profile is not None else SYSTEM_PROMPT
+    owner_editorial = profile is None and news_rules.owner_policy(ws)
+    system_prompt = OWNER_SYSTEM_PROMPT if owner_editorial else SYSTEM_PROMPT
+    if profile is not None:
+        system_prompt = profile.system_prompt
     output_schema = (
         lane_profile.output_schema_for(OUTPUT_SCHEMA, profile)
         if profile is not None
-        else OUTPUT_SCHEMA
+        else (OWNER_OUTPUT_SCHEMA if owner_editorial else OUTPUT_SCHEMA)
     )
     gate_names = profile.gate_names if profile is not None else REJECTION_GATES
     run_id = selection_run_id or uuid.uuid4()
