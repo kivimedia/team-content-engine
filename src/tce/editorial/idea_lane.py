@@ -34,6 +34,13 @@ KIND_RESEARCH = "idea_research"
 MAX_RESEARCH_URLS = 6
 MAX_RESEARCH_IDEAS = 3
 SEED_DAYS = 21
+# T-27536 (Ziv, 5-Dec): "I need it to be 180 days." The furthest a hunt in his calls or
+# commits looks back. Past it the spoken result says so; it never trims quietly.
+MAX_DAYS = 180
+# How many of his calls or commit groups one hunt reads. He logs about 70 commit
+# groups a day, so these are spread across the whole window he asked for, never
+# just the newest (which was about one day of commits).
+MAX_SOURCES_READ = 60
 
 # 27-Sep: "research new topics, decide how many, choose a specific type of videos".
 # A topic's type (its lane) is a fact of its evidence, so each type is found where
@@ -427,10 +434,11 @@ async def run_idea_research(
     if kind in LANE_KINDS and kind not in kinds_for(ws):
         kind = "any"
     # 27-Sep: "five ideas from the last two weeks of Fathom" - his window, not ours.
-    days = max(1, min(60, int(days or SEED_DAYS)))
+    days, cut = _window(days)
     try:
         if kind in KIND_SOURCES:
-            await _run_from_his_work(sm, ws, run_id, topic=topic, count=count, kind=kind, days=days)
+            await _run_from_his_work(sm, ws, run_id, topic=topic, count=count, kind=kind, days=days,
+                                     cut=cut)
         else:
             await _run_idea_research(
                 sm, ws, run_id, topic=topic, search=search, fetch_text=fetch_text,
@@ -445,9 +453,47 @@ async def run_idea_research(
         )
 
 
+def _window(days: Any) -> tuple[int, str]:
+    """His window in days, at most MAX_DAYS, and the words saying so when it was cut."""
+    asked = max(1, int(days or SEED_DAYS))
+    if asked <= MAX_DAYS:
+        return asked, ""
+    return MAX_DAYS, f" ({MAX_DAYS} days is the furthest it looks back, so not the {asked} you asked for)"
+
+
+def _when():
+    """When the call or commit happened; when it was recorded only if that is unknown."""
+    return func.coalesce(EvidenceSource.occurred_at, EvidenceSource.created_at)
+
+
+def _spread(rows: list[tuple[uuid.UUID, datetime]], cap: int, since: datetime,
+            until: datetime) -> list[uuid.UUID]:
+    """At most `cap` ids, newest first, spread evenly over [since, until].
+
+    `rows` is newest first. The window is cut into `cap` equal slices and each slice
+    gives its newest row, so a busy last week cannot crowd out the months before it.
+    Slices with nothing in them leave room that is filled evenly from the rest.
+    """
+    if len(rows) <= cap:
+        return [r[0] for r in rows]
+    span = max((until - since).total_seconds(), 1.0)
+    taken: dict[int, int] = {}
+    for i, (_id, when) in enumerate(rows):
+        age = (until - when).total_seconds() if when is not None else span
+        slot = min(cap - 1, max(0, int(age / span * cap)))
+        taken.setdefault(slot, i)
+    picked = set(taken.values())
+    rest = [i for i in range(len(rows)) if i not in picked]
+    need = cap - len(picked)
+    if need > 0 and rest:
+        step = len(rest) / need
+        picked.update(rest[int(k * step)] for k in range(need))
+    return [rows[i][0] for i in sorted(picked)]
+
+
 async def _run_from_his_work(
     sm: Any, ws: uuid.UUID, run_id: uuid.UUID, *, topic: str | None, count: int, kind: str,
-    days: int = SEED_DAYS,
+    days: int = SEED_DAYS, cut: str = "",
 ) -> None:
     """Coaching topics from his recent calls, build topics from his recent commits,
     through the same selector and gates as the weekly run, adds-only."""
@@ -459,22 +505,37 @@ async def _run_from_his_work(
     evergreen = kind in EVERGREEN_KINDS
     job_status.update(ws, KIND_RESEARCH, key, current_activity=(
         f"Reading your {where}" if evergreen else f"Reading your recent {where}"))
+    total = 0
     async with open_session(sm) as db:
-        q = select(EvidenceSource.id).where(
-            EvidenceSource.workspace_id == ws,
-            EvidenceSource.source_kind.in_(KIND_SOURCES[kind]),
-        )
-        if not evergreen:
+        if evergreen:
             # Clips and seeds are evergreen: a curated clip does not age out.
-            q = q.where(EvidenceSource.created_at >= since)
-        if topic:
-            q = q.where(EvidenceSource.title.ilike(f"%{_clean(topic, 80)}%"))
-        source_ids = list((await db.execute(q.order_by(EvidenceSource.created_at.desc()).limit(60))).scalars().all())
+            q = select(EvidenceSource.id).where(
+                EvidenceSource.workspace_id == ws,
+                EvidenceSource.source_kind.in_(KIND_SOURCES[kind]),
+            )
+            if topic:
+                q = q.where(EvidenceSource.title.ilike(f"%{_clean(topic, 80)}%"))
+            source_ids = list((await db.execute(
+                q.order_by(EvidenceSource.created_at.desc()).limit(MAX_SOURCES_READ))).scalars().all())
+        else:
+            # T-27536: the window is when he held the call or made the commit, and the
+            # read is spread across all of it, not the newest MAX_SOURCES_READ.
+            when = _when()
+            q = select(EvidenceSource.id, when).where(
+                EvidenceSource.workspace_id == ws,
+                EvidenceSource.source_kind.in_(KIND_SOURCES[kind]),
+                when >= since,
+            )
+            if topic:
+                q = q.where(EvidenceSource.title.ilike(f"%{_clean(topic, 80)}%"))
+            rows = [(r[0], r[1]) for r in (await db.execute(q.order_by(when.desc()))).all()]
+            total = len(rows)
+            source_ids = _spread(rows, MAX_SOURCES_READ, since, _now())
     if not source_ids:
         job_status.update(
             ws, KIND_RESEARCH, key, state="done", finished_at=_now().isoformat(),
             said=f"found no {where} of yours"
-            + ("" if evergreen else f" from the last {days} days")
+            + ("" if evergreen else f" from the last {days} days{cut}")
             + (f" about {topic}" if topic else "") + ". Nothing on your list changed.",
             result={"ideas": [], "kind": kind},
         )
@@ -493,8 +554,13 @@ async def _run_from_his_work(
     ideas = [{"candidate_id": c["id"], "title": c.get("title")} for c in result.candidates]
     await _mark_origin(sm, ws, [c["candidate_id"] for c in ideas],
                        f"From your {where}" if evergreen else f"From your recent {where}")
-    looked = (f"read {len(source_ids)} of your {where}" if evergreen
-              else f"read {len(source_ids)} of your {where} from the last {days} days")
+    if evergreen:
+        looked = f"read {len(source_ids)} of your {where}"
+    elif total > len(source_ids):
+        looked = (f"read {len(source_ids)} of your {total} {where} from the last {days} days{cut}, "
+                  "spread across the whole time")
+    else:
+        looked = f"read {len(source_ids)} of your {where} from the last {days} days{cut}"
     if ideas:
         said = f"{looked}. {_topics_word(len(ideas), kind).capitalize()} on your list: " + "; ".join(
             f'"{c["title"]}"' for c in ideas) + "."
@@ -752,7 +818,7 @@ async def rehearse_idea_research(
     """
     key = str(run_id)
     count = max(1, min(MAX_IDEAS_ASKED, int(count or MAX_RESEARCH_IDEAS)))
-    days = max(1, min(60, int(days or SEED_DAYS)))
+    days, cut = _window(days)
     job_status.start(ws, KIND_RESEARCH, key, "Rehearsal: reading where a hunt would start",
                      topic=topic, count=count, type=kind, rehearsal=True)
     result: dict[str, Any] = {"ideas": [], "kind": kind, "rehearsal": True}
@@ -766,13 +832,13 @@ async def rehearse_idea_research(
                     EvidenceSource.source_kind.in_(KIND_SOURCES[kind]),
                 )
                 if not evergreen:
-                    q = q.where(EvidenceSource.created_at >= _now() - timedelta(days=days))
+                    q = q.where(_when() >= _now() - timedelta(days=days))
                 if topic:
                     q = q.where(EvidenceSource.title.ilike(f"%{_clean(topic, 80)}%"))
                 n = int((await db.execute(q)).scalar_one() or 0)
             result["sources"] = n
-            would = f"would read {n} of your {where}" + (
-                "" if evergreen else f" from the last {days} days")
+            would = f"would read {min(n, MAX_SOURCES_READ)} of your {where}" + (
+                "" if evergreen else f" from the last {days} days{cut}")
         else:
             if topic:
                 queries = [_clean(topic, 200)]

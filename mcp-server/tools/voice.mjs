@@ -1240,7 +1240,7 @@ export function register(server, call, { reply, failure, shortId }) {
         topic: { type: 'string', description: 'The topic or angle he named. Leave out for "surprise me".' },
         count: { type: 'integer', minimum: 1, maximum: 10, description: 'How many new topics he wants. Default 3.' },
         type: { type: 'string', enum: FIND_TYPES, description: 'The type of video he asked for. Default any.' },
-        days: { type: 'integer', minimum: 1, maximum: 60, description: 'How far back in his calls or commits, in days ("last two weeks" = 14). Default 21.' },
+        days: { type: 'integer', minimum: 1, description: 'How far back in his calls or commits, in days ("last two weeks" = 14, "last three months" = 90). Up to 180; a longer ask is cut to 180 and he is told. Default 21.' },
       },
     },
     async ({ topic, count, type, days }) => {
@@ -1255,7 +1255,12 @@ export function register(server, call, { reply, failure, shortId }) {
         parent_artist: 'parent and artist', creative_life: 'creative life', typewriter_poetry: 'typewriter poetry',
         dance_floor_stories: 'dance floor', wedding_news: 'wedding news', party_craft: 'party craft',
       };
-      const back = Number.isInteger(days) ? Math.max(1, Math.min(60, days)) : 21;
+      // T-27536 (Ziv, 5-Dec): "I need it to be 180 days." Past that, say so out loud.
+      const MAX_DAYS = 180;
+      const asked = Number.isInteger(days) ? Math.max(1, days) : 21;
+      const back = Math.min(MAX_DAYS, asked);
+      const cut = asked > MAX_DAYS && (kind === 'coaching' || kind === 'build')
+        ? ` (${MAX_DAYS} days is the furthest I look back, not the ${asked} you asked for)` : '';
       const rehearsal = rehearsing();
       const result = await call('POST', '/editorial/idea-research', {
         topic: about || null, by: 'voice', count: n, type: kind, days: back,
@@ -1266,8 +1271,8 @@ export function register(server, call, { reply, failure, shortId }) {
       track({ kind: 'idea_research', title, run_id: result.data.run_id });
       const word = LANE_WORD[kind] || kind;
       const what = `${n} new ${kind === 'any' ? '' : `${word} `}topic${n === 1 ? '' : 's'}`;
-      const where = kind === 'coaching' ? ` from your calls of the last ${back} days`
-        : kind === 'build' ? ` from your commits of the last ${back} days`
+      const where = kind === 'coaching' ? ` from your calls of the last ${back} days${cut}`
+        : kind === 'build' ? ` from your commits of the last ${back} days${cut}`
         : kind === 'magic_clip' ? ' from your clips'
         : kind === 'behind_scenes' ? ' from your story seeds'
         : kind === 'from_teaching' ? ' from your teaching'

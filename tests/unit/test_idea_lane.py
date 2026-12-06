@@ -341,6 +341,82 @@ async def _source(s, ws, kind, ext):
     return src
 
 
+async def _commit_at(s, ws, ext, days_ago):
+    src = EvidenceSource(
+        workspace_id=ws, source_kind="github_commit_group", external_id=ext, title=f"commits {ext}",
+        occurred_at=idea_lane._now() - timedelta(days=days_ago), version_hash="b" * 64,
+        fetch_status="ok", payload_private={}, meta={},
+    )
+    s.add(src)
+    await s.flush()
+    return src
+
+
+async def _build_run(sm, ws, monkeypatch, days):
+    from types import SimpleNamespace
+
+    from tce.editorial import selector
+
+    seen: dict = {}
+
+    async def fake_select(sm_, w, week, **kw):
+        seen.update(kw)
+        return SimpleNamespace(status="complete", detail="", rejected=[], candidates=[])
+
+    monkeypatch.setattr(selector, "select_candidates", fake_select)
+    run_id = uuid.uuid4()
+    job_status.start(ws, idea_lane.KIND_RESEARCH, str(run_id), "Starting")
+    await idea_lane.run_idea_research(sm, ws, run_id, topic=None, count=5, kind="build", days=days)
+    return seen, job_status.get(ws, idea_lane.KIND_RESEARCH, str(run_id))
+
+
+async def test_build_ideas_read_the_whole_window_he_asked_for_not_the_newest_day(
+    editorial_sessionmaker, monkeypatch
+):
+    """T-27536, 4-Dec: "last three months of commits" came back as 60 days, and the
+    read took only the newest 60 commit groups (about one day of his commits)."""
+    ws = uuid.uuid4()
+    by_id = {}
+    async with editorial_sessionmaker() as s:
+        # 200 groups across 100 days: busier than the cap, like his real ~70 a day.
+        for n in range(200):
+            src = await _commit_at(s, ws, f"g{n}", n * 0.5)
+            by_id[src.id] = n * 0.5
+        # Recorded today but committed 120 days ago: outside a 90-day window.
+        old = await _commit_at(s, ws, "old", 120)
+        await s.commit()
+    seen, run = await _build_run(editorial_sessionmaker, ws, monkeypatch, 90)
+    assert run["state"] == "done", run
+    ids = seen["source_ids"]
+    assert len(ids) == idea_lane.MAX_SOURCES_READ
+    assert old.id not in ids, "the window is when he committed"
+    ages = sorted(by_id[i] for i in ids)
+    assert ages[0] <= 3, "still reads his newest work"
+    assert ages[-1] >= 80, f"reaches back across the 90 days, oldest read was {ages[-1]} days"
+    # Every third of the window is read, not just the newest.
+    assert all(any(lo <= a < lo + 30 for a in ages) for lo in (0, 30, 60))
+    assert "last 90 days" in run["said"], run["said"]
+    assert "60 days" not in run["said"]
+    assert "of your 180" in run["said"], "says how many were there and how many it read"
+
+
+async def test_build_ideas_window_goes_to_180_days_and_says_when_it_cuts(
+    editorial_sessionmaker, monkeypatch
+):
+    """Ziv, 5-Dec: "I need it to be 180 days." Past that it says so, never quietly."""
+    ws = uuid.uuid4()
+    async with editorial_sessionmaker() as s:
+        await _commit_at(s, ws, "a", 1)
+        await _commit_at(s, ws, "b", 170)
+        await s.commit()
+    seen, run = await _build_run(editorial_sessionmaker, ws, monkeypatch, 180)
+    assert len(seen["source_ids"]) == 2 and "last 180 days" in run["said"], run["said"]
+    seen, run = await _build_run(editorial_sessionmaker, ws, monkeypatch, 365)
+    assert len(seen["source_ids"]) == 2
+    assert "last 180 days" in run["said"] and "furthest" in run["said"], run["said"]
+    assert idea_lane.MAX_DAYS == 180
+
+
 async def test_coaching_topics_come_from_his_recent_calls_in_the_number_he_chose(
     editorial_sessionmaker, monkeypatch
 ):

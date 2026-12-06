@@ -2293,6 +2293,25 @@ def test_find_ideas_starts_research_and_reports_what_it_found():
     assert 'Looking for ideas for "pricing for coaches" looked at 6 pages' in out["texts"][2]
 
 
+def test_find_ideas_build_window_reaches_180_days_and_says_when_it_cuts():
+    """T-27536: "last three months of commits" was sent as 60 days and said back as
+    60. Ziv, 5-Dec: "I need it to be 180 days." Past 180 the call says so."""
+    out = run({
+        "steps": [step("tce_find_ideas", type="build", days=90),
+                  step("tce_find_ideas", type="build", days=180),
+                  step("tce_find_ideas", type="build", days=365)],
+        "responses": {
+            "POST /editorial/idea-research": {"ok": True, "status": 202, "data": {"run_id": RUN}},
+        },
+    })
+    bodies = [s["body"]["days"] for s in out["sent"] if s["key"] == "POST /editorial/idea-research"]
+    assert bodies == [90, 180, 180]
+    assert "commits of the last 90 days" in out["texts"][0]
+    assert "commits of the last 180 days" in out["texts"][1]
+    assert "commits of the last 180 days" in out["texts"][2]
+    assert "furthest" in out["texts"][2] and "furthest" not in out["texts"][0]
+
+
 def test_find_ideas_takes_how_many_and_what_type():
     """27-Sep: "research new topics, decide how many, choose a specific type of videos"."""
     out = run({
