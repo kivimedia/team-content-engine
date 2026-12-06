@@ -341,7 +341,7 @@ async def _source(s, ws, kind, ext):
     return src
 
 
-async def _commit_at(s, ws, ext, days_ago):
+async def _commit_at(s, ws, ext, days_ago, *, extracted=True):
     src = EvidenceSource(
         workspace_id=ws, source_kind="github_commit_group", external_id=ext, title=f"commits {ext}",
         occurred_at=idea_lane._now() - timedelta(days=days_ago), version_hash="b" * 64,
@@ -349,6 +349,12 @@ async def _commit_at(s, ws, ext, days_ago):
     )
     s.add(src)
     await s.flush()
+    if extracted:
+        s.add(EvidenceMoment(
+            workspace_id=ws, source_id=src.id, source_version_hash=src.version_hash,
+            excerpt_private="Synthetic commit evidence.", lesson_summary="Synthetic lesson",
+            claim_type="paraphrased", sensitivity_flags=[], status="active",
+        ))
     return src
 
 
@@ -400,7 +406,7 @@ async def test_build_ideas_read_the_whole_window_he_asked_for_not_the_newest_day
     assert "of your 180" in run["said"], "says how many were there and how many it read"
 
 
-async def test_build_ideas_window_goes_to_180_days_and_says_when_it_cuts(
+async def test_build_ideas_window_reaches_the_300_day_portfolio(
     editorial_sessionmaker, monkeypatch
 ):
     """Ziv, 5-Dec: "I need it to be 180 days." Past that it says so, never quietly."""
@@ -408,12 +414,13 @@ async def test_build_ideas_window_goes_to_180_days_and_says_when_it_cuts(
     async with editorial_sessionmaker() as s:
         await _commit_at(s, ws, "a", 1)
         await _commit_at(s, ws, "b", 170)
+        await _commit_at(s, ws, "older product", 250)
         await s.commit()
     seen, run = await _build_run(editorial_sessionmaker, ws, monkeypatch, 180)
     assert len(seen["source_ids"]) == 2 and "last 180 days" in run["said"], run["said"]
     seen, run = await _build_run(editorial_sessionmaker, ws, monkeypatch, 365)
-    assert len(seen["source_ids"]) == 2
-    assert "last 180 days" in run["said"] and "furthest" in run["said"], run["said"]
+    assert len(seen["source_ids"]) == 3
+    assert "last 300 days" in run["said"] and "furthest" in run["said"], run["said"]
     assert idea_lane.MAX_DAYS == 180
 
 

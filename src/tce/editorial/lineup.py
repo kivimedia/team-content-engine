@@ -48,7 +48,7 @@ from tce.models.editorial_workspace import (
 
 DEFAULT_PRIMARY_SLOTS = 3
 MIN_VIDEOS_PER_WEEK = 1
-MAX_VIDEOS_PER_WEEK = 14
+MAX_VIDEOS_PER_WEEK = 15
 
 # The owner lanes a topic he added anyway may be set to (gates._override.lane).
 OWNER_LANES = ("build", "coaching", "ai_news", "other")

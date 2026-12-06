@@ -481,14 +481,15 @@ export function register(server, call, { reply, failure, shortId }) {
       + 'still waiting for a decision, each with its id (and, for a client with pillars, each one\'s '
       + 'pillar and how many wait in each pillar), and the trends he said yes to with TCE\'s idea for each. '
       + 'Read-only. Start here when he says "the week"; '
-      + 'a change to one of them takes the id listed here.',
-    { type: 'object', properties: {} },
-    async () => {
+      + 'a change to one of them takes the id listed here. For weekly planning or brainstorming '
+      + 'openings and trends, set workshop=true to see build/news pitches, visual formats and dated observations.',
+    { type: 'object', properties: { workshop: { type: 'boolean', description: 'Discuss ideas, hooks, trends or the weekly mix.' } } },
+    async ({ workshop = false } = {}) => {
       const today = await call('GET', '/editorial/today');
-      if (!today.ok) return failure(today, 'read this week');
+      if (!today.ok && !workshop) return failure(today, 'read this week');
       // 3-Nov: 60, not 8, so the count per pillar covers the waiting list, not its top.
       const waiting = await call('GET', '/editorial/topics?filter=best&limit=60');
-      const week = today.data.week || {};
+      const week = today.data?.week || {};
       const primary = week.primary || [];
       const lines = [];
       // 28-Sep review: a topic he filmed stays in its week, and Today counts it out
@@ -502,7 +503,7 @@ export function register(server, call, { reply, failure, shortId }) {
           lines.push(`${n + 1}. ${t.title} - ${state} (id ${shortId(t.candidate_id)})`);
         });
       } else {
-        lines.push('Nothing is in this week yet.');
+        lines.push(today.ok ? 'Nothing is in this week yet.' : 'The weekly lineup could not be read.');
       }
       const reserve = week.reserve || [];
       if (reserve.length) {
@@ -511,7 +512,7 @@ export function register(server, call, { reply, failure, shortId }) {
       }
       const topics = (waiting.ok ? waiting.data.topics : []) || [];
       const undecided = topics.filter((t) => !t.decision);
-      const count = today.data.attention?.waiting ?? undecided.length;
+      const count = today.data?.attention?.waiting ?? undecided.length;
       // A lane client's ideas carry their pillar (Tim 3-Nov: the call could not split
       // "how many in each lane"). The owner's ideas have none and read as before.
       const pillar = (t) => (t.lane_label ? ` [${t.lane_label}]` : '');
@@ -527,11 +528,11 @@ export function register(server, call, { reply, failure, shortId }) {
           lines.push(`By pillar${partial}: ${[...perPillar].map(([label, n]) => `${n} ${label}`).join(', ')}.`);
         }
       } else {
-        lines.push('No ideas are waiting for a decision.');
+        lines.push(waiting.ok ? 'No ideas are waiting for a decision.' : 'The waiting list could not be read.');
       }
-      const reviews = today.data.attention?.pending_reviews || 0;
+      const reviews = today.data?.attention?.pending_reviews || 0;
       if (reviews) lines.push(`${reviews} proposed change${reviews === 1 ? ' is' : 's are'} waiting for a yes or no.`);
-      if (today.data.next_action?.label) lines.push(`Next: ${today.data.next_action.label}. ${today.data.next_action.detail || ''}`.trim());
+      if (today.data?.next_action?.label) lines.push(`Next: ${today.data.next_action.label}. ${today.data.next_action.detail || ''}`.trim());
       // T-26074 (Ziv, 27-Nov): a trend he said yes to on the Trends page comes back on his
       // next talk with TCE's idea for it. Owner only: a client's key is refused, and the
       // week reads exactly as before.
@@ -551,12 +552,35 @@ export function register(server, call, { reply, failure, shortId }) {
             + `Why it fits: ${idea.why} Steps: ${steps}.${confirm} Trend ID: ${t.trend_id}. Ready plan: ${idea.at}.`);
         });
       }
+      let workshopData;
+      if (workshop) {
+        const [studio, builds, news] = await Promise.all([
+          call('GET', '/hooks/workshop'),
+          call('GET', '/editorial/topics?filter=builds&limit=60'),
+          call('GET', '/editorial/topics?filter=news&limit=60'),
+        ]);
+        const onList = new Set([...primary, ...reserve].map((t) => t.candidate_id));
+        const shortlist = (result) => result.ok
+          ? (result.data.topics || []).filter((t) => !t.decision && !t.filmed && !onList.has(t.candidate_id))
+            .slice(0, 8).map(({ candidate_id, title, big_idea, source_category_label }) =>
+              ({ candidate_id, title, big_idea, source_category_label }))
+          : null;
+        workshopData = {
+          weekly_target: week.primary_slots ?? null, source_counts: week.source_counts ?? null,
+          builds: shortlist(builds), news: shortlist(news),
+          studio: studio.ok ? studio.data : null,
+        };
+        lines.push('Use the workshop data to compare two options for his audience. Open a topic by id for its evidence. '
+          + 'A format is a way to film. Only call something a current trend when a dated observation supports it. '
+          + 'A null list is unavailable; an empty list means there were no matching candidates.');
+      }
       return reply(lines.join('\n'), {
+        ...(workshop ? { workshop: workshopData } : {}),
         trend_ideas: trends,
         week: primary.map((t) => ({ candidate_id: t.candidate_id, title: t.title, rank: t.rank, script_state: t.script_state, packet_id: t.packet_id, filmed: Boolean(t.filmed) })),
         reserve: reserve.map((t) => ({ candidate_id: t.candidate_id, title: t.title, filmed: Boolean(t.filmed) })),
         needs_decision: undecided.map((t) => ({ candidate_id: t.candidate_id, title: t.title, ...(t.lane ? { lane: t.lane, pillar: t.lane_label } : {}) })),
-        attention: today.data.attention,
+        attention: today.data?.attention,
       });
     },
   );
@@ -1240,7 +1264,7 @@ export function register(server, call, { reply, failure, shortId }) {
         topic: { type: 'string', description: 'The topic or angle he named. Leave out for "surprise me".' },
         count: { type: 'integer', minimum: 1, maximum: 10, description: 'How many new topics he wants. Default 3.' },
         type: { type: 'string', enum: FIND_TYPES, description: 'The type of video he asked for. Default any.' },
-        days: { type: 'integer', minimum: 1, description: 'How far back in his calls or commits, in days ("last two weeks" = 14, "last three months" = 90). Up to 180; a longer ask is cut to 180 and he is told. Default 21.' },
+        days: { type: 'integer', minimum: 1, description: 'How far back in his calls or commits, in days ("last two weeks" = 14, "last three months" = 90). Up to 300 days for builds or 180 for calls. Longer windows are clipped and reported. Default 21.' },
       },
     },
     async ({ topic, count, type, days }) => {
@@ -1256,7 +1280,7 @@ export function register(server, call, { reply, failure, shortId }) {
         dance_floor_stories: 'dance floor', wedding_news: 'wedding news', party_craft: 'party craft',
       };
       // T-27536 (Ziv, 5-Dec): "I need it to be 180 days." Past that, say so out loud.
-      const MAX_DAYS = 180;
+      const MAX_DAYS = kind === 'build' ? 300 : 180;
       const asked = Number.isInteger(days) ? Math.max(1, days) : 21;
       const back = Math.min(MAX_DAYS, asked);
       const cut = asked > MAX_DAYS && (kind === 'coaching' || kind === 'build')

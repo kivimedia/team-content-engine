@@ -75,6 +75,7 @@ SHARD_SIZE = 40
 # Keep provider pressure bounded while still processing every shard.
 MAX_IN_FLIGHT_SHARDS = 3
 RESERVE_POOL_LIMIT = 30
+OWNER_HISTORICAL_BUILD_SLOTS = 8
 EXCERPT_CHARS = 600
 
 EXCLUDED_FETCH_STATUSES = ("excluded", "failed", "unavailable")
@@ -332,6 +333,28 @@ def _pick_reserve(reserve: list[PoolMoment], limit: int) -> list[PoolMoment]:
     return picked
 
 
+def _owner_weekly_reserve(reserve: list[PoolMoment], week: datetime) -> list[PoolMoment]:
+    """Rotate a few historical projects into the existing reserve each week."""
+    projects: dict[str, list[PoolMoment]] = {}
+    for pm in reserve:
+        if pm.source.source_kind == "github_commit_group":
+            repo = (pm.source.meta or {}).get("repo")
+            if repo:
+                projects.setdefault(repo.casefold(), []).append(pm)
+
+    keys = sorted(projects)
+    picked = []
+    week_number = week.toordinal() // 7
+    for i in range(min(OWNER_HISTORICAL_BUILD_SLOTS, len(keys), RESERVE_POOL_LIMIT)):
+        repo = keys[(week_number * OWNER_HISTORICAL_BUILD_SLOTS + i) % len(keys)]
+        moments = sorted(projects[repo], key=_pm_sort_key)
+        picked.append(moments[week_number % len(moments)])
+
+    chosen = {pm.id for pm in picked}
+    rest = [pm for pm in reserve if pm.id not in chosen]
+    return picked + _pick_reserve(rest, RESERVE_POOL_LIMIT - len(picked))
+
+
 def lane_reserve_used_since(label_start: datetime, profile: lane_profile.LaneProfile) -> datetime:
     """A lane seed used in an idea of a week on or after this is held back."""
     return label_start - timedelta(days=7 * profile.reuse_after_weeks)
@@ -484,7 +507,12 @@ async def collect_pool(
         for pm in news_moments:
             pm.editorial_notes = notes.get(_coerce_news_id(pm.moment.news_ref), [])
     week.sort(key=_pm_sort_key)
-    picked = [] if source_ids else _pick_reserve(reserve, RESERVE_POOL_LIMIT)
+    if source_ids:
+        picked = []
+    elif profile is None and news_rules.owner_policy(workspace_id):
+        picked = _owner_weekly_reserve(reserve, label_start)
+    else:
+        picked = _pick_reserve(reserve, RESERVE_POOL_LIMIT)
     picked = picked + lane_seeds
     return PoolPlan(
         moments=week + picked,
@@ -709,6 +737,16 @@ def build_selection_prompt(
         "the whole week."
     )
     lanes_block = [profile.lanes_prompt(max_candidates)] if profile is not None else []
+    if profile is None and pool and news_rules.owner_policy(getattr(pool[0].source, "workspace_id", None)):
+        if max_candidates > MAX_CANDIDATES_CAP:
+            target_line = f"The recording plan calls for up to {max_candidates} distinct ideas across the whole week."
+        lanes_block.append(
+            "For Ziv's build pitches, name the job someone can now do and the proof he can show "
+            "on screen. Use a verified public product name when supplied. For a copy lesson, "
+            "use a real wording decision from the evidence and explain the promise it makes to "
+            "the reader. For news, identify the named feature and propose a concrete test. "
+            "Separate observed results from a demo he could try. Prefer distinct examples."
+        )
     context_block: list[str] = []
     if context:
         # Only the news shard has context. These are the call, commit and
@@ -2182,6 +2220,8 @@ async def select_candidates(
     # path below is then exactly what it was.
     profile = lane_profile.profile_for(ws)
     cap = profile.max_candidates if profile is not None else MAX_CANDIDATES_CAP
+    if profile is None and not source_ids and news_rules.owner_policy(ws):
+        cap = lineup.MAX_VIDEOS_PER_WEEK
     max_candidates = max(0, min(int(max_candidates), cap))
     system_prompt = profile.system_prompt if profile is not None else SYSTEM_PROMPT
     output_schema = (
@@ -2225,7 +2265,9 @@ async def select_candidates(
                 "included": plan.reserve_included,
                 "omitted": plan.reserve_eligible - plan.reserve_included,
                 "policy": f"evergreen reserve: at most {RESERVE_POOL_LIMIT} unused earlier "
-                "moments, newest first, round robin across sources",
+                "moments, newest first, round robin across sources"
+                + (f", with up to {OWNER_HISTORICAL_BUILD_SLOTS} historical projects rotated weekly"
+                   if not source_ids and profile is None and news_rules.owner_policy(ws) else ""),
             },
             "shards": [],
             "considered": 0,

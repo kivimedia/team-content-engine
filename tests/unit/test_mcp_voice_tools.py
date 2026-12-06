@@ -2293,7 +2293,7 @@ def test_find_ideas_starts_research_and_reports_what_it_found():
     assert 'Looking for ideas for "pricing for coaches" looked at 6 pages' in out["texts"][2]
 
 
-def test_find_ideas_build_window_reaches_180_days_and_says_when_it_cuts():
+def test_find_ideas_build_window_reaches_300_days_and_says_when_it_cuts():
     """T-27536: "last three months of commits" was sent as 60 days and said back as
     60. Ziv, 5-Dec: "I need it to be 180 days." Past 180 the call says so."""
     out = run({
@@ -2305,10 +2305,10 @@ def test_find_ideas_build_window_reaches_180_days_and_says_when_it_cuts():
         },
     })
     bodies = [s["body"]["days"] for s in out["sent"] if s["key"] == "POST /editorial/idea-research"]
-    assert bodies == [90, 180, 180]
+    assert bodies == [90, 180, 300]
     assert "commits of the last 90 days" in out["texts"][0]
     assert "commits of the last 180 days" in out["texts"][1]
-    assert "commits of the last 180 days" in out["texts"][2]
+    assert "commits of the last 300 days" in out["texts"][2]
     assert "furthest" in out["texts"][2] and "furthest" not in out["texts"][0]
 
 
@@ -4259,3 +4259,24 @@ def test_settle_hold_posts_his_choice_and_a_video_with_no_hold_changes_nothing()
         "GET /production/recordings/": _hold_talk(hold=None)}})
     assert "not waiting on a choice" in out["texts"][0] and "Nothing was changed" in out["texts"][0]
     assert not [s for s in out["sent"] if s["key"].startswith("POST ")]
+
+
+def test_week_workshop_reads_unsaved_formats_and_source_lanes():
+    result = run({
+        "steps": [{"tool": "tce_week", "args": {"workshop": True}}],
+        "responses": {
+            "GET /editorial/today": {"ok": True, "data": {"week": {"primary_slots": 12}}},
+            "GET /editorial/topics?filter=best": {"ok": True, "data": {"topics": []}},
+            "GET /editorial/topics?filter=builds": {"ok": True, "data": {"topics": [
+                {"candidate_id": CID, "title": "Show the lesson access check", "big_idea": "Compare access before moving a student."},
+                {"candidate_id": CS, "title": "Parked", "decision": "discuss"},
+            ]}},
+            "GET /editorial/topics?filter=news": {"ok": True, "data": {"topics": []}},
+            "GET /hooks/workshop": {"ok": True, "data": {"formats": [{"name": "Blind comparison"}],
+                                                       "openings": [], "signals": []}},
+        },
+    })
+    seen = result["seen"][0]
+    assert "Blind comparison" in seen and "Show the lesson access check" in seen
+    assert "Compare access before moving a student" in seen and "Parked" not in seen
+    assert all(request["key"].startswith("GET ") for request in result["sent"])

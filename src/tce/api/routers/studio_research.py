@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field
 from tce.api.routers.editorial import get_editorial_sessionmaker
 from tce.api.routers.hooks import _http, require_owner
 from tce.hooks import format_library, library, studio_outcomes, studio_research, trend_idea
+from tce.hooks.catalog import HOOKS
+from tce.hooks.formats import FORMATS
 
 router = APIRouter(prefix="/hooks", tags=["hooks"])
 
@@ -40,6 +42,20 @@ class Result(BaseModel):
 
 class Retry(BaseModel):
     source_ids: list[str] | None = Field(default=None, max_length=10)
+
+
+@router.get("/workshop")
+async def editorial_workshop(ws: uuid.UUID = Depends(require_owner)):
+    """Opening recipes, filming formats and separately dated research for a planning call."""
+    signals = [s for s in studio_research.signals(ws) if s.get("fits") and not s.get("expired")]
+    return {
+        "openings": [{"name": h.name, "record": h.record} for h in HOOKS],
+        "formats": [{"name": f.name, "what": f.what} for f in FORMATS],
+        "signals": [
+            {k: s.get(k) for k in ("title", "kind", "platform", "observed_on", "observation", "url")}
+            for s in signals[:8]
+        ],
+    }
 
 
 @router.get("/research")
