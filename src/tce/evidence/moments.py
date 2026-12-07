@@ -10,6 +10,9 @@ swallowed and never replaced by a fabricated result.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import threading
+from collections import OrderedDict
 import json
 import re
 import uuid
@@ -23,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 import tce.llm as llm
 from tce.editorial.news_rules import owner_policy
 from tce.editorial.solution_names import verified_solution_for_repo
+from tce.evidence import github_privacy
 from tce.evidence.collect import FATHOM_KIND, GITHUB_KIND, RunLedger
 from tce.evidence.common import stable_hash, to_db
 from tce.models.editorial import CLAIM_TYPES, EvidenceMoment, EvidenceSource
@@ -39,6 +43,8 @@ CHUNK_OVERLAP_TURNS = 8
 # Whole-prompt ceiling for one commit group (~150k tokens): far under the CLI's
 # 1M-token limit, and the system prompt, schema and tool overhead fit beside it.
 GROUP_PROMPT_CHARS = 600_000
+_privacy_cache: OrderedDict[tuple[uuid.UUID, uuid.UUID, str, bytes], bool] = OrderedDict()
+_privacy_lock = threading.Lock()
 SPAN_TOLERANCE_S = 1.0
 _CONFIDENCE_ORDER = {"high": 3, "medium": 2, "low": 1, "unknown": 0}
 
@@ -173,7 +179,8 @@ def chunk_meeting(
     return chunks
 
 
-def render_commit_group(payload: dict[str, Any], *, max_chars: int = GROUP_PROMPT_CHARS) -> str:
+def render_commit_group(payload: dict[str, Any], *, max_chars: int = GROUP_PROMPT_CHARS,
+                        _privacy_fields: list[tuple[str, str]] | None = None) -> str:
     """One prompt for a commit group, bounded in total size.
 
     Per-file patch excerpts are already truncated when collected, but a group
@@ -183,6 +190,13 @@ def render_commit_group(payload: dict[str, Any], *, max_chars: int = GROUP_PROMP
     dropped, with a note, once the budget is spent, so the source is extracted
     from what fits instead of failing.
     """
+    def field(kind: str, value: str) -> str:
+        if _privacy_fields is not None:
+            if not isinstance(value, str):
+                raise ValueError("invalid GitHub evidence field")
+            _privacy_fields.append((kind, value))
+        return value
+
     lines = [f"Repository: {payload.get('repo')}"]
     overview = payload.get("portfolio") or {}
     readme = overview.get("readme") or {}
@@ -195,12 +209,12 @@ def render_commit_group(payload: dict[str, Any], *, max_chars: int = GROUP_PROMP
             lines.append("The commit diff is withheld. Only the separate pinned file text below can be cited. "
                          "It describes the product as of this commit and does not prove a change in this commit.")
         for proof in overview.get("reviewed_files") or []:
-            lines.append(f"File at {overview['head_sha']} ({proof['path']}):\n{proof['text']}")
+            lines.append(f"File at {overview['head_sha']} ({field('path', proof['path'])}):\n{field('text', proof['text'])}")
         for proof in overview.get("implementation_files") or []:
-            lines.append(f"Implementation present at HEAD {overview['head_sha']} ({proof['path']}). "
-                         f"It was sampled from the tree and may predate this change.\n{proof['text']}")
+            lines.append(f"Implementation present at HEAD {overview['head_sha']} ({field('path', proof['path'])}). "
+                         f"It was sampled from the tree and may predate this change.\n{field('text', proof['text'])}")
         if readme.get("text"):
-            lines.append(f"README at {overview['head_sha']} ({readme['path']}):\n{readme['text']}")
+            lines.append(f"README at {overview['head_sha']} ({field('path', readme['path'])}):\n{field('text', readme['text'])}")
         if overview.get("more_changed_files"):
             lines.append("Additional changed files are outside this portfolio sample.")
 
@@ -212,10 +226,10 @@ def render_commit_group(payload: dict[str, Any], *, max_chars: int = GROUP_PROMP
             head.append(f"Reverts: {', '.join(c['reverts'])}")
         if c.get("reverted_by"):
             head.append(f"Reverted by: {', '.join(c['reverted_by'])}")
-        head.append("Message:\n" + (c.get("message") or ""))
+        head.append("Message:\n" + field("message", c.get("message") or ""))
         head.append("Files at this SHA:")
         for f in c.get("files", []):
-            head.append(f"- {f['path']} (+{f.get('additions', 0)} -{f.get('deletions', 0)})")
+            head.append(f"- {field('path', f['path'])} (+{f.get('additions', 0)} -{f.get('deletions', 0)})")
         lines.extend(head)
         used += sum(len(item) + 1 for item in head)
         for f in c.get("files", []):
@@ -229,6 +243,7 @@ def render_commit_group(payload: dict[str, Any], *, max_chars: int = GROUP_PROMP
             if used + len(block) + 1 > max_chars:
                 patches_dropped += 1
                 continue
+            field("text", f.get("patch_excluded") or f["patch_excerpt"])
             lines.append(block)
             used += len(block) + 1
     if patches_dropped:
@@ -237,6 +252,92 @@ def render_commit_group(payload: dict[str, Any], *, max_chars: int = GROUP_PROMP
             f"{max_chars} characters reached; commit messages and file lists above are complete."
         )
     return "\n".join(lines)
+
+
+EXCLUDED_FETCH_STATUSES = ("excluded", "failed", "unavailable")
+
+
+def source_metadata_is_excluded(source: EvidenceSource) -> bool:
+    if getattr(source, "fetch_status", None) in EXCLUDED_FETCH_STATUSES:
+        return True
+    meta = getattr(source, "meta", None) or {}
+    if meta.get("reverted") or meta.get("low_signal") or meta.get("superseded"):
+        return True
+    if meta.get("exclude_reason"):
+        return True
+    return False
+
+
+def github_source_is_restricted(source: EvidenceSource) -> bool:
+    """Screen only text that could enter the commit extractor, never its full private payload.
+
+    A stored version alone is insufficient for a cache hit. Older records can
+    have absent or stale versions, and two groups can share the same commit SHA.
+    No repository text or paths are retained in the process cache.
+    """
+    if source.source_kind != GITHUB_KIND:
+        return False
+    fields: list[tuple[str, str]] = []
+    try:
+        render_commit_group(source.payload_private or {}, _privacy_fields=fields)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return True
+    version = getattr(source, "version_hash", None)
+    key = None
+    if (getattr(source, "id", None) and getattr(source, "workspace_id", None)
+            and isinstance(version, str) and re.fullmatch(r"[a-f0-9]{64}", version)):
+        digest = hashlib.sha256()
+        for kind, value in fields:
+            raw = value.encode("utf-8", "surrogatepass")
+            digest.update(kind.encode("ascii"))
+            digest.update(len(raw).to_bytes(8, "big"))
+            digest.update(raw)
+        key = (source.workspace_id, source.id, version, digest.digest())
+        with _privacy_lock:
+            if key in _privacy_cache:
+                _privacy_cache.move_to_end(key)
+                return _privacy_cache[key]
+    restricted = any(github_privacy.sensitive_field(kind, value) for kind, value in fields)
+    if key is not None:
+        with _privacy_lock:
+            _privacy_cache[key] = restricted
+            if len(_privacy_cache) > 4096:
+                _privacy_cache.popitem(last=False)
+    return restricted
+
+
+async def moment_read_permissions(
+    session: AsyncSession, workspace_id: uuid.UUID, moment_ids: set[str]
+) -> dict[str, bool]:
+    """Resolve stored references before reusing their evidence in a new request."""
+    ids = set()
+    for value in moment_ids:
+        try:
+            ids.add(uuid.UUID(str(value)))
+        except (ValueError, TypeError):
+            continue
+    if not ids:
+        return {}
+    rows = (await session.execute(
+        select(EvidenceMoment.id, EvidenceMoment.status, EvidenceMoment.source_version_hash, EvidenceSource.id,
+               EvidenceSource.source_kind, EvidenceSource.version_hash)
+        .join(EvidenceSource, EvidenceSource.id == EvidenceMoment.source_id)
+        .where(EvidenceMoment.workspace_id == workspace_id, EvidenceSource.workspace_id == workspace_id,
+               EvidenceMoment.id.in_(ids))
+    )).all()
+    github_ids = {source_id for _, _, _, source_id, kind, _ in rows if kind == GITHUB_KIND}
+    safe = set()
+    if github_ids:
+        sources = (await session.scalars(select(EvidenceSource).where(
+            EvidenceSource.workspace_id == workspace_id, EvidenceSource.id.in_(github_ids)
+        ))).all()
+        safe = {source.id for source in sources
+                if not source_metadata_is_excluded(source) and not github_source_is_restricted(source)}
+    return {
+        str(mid): kind != GITHUB_KIND or (status == "active" and source_id in safe
+                                          and bool(version) and moment_version == version)
+        for mid, status, moment_version, source_id, kind, version in rows
+    }
 
 
 def _structured(result: Any) -> dict[str, Any]:
@@ -468,6 +569,8 @@ def _jobs_for_source(source: EvidenceSource) -> list[tuple[str, dict[str, Any]]]
             jobs.append((header + "\n".join(render_turn(t) for t in chunk), MEETING_SCHEMA))
         return jobs
     if source.source_kind == GITHUB_KIND:
+        if source_metadata_is_excluded(source) or github_source_is_restricted(source):
+            return []
         approved = (
             verified_solution_for_repo(payload.get("repo"))
             if owner_policy(source.workspace_id) else None
@@ -533,6 +636,8 @@ def skip_reason(source: EvidenceSource) -> str | None:
     meta = source.meta or {}
     if meta.get("exclude_reason"):
         return f"excluded group: {meta['exclude_reason']}"
+    if github_source_is_restricted(source):
+        return "restricted GitHub evidence"
     if source.source_kind == FATHOM_KIND and not (source.payload_private or {}).get("turns"):
         return "no transcript turns"
     return None

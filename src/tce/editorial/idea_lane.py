@@ -498,7 +498,7 @@ async def _build_sample(
     db, ws: uuid.UUID, topic: str | None, since: datetime, until: datetime
 ) -> tuple[list[uuid.UUID], int, int]:
     """Sample current, usable commit groups across projects and the requested dates."""
-    from tce.editorial.selector import source_is_excluded
+    from tce.evidence.moments import source_metadata_is_excluded
 
     when = _when()
     moment = select(EvidenceMoment.id).where(
@@ -527,7 +527,8 @@ async def _build_sample(
     )
     by_repo: dict[str, list[tuple[uuid.UUID, datetime]]] = {}
     for source, date in (await db.execute(query)).all():
-        if source_is_excluded(source):
+        # The sampled IDs are screened against their actual evidence before model use.
+        if source_metadata_is_excluded(source):
             continue
         repo = (source.meta or {}).get("repo")
         if not repo and "@" in source.external_id:
