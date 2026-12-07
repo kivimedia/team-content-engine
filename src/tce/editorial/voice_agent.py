@@ -606,7 +606,7 @@ async def topic_detail(
             "labels": BRIEF_LABELS,
         },
         "script": script_json(packet),
-        "research": research_to_json(research) if research else None,
+        "research": await research_for_voice(db, ws, research) if research else None,
     }
     # 18 Nov call: 6 of 11 ideas could not be decided on the big idea alone. The
     # pack puts why now, what the source said, a takeaway and the points in front
@@ -614,7 +614,7 @@ async def topic_detail(
     from tce.editorial import decision_pack
 
     if research is not None and research.state == "done" and research.evidence:
-        evidence = list(research.evidence or [])
+        evidence = detail["research"]["evidence"]
     else:
         evidence = await gather_evidence(db, ws, candidate)
     from tce.editorial import news_rules, solution_names
@@ -2236,6 +2236,25 @@ def research_to_json(row: IdeaResearch) -> dict[str, Any]:
     }
 
 
+async def research_for_voice(db: AsyncSession, ws: uuid.UUID, row: IdeaResearch) -> dict[str, Any]:
+    """Keep stored research intact; only return verifiable GitHub evidence to Talk."""
+    from tce.evidence.moments import moment_read_permissions
+
+    data = research_to_json(row)
+    evidence = data["evidence"]
+    records = [entry for entry in evidence if isinstance(entry, dict)]
+    unverified = [entry for entry in records if entry.get("source_kind") in (None, "github_commit_group")]
+    if not unverified and len(records) == len(evidence):
+        return data
+    permissions = await moment_read_permissions(db, ws, {str(entry.get("moment_id")) for entry in unverified})
+    safe = [entry for entry in records if entry.get("source_kind") not in (None, "github_commit_group")
+            or permissions.get(str(entry.get("moment_id")), False)]
+    if len(safe) != len(evidence):
+        data.update(evidence=safe, summary="Some previously saved research evidence is restricted.",
+                    detail=None)
+    return data
+
+
 # Research is one evidence query and one web search with a 15 second timeout, so
 # a row still "running" after this long belongs to a process that died (a deploy
 # restart, a crash) and will never finish. Left alone, it answered "already
@@ -2331,6 +2350,7 @@ async def gather_evidence(
 ) -> list[dict[str, Any]]:
     """His own calls and commits behind the idea, most specific first."""
     from tce.editorial.decision_pack import news_excerpt
+    from tce.evidence.moments import github_source_is_restricted, source_metadata_is_excluded
 
     pitch = f"{candidate.title or ''} {candidate.lesson or ''}"
     raw_ids = list(candidate.moment_ids or []) + [
@@ -2345,13 +2365,21 @@ async def gather_evidence(
         if parsed not in ids:
             ids.append(parsed)
     found: list[dict[str, Any]] = []
+    restricted_ids: set[str] = set()
     if ids:
         rows = await db.execute(
             select(EvidenceMoment, EvidenceSource)
             .join(EvidenceSource, EvidenceSource.id == EvidenceMoment.source_id)
-            .where(EvidenceMoment.workspace_id == ws, EvidenceMoment.id.in_(ids))
+            .where(EvidenceMoment.workspace_id == ws, EvidenceSource.workspace_id == ws, EvidenceMoment.id.in_(ids))
         )
         for moment, source in rows.all():
+            if source.source_kind == "github_commit_group" and (
+                moment.status != "active" or not source.version_hash
+                or moment.source_version_hash != source.version_hash or source_metadata_is_excluded(source)
+                or github_source_is_restricted(source)
+            ):
+                restricted_ids.add(str(moment.id))
+                continue
             found.append(
                 {
                     "moment_id": str(moment.id),
@@ -2369,9 +2397,12 @@ async def gather_evidence(
     # A news moment can be pruned while a supporting call still exists. Its
     # saved citation holds the headline, date and public announcement excerpt.
     has_live_moments = bool(found)
-    found_ids = {entry["moment_id"] for entry in found}
+    found_ids = restricted_ids | {entry["moment_id"] for entry in found}
     for c in candidate.citations_private or []:
         if not isinstance(c, dict) or str(c.get("moment_id")) in found_ids:
+            continue
+        if c.get("source_kind") == "github_commit_group":
+            # These are cached excerpts, and the cited live moment was not usable.
             continue
         excerpt = c.get("span")
         if not excerpt and c.get("source_kind") == "news_item" and not c.get("sensitivity_flags"):

@@ -11,6 +11,7 @@ from sqlalchemy import func, or_, select
 
 from tce.api.routers.editorial import get_editorial_sessionmaker
 from tce.api.routers.hooks import _http, require_owner
+from tce.editorial.selector import source_is_excluded
 from tce.editorial.solution_names import PUBLIC_BUILD_SOLUTIONS
 from tce.hooks import format_library, library, studio_outcomes, studio_research, trend_idea
 from tce.hooks.catalog import HOOKS
@@ -104,7 +105,7 @@ async def _build_demos(db: Any, ws: uuid.UUID) -> list[dict[str, str]]:
     """Current code evidence for an on-camera demo, with public names and no private excerpts."""
     repo = EvidenceSource.payload_private["repo"].as_string()
     ranked = select(
-        EvidenceMoment.id, EvidenceMoment.lesson_summary, EvidenceMoment.sensitivity_flags,
+        EvidenceMoment.id, EvidenceMoment.source_id, EvidenceMoment.lesson_summary, EvidenceMoment.sensitivity_flags,
         EvidenceMoment.code_refs, EvidenceMoment.created_at, repo.label("repo"),
         func.row_number().over(partition_by=repo, order_by=(EvidenceMoment.created_at.desc(), EvidenceMoment.id)).label("n"),
     ).join(EvidenceSource, EvidenceMoment.source_id == EvidenceSource.id).where(
@@ -122,12 +123,18 @@ async def _build_demos(db: Any, ws: uuid.UUID) -> list[dict[str, str]]:
     used = {str(mid) for ids in (await db.execute(select(TopicCandidate.moment_ids).where(
         TopicCandidate.workspace_id == ws, or_(decided, filmed, TopicCandidate.status == "published")
     ))).scalars() for mid in (ids or [])}
+    source_ids = {row["source_id"] for row in rows}
+    safe_sources = {
+        source.id for source in (await db.scalars(select(EvidenceSource).where(
+            EvidenceSource.workspace_id == ws, EvidenceSource.id.in_(source_ids)
+        ))).all() if not source_is_excluded(source)
+    } if source_ids else set()
     demos: list[dict[str, str]] = []
     seen: set[str] = set()
     for row in rows:
         key = row["repo"]
         refs = row["code_refs"] or []
-        if key in seen or str(row["id"]) in used or row["sensitivity_flags"] or not refs:
+        if row["source_id"] not in safe_sources or key in seen or str(row["id"]) in used or row["sensitivity_flags"] or not refs:
             continue
         if not all(isinstance(ref, dict) and ref.get("repo") == key and ref.get("sha") and ref.get("path")
                    for ref in refs):

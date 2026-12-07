@@ -78,16 +78,22 @@ def sensitive_text(value: str) -> bool:
     return any(rule.search(value) for rule in (_CREDENTIAL, _TOKEN_URL, _PRIVATE_TEXT))
 
 
-def sensitive_detail(detail: dict) -> bool:
-    message = (detail.get("commit") or {}).get("message") or ""
+def sensitive_field(kind: str, value: str) -> bool:
+    if kind == "path":
+        return bool(_PRIVATE_PATH.search(value)) or sensitive_text(value)
+    if kind != "message":
+        return sensitive_text(value)
     # Git's generated revert trailer contains a real object ID, often the only
     # evidence linking a reversal to the earlier change during grouping.
-    message = re.sub(r"(?im)^This reverts commit [a-f0-9]{40}\.?$", "", message)
-    if sensitive_text(message):
+    return sensitive_text(re.sub(r"(?im)^This reverts commit [a-f0-9]{40}\.?$", "", value))
+
+
+def sensitive_detail(detail: dict) -> bool:
+    if sensitive_field("message", (detail.get("commit") or {}).get("message") or ""):
         return True
     for file in detail.get("files") or []:
         paths = (file.get("filename") or "", file.get("previous_filename") or "")
-        if any(_PRIVATE_PATH.search(path) or sensitive_text(path) for path in paths):
+        if any(sensitive_field("path", path) for path in paths):
             return True
         if sensitive_text(file.get("patch") or ""):
             return True

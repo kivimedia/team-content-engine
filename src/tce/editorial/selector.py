@@ -34,6 +34,7 @@ from typing import Any
 
 from sqlalchemy import or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from tce import llm as _llm
 from tce.editorial import filmed_repeats, lane_profile, lineup, news_rules, solution_names
@@ -57,6 +58,7 @@ from tce.editorial.common import (
 )
 from tce.editorial.dedupe import find_duplicate
 from tce.editorial.feedback import summarize_feedback
+from tce.evidence.moments import github_source_is_restricted, moment_read_permissions, source_metadata_is_excluded
 from tce.llm import LLMRequest, LLMUnavailable
 from tce.models.editorial import (
     REJECTION_GATES,
@@ -80,7 +82,6 @@ RESERVE_POOL_LIMIT = 30
 OWNER_HISTORICAL_BUILD_SLOTS = 8
 EXCERPT_CHARS = 600
 
-EXCLUDED_FETCH_STATUSES = ("excluded", "failed", "unavailable")
 USED_STATUSES = ("selected", "recorded", "published")
 # On his list: waiting to be recorded, or already acted on. Withdrawn and rejected
 # rows are NOT on it, so a lesson he put away may be raised again by fresh evidence.
@@ -342,14 +343,7 @@ class SelectionResult:
 
 
 def source_is_excluded(source: EvidenceSource) -> bool:
-    if source.fetch_status in EXCLUDED_FETCH_STATUSES:
-        return True
-    meta = source.meta or {}
-    if meta.get("reverted") or meta.get("low_signal") or meta.get("superseded"):
-        return True
-    if meta.get("exclude_reason"):
-        return True
-    return False
+    return source_metadata_is_excluded(source) or github_source_is_restricted(source)
 
 
 def _moment_time(pm_source: EvidenceSource, moment: EvidenceMoment) -> datetime | None:
@@ -462,7 +456,6 @@ async def _lane_reserve(
             PoolMoment(moment, source, False)
             for moment, source in rows
             if source.source_kind == kind
-            and not source_is_excluded(source)
             and not (
                 moment.source_version_hash and moment.source_version_hash != source.version_hash
             )
@@ -491,7 +484,7 @@ async def collect_pool(
     label_start, _ = week_bounds(week_start)
     start, end = week_source_window(week_start)
     stmt = (
-        select(EvidenceMoment, EvidenceSource)
+        select(EvidenceMoment, EvidenceSource).options(defer(EvidenceSource.payload_private))
         .join(EvidenceSource, EvidenceSource.id == EvidenceMoment.source_id)
         .where(
             EvidenceMoment.workspace_id == workspace_id,
@@ -503,6 +496,15 @@ async def collect_pool(
     if source_ids:
         stmt = stmt.where(EvidenceSource.id.in_(source_ids))
     rows = (await session.execute(stmt)).all()
+    # Fetch each large GitHub group once, independently of how many moments cite it.
+    sources = {source.id: source for _, source in rows if not source_metadata_is_excluded(source)}
+    code_ids = [source.id for source in sources.values() if source.source_kind == "github_commit_group"]
+    if code_ids:
+        await session.execute(select(EvidenceSource).where(
+            EvidenceSource.workspace_id == workspace_id, EvidenceSource.id.in_(code_ids),
+        ))
+    allowed = {source.id for source in sources.values() if not github_source_is_restricted(source)}
+    rows = [(moment, source) for moment, source in rows if source.id in allowed]
 
     used: set[str] = set()
     used_rows = (
@@ -529,8 +531,6 @@ async def collect_pool(
         # dropped. The weekly run (no source_ids) is unchanged.
         lane_seeds = await _lane_reserve(session, workspace_id, label_start, lane_rows, profile)
     for moment, source in rows:
-        if source_is_excluded(source):
-            continue
         # extraction from an older version of the source is stale even if not yet marked
         if moment.source_version_hash and moment.source_version_hash != source.version_hash:
             continue
@@ -565,6 +565,12 @@ async def collect_pool(
     else:
         picked = _pick_reserve(reserve, RESERVE_POOL_LIMIT)
     picked = picked + lane_seeds
+    # Materialize selected non-GitHub sources for existing callers, including detached reads.
+    selected_source_ids = {pm.source.id for pm in week + picked if pm.source.source_kind != "github_commit_group"}
+    if selected_source_ids:
+        await session.execute(select(EvidenceSource).where(
+            EvidenceSource.workspace_id == workspace_id, EvidenceSource.id.in_(selected_source_ids),
+        ))
     return PoolPlan(
         moments=week + picked,
         week_total=len(week),
@@ -715,7 +721,7 @@ async def load_context(
     ).all()
     out = []
     for moment, source in rows:
-        if moment.source_version_hash != source.version_hash:
+        if moment.source_version_hash != source.version_hash or source_is_excluded(source):
             continue
         out.append(PoolMoment(moment=moment, source=source, in_week=False))
     out.sort(key=_pm_sort_key)
@@ -2219,6 +2225,13 @@ async def _stored_shard_specs(
                 job_status=job.status,
             )
         )
+    referenced = {mid for spec in specs for mid in (*spec.moment_ids, *spec.context_ids)}
+    if rank_job is not None:
+        for cited in parse_rank_finalists(job_prompt_text(rank_job.request_json)).values():
+            referenced.update(cited)
+    permissions = await moment_read_permissions(session, ws, referenced)
+    if any(not permissions.get(mid, False) for mid in referenced):
+        return [], None, "stored selection evidence is restricted or unavailable; start a new selection"
     specs.sort(key=lambda s: s.shard)
     if expected is None or len(specs) != expected or len({s.shard for s in specs}) != expected:
         return (

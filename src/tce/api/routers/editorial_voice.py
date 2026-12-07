@@ -336,7 +336,7 @@ async def start_research(
             row, created = await voice_agent.start_research(
                 db, ws, cid, by=(body.by if body else "voice")
             )
-            payload = voice_agent.research_to_json(row)
+            payload = await voice_agent.research_for_voice(db, ws, row)
             await db.commit()
         except ServiceError as error:
             raise _http(error) from error
@@ -369,7 +369,7 @@ async def get_research(
         ).scalar_one_or_none()
         if row is None:
             raise HTTPException(status_code=404, detail="research not found")
-        return voice_agent.research_to_json(row)
+        return await voice_agent.research_for_voice(db, ws, row)
 
 
 # ---------------------------------------------------------------- new ideas
