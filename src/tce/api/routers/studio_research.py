@@ -7,14 +7,16 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 
 from tce.api.routers.editorial import get_editorial_sessionmaker
 from tce.api.routers.hooks import _http, require_owner
+from tce.editorial.solution_names import PUBLIC_BUILD_SOLUTIONS
 from tce.hooks import format_library, library, studio_outcomes, studio_research, trend_idea
 from tce.hooks.catalog import HOOKS
 from tce.hooks.formats import FORMATS
-from tce.models.editorial import TopicCandidate
+from tce.models.editorial import EvidenceMoment, EvidenceSource, RecordingUpload, TopicCandidate
+from tce.models.editorial_workspace import TopicDecision
 from tce.models.news import NewsAppraisal, NewsItem
 
 router = APIRouter(prefix="/hooks", tags=["hooks"])
@@ -98,6 +100,48 @@ async def _recent_primary_sources(db: Any, ws: uuid.UUID) -> list[dict[str, str]
     return items
 
 
+async def _build_demos(db: Any, ws: uuid.UUID) -> list[dict[str, str]]:
+    """Current code evidence for an on-camera demo, with public names and no private excerpts."""
+    repo = EvidenceSource.payload_private["repo"].as_string()
+    ranked = select(
+        EvidenceMoment.id, EvidenceMoment.lesson_summary, EvidenceMoment.sensitivity_flags,
+        EvidenceMoment.code_refs, EvidenceMoment.created_at, repo.label("repo"),
+        func.row_number().over(partition_by=repo, order_by=(EvidenceMoment.created_at.desc(), EvidenceMoment.id)).label("n"),
+    ).join(EvidenceSource, EvidenceMoment.source_id == EvidenceSource.id).where(
+        EvidenceMoment.workspace_id == ws, EvidenceSource.workspace_id == ws,
+        EvidenceSource.source_kind == "github_commit_group", EvidenceSource.fetch_status == "ok",
+        EvidenceMoment.status == "active", EvidenceMoment.source_version_hash == EvidenceSource.version_hash,
+        EvidenceMoment.claim_type.in_(("demonstrated", "measured")), repo.in_(list(PUBLIC_BUILD_SOLUTIONS)),
+    ).subquery()
+    rows = (await db.execute(select(ranked).where(ranked.c.n <= 18)
+                             .order_by(ranked.c.created_at.desc(), ranked.c.id))).mappings().all()
+    decided = select(TopicDecision.id).where(TopicDecision.workspace_id == ws,
+        TopicDecision.candidate_id == TopicCandidate.id, TopicDecision.decision.is_not(None)).exists()
+    filmed = select(RecordingUpload.id).where(RecordingUpload.workspace_id == ws,
+        RecordingUpload.candidate_id == TopicCandidate.id).exists()
+    used = {str(mid) for ids in (await db.execute(select(TopicCandidate.moment_ids).where(
+        TopicCandidate.workspace_id == ws, or_(decided, filmed, TopicCandidate.status == "published")
+    ))).scalars() for mid in (ids or [])}
+    demos: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for row in rows:
+        key = row["repo"]
+        refs = row["code_refs"] or []
+        if key in seen or str(row["id"]) in used or row["sensitivity_flags"] or not refs:
+            continue
+        if not all(isinstance(ref, dict) and ref.get("repo") == key and ref.get("sha") and ref.get("path")
+                   for ref in refs):
+            continue
+        behavior = " ".join((row["lesson_summary"] or "").split())
+        if not behavior:
+            continue
+        name, url = PUBLIC_BUILD_SOLUTIONS[key]
+        demos.append({"product": name, "behavior": behavior[:640], "moment_id": str(row["id"]),
+                      "public_url": url or ""})
+        seen.add(key)
+    return demos
+
+
 @router.get("/workshop")
 async def editorial_workshop(ws: uuid.UUID = Depends(require_owner),
                              sm: Any = Depends(get_editorial_sessionmaker)):
@@ -105,8 +149,10 @@ async def editorial_workshop(ws: uuid.UUID = Depends(require_owner),
     signals = [s for s in studio_research.signals(ws) if s.get("fits") and not s.get("expired")]
     async with sm() as db:
         announcements = await _recent_primary_sources(db, ws)
+        demos = await _build_demos(db, ws)
     return {
         "primary_announcements": announcements,
+        "build_demos": demos,
         "openings": [{"name": h.name, "record": h.record} for h in HOOKS],
         "formats": [{"name": f.name, "what": f.what} for f in FORMATS],
         "signals": [

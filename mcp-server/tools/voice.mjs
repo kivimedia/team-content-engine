@@ -274,6 +274,52 @@ function isAway(t) {
   return Boolean(t.put_away) && !(t.in_this_week && t.decision === 'this_week');
 }
 
+/** An uncommitted recording draft. The same topic can be offered under one subject only. */
+function recordingDraft(workshop, mix, count) {
+  const subjects = ['build', 'copy', 'news'];
+  const target = Number.isInteger(count) && count >= 1 && count <= 15 ? count : 12;
+  const news = Math.round(target / 4);
+  const copy = Math.round(target / 3);
+  const wanted = mix ?? { build: target - news - copy, copy, news };
+  const counts = subjects.map((subject) => wanted[subject]);
+  if (!counts.every((n) => Number.isInteger(n) && n >= 0) ||
+      counts.reduce((a, b) => a + b, 0) < 1 || counts.reduce((a, b) => a + b, 0) > 15) {
+    return { error: 'The three recording counts must add up to between one and fifteen.' };
+  }
+  const saved = (topics) => (topics || []).map((t) => ({
+    id: t.candidate_id, title: t.title, evidence: t.big_idea, state: 'topic',
+  }));
+  const demos = (workshop.studio?.build_demos || []).map((d) => ({
+    id: d.moment_id, title: d.product + ': ' + d.behavior.split(/(?<=[.!?])\s/)[0],
+    evidence: d.behavior, url: d.public_url, state: 'proposed demo',
+  }));
+  const announcements = (workshop.studio?.primary_announcements || []).map((a) => ({
+    id: a.url, title: /^v?\d[\d.]+$/.test(a.title) ? a.publisher + ' ' + a.title : a.title,
+    date: a.date, url: a.url, evidence: a.summary, state: 'proposed experiment',
+  }));
+  const copies = saved(workshop.copy);
+  const reservedCopy = new Set(copies.slice(0, wanted.copy).map((t) => t.id));
+  const pools = {
+    build: [...demos, ...saved((workshop.builds || []).filter((t) => t.about_software && !reservedCopy.has(t.candidate_id)))],
+    copy: copies, news: [...saved(workshop.news), ...announcements],
+  };
+  const ideas = [], missing = {}, ids = new Set(), titles = new Set();
+  for (const subject of subjects) {
+    let remaining = wanted[subject];
+    for (const row of pools[subject]) {
+      if (!remaining) break;
+      const key = String(row.title || '').trim().toLowerCase();
+      if (!key || !row.id || ids.has(row.id) || titles.has(key)) continue;
+      ids.add(row.id);
+      titles.add(key);
+      ideas.push({ number: ideas.length + 1, subject, ...row });
+      remaining--;
+    }
+    missing[subject] = remaining;
+  }
+  return { ideas, missing, requested: wanted };
+}
+
 export function register(server, call, { reply, failure, shortId }) {
   const { ledger, save } = callLedger();
 
@@ -483,8 +529,15 @@ export function register(server, call, { reply, failure, shortId }) {
       + 'Read-only. Start here when he says "the week"; '
       + 'a change to one of them takes the id listed here. For weekly planning or brainstorming '
       + 'openings and trends, set workshop=true to see build, copywriting and news pitches, visual formats and dated observations.',
-    { type: 'object', properties: { workshop: { type: 'boolean', description: 'Discuss ideas, hooks, trends or the weekly mix.' } } },
-    async ({ workshop = false } = {}) => {
+    { type: 'object', properties: {
+      workshop: { type: 'boolean', description: 'Discuss ideas, hooks, trends or the weekly mix.' },
+      count: { type: 'integer', description: 'How many distinct titles the creator asked for, up to 15.' },
+      mix: { type: 'object', description: 'The requested numbers of builds, copywriting lessons and AI news stories.',
+        properties: { build: { type: 'integer' }, copy: { type: 'integer' }, news: { type: 'integer' } },
+        required: ['build', 'copy', 'news'] },
+    } },
+    async ({ workshop = false, mix, count: requestedCount } = {}) => {
+      workshop = workshop || Boolean(mix) || requestedCount !== undefined;
       const today = await call('GET', '/editorial/today');
       if (!today.ok && !workshop) return failure(today, 'read this week');
       // 3-Nov: 60, not 8, so the count per pillar covers the waiting list, not its top.
@@ -563,8 +616,8 @@ export function register(server, call, { reply, failure, shortId }) {
         const onList = new Set([...primary, ...reserve].map((t) => t.candidate_id));
         const shortlist = (result, eligible = () => true) => result.ok
           ? (result.data.topics || []).filter((t) => !t.decision && !t.filmed && !onList.has(t.candidate_id) && eligible(t))
-            .slice(0, 8).map(({ candidate_id, title, big_idea, source_category_label }) =>
-              ({ candidate_id, title, big_idea, source_category_label }))
+            .slice(0, 15).map(({ candidate_id, title, big_idea, source_category_label, about_software }) =>
+              ({ candidate_id, title, big_idea, source_category_label, about_software }))
           : null;
         workshopData = {
           weekly_target: week.primary_slots ?? null, source_counts: week.source_counts ?? null,
@@ -572,8 +625,17 @@ export function register(server, call, { reply, failure, shortId }) {
           news: shortlist(news, (t) => t.news_kind === 'ai' && !t.freshness_note?.startsWith('Went stale')),
           studio: studio.ok ? studio.data : null,
         };
+        workshopData.draft = recordingDraft(workshopData, mix, requestedCount ?? workshopData.weekly_target);
+        const draft = workshopData.draft;
+        if (draft.ideas && (mix || requestedCount !== undefined)) {
+          lines.push('Requested draft. Speak each numbered title, in order, once. These are suggestions.');
+          draft.ideas.forEach((d) => lines.push(d.number + '. ' + d.subject + ': ' + d.title));
+          if (Object.values(draft.missing).some(Boolean)) lines.push('Unfilled slots: ' + JSON.stringify(draft.missing));
+        }
         lines.push('Use the workshop data to compare two options for his audience. Open a topic by id for its evidence. '
           + 'A format is a way to film. Only call something a current trend when a dated observation supports it. '
+          + 'For a proposed demo, explain the behavior attached to that row. Its evidence moment ID is not a saved topic ID. '
+          + 'For a proposed experiment, cite its dated announcement and describe a test conditionally. '
           + 'If saved news pitches run short, studio.primary_announcements provides dated publisher sources for proposed tests. '
           + 'Use what the source actually says, distinguish vendor evidence from an owner demo, and never reuse a parked subject. '
           + 'A null list is unavailable; an empty list means there were no matching candidates.');

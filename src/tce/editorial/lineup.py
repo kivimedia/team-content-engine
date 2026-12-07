@@ -198,6 +198,7 @@ def owner_source_fields(candidate: TopicCandidate | None) -> dict[str, Any]:
     return {
         "source_category": source_category(candidate),
         "source_category_label": source_category_label(candidate),
+        "about_software": is_code_topic(candidate),
         "news_kind": news_kind(candidate),
         "solution_label": solution["name"] if solution else None,
         "solution_url": solution["public_url"] if solution else None,

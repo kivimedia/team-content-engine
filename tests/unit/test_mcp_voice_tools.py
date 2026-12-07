@@ -3238,7 +3238,14 @@ BOX_CONTEXTS = {
 def test_the_seat_has_a_video_context_for_any_upload_and_keeps_the_ones_on_the_box():
     seat = json.loads(SEAT_FILE.read_text(encoding="utf-8"))
     contexts = seat["contexts"]
-    assert {k: contexts[k] for k in BOX_CONTEXTS} == BOX_CONTEXTS
+    for kind in ("default", "topic"):
+        assert contexts[kind] == BOX_CONTEXTS[kind]
+    # His week context reaches the realtime speaker as well as the TCE brain.
+    # In the Dec 7 rehearsal the brain wrote twelve and the speaker read three.
+    assert contexts["week"].startswith(BOX_CONTEXTS["week"])
+    assert "read every title aloud" in contexts["week"]
+    assert "on this turn" in contexts["week"]
+    assert "every source and date he requested" in contexts["week"]
     video = contexts["video"]
     assert "{id}" in video and "tce_video_moment" in video and "never answer it yourself" in video
     upload = str(uuid.uuid4())
@@ -3552,7 +3559,10 @@ def test_the_installer_holds_the_video_context_until_km_bots_voice_client_can_mu
     proc, out = _install(tmp_path, _box_seats(), client=old)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     tce = next(s for s in json.loads(out.read_text(encoding="utf-8"))["seats"] if s["id"] == "tce")
-    assert "video" not in tce["contexts"] and tce["contexts"] == BOX_CONTEXTS
+    # The old client's mute capability gates the video context only. The
+    # improved week read-back installs even while video waits for that client.
+    repo_contexts = json.loads(SEAT_FILE.read_text(encoding="utf-8"))["contexts"]
+    assert tce["contexts"] == {k: v for k, v in repo_contexts.items() if k != "video"}
     assert all(f"mcp__tce__{name}" in tce["allowedTools"] for name in VIDEO_TOOLS)
     assert "the video context waits" in proc.stdout and "KM BOT K1" in proc.stdout
 
@@ -4306,4 +4316,27 @@ def test_week_workshop_provides_unassigned_copy_topics_for_voice_planning():
     assert workshop["copy"][0]["source_category_label"] == "From my calls"
     assert [topic["title"] for topic in workshop["news"]] == ["A dated AI release"]
     assert workshop["studio"]["primary_announcements"][0]["date"] == "2026-12-04"
+    assert all(request["key"].startswith("GET ") for request in result["sent"])
+
+
+def test_requested_week_is_numbered_unique_and_prefers_demonstrable_builds():
+    def topics(prefix, count, **fields):
+        return [{"candidate_id": f"{prefix}-{i}", "title": f"{prefix} {i}", **fields} for i in range(count)]
+    result = run({"steps": [step("tce_week", workshop=True, mix={"build": 4, "copy": 4, "news": 4})], "responses": {
+        "GET /editorial/today": {"ok": True, "data": {"week": {"primary_slots": 10}}},
+        "GET /editorial/topics?filter=copy": {"ok": True, "data": {"topics": topics("copy", 4)}},
+        "GET /editorial/topics?filter=builds": {"ok": True, "data": {"topics": topics("generic-coaching", 6)}},
+        "GET /editorial/topics?filter=news": {"ok": True, "data": {"topics": topics("news", 2, news_kind="ai")}},
+        "GET /hooks/workshop": {"ok": True, "data": {
+            "build_demos": [{"moment_id": f"build-{i}", "product": f"Product {i}", "behavior": "Shows the changed screen."}
+                            for i in range(4)],
+            "primary_announcements": [{"url": f"https://example.org/change-{i}", "title": f"Official AI change {i}",
+                                       "date": "2026-12-04"} for i in range(2)]}},
+    }})
+    plan = json.loads(result["seen"][0])["data"]["workshop"]["draft"]
+    assert [row["number"] for row in plan["ideas"]] == list(range(1, 13))
+    assert [row["subject"] for row in plan["ideas"]] == ["build"] * 4 + ["copy"] * 4 + ["news"] * 4
+    assert all("generic-coaching" not in row["title"] for row in plan["ideas"])
+    assert plan["ideas"][-1]["state"] == "proposed experiment"
+    assert plan["missing"] == {"build": 0, "copy": 0, "news": 0}
     assert all(request["key"].startswith("GET ") for request in result["sent"])
