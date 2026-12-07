@@ -126,6 +126,52 @@ def _lane_tabs_head(ws) -> str:
     return "<script>window.TCE_LANE_TABS = " + json.dumps(tabs) + ";</script>"
 
 
+PERSON_SLUG = re.compile(r"^[a-z][a-z0-9-]{0,20}$")
+PERSON_LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.'-]{0,23}$")
+
+
+def person_switch_group(ws) -> list[dict]:
+    """7-Dec (T-28066): the people a client login can switch between, the current one
+    marked, or [] when the workspace is in no group. A group with any bad entry, a
+    repeated slug or fewer than two people is ignored whole (never half drawn)."""
+    import uuid
+
+    for group in (settings.person_switch_groups or "").split(";"):
+        people: list[dict] = []
+        for part in group.split(","):
+            bits = [bit.strip() for bit in part.strip().split(":")]
+            if len(bits) != 3 or not PERSON_SLUG.match(bits[0]) or not PERSON_LABEL.match(bits[1]):
+                people = []
+                break
+            try:
+                person_ws = uuid.UUID(bits[2])
+            except ValueError:
+                people = []
+                break
+            people.append({"slug": bits[0], "label": bits[1], "current": str(person_ws) == str(ws)})
+        slugs = {person["slug"] for person in people}
+        if len(people) >= 2 and len(slugs) == len(people) and any(p["current"] for p in people):
+            return people
+    return []
+
+
+def _person_switch_head(ws, request: Request) -> str:
+    """The switch at the top of a client's pages, only where the proxy maps the
+    tce_person cookie to each person's own key (it says so with X-TCE-Person-Switch)."""
+    import json
+
+    if (request.headers.get("x-tce-person-switch") or "").strip().lower() != "on":
+        return ""
+    people = person_switch_group(ws)
+    if not people:
+        return ""
+    return (
+        '<link rel="stylesheet" href="person-switch.css">'
+        "<script>window.TCE_PERSONS = " + json.dumps(people).replace("<", "\\u003c") + ";</script>"
+        '<script src="person-switch.js" defer></script>'
+    )
+
+
 def _localize(html: str, request: Request) -> str:
     ws = _scoped_workspace(request)
     if ws is None:
@@ -137,7 +183,7 @@ def _localize(html: str, request: Request) -> str:
         scoped_head = scoped_head.replace(",.hooks-entry", "").replace(
             "</head>", "<script>window.TCE_STUDIO_PILOT = true;</script></head>"
         )
-    html = html.replace("</head>", _lane_tabs_head(ws) + scoped_head, 1)
+    html = html.replace("</head>", _lane_tabs_head(ws) + _person_switch_head(ws, request) + scoped_head, 1)
     if _page_language(request) != "he":
         return html
     html = html.replace('<html lang="en">', '<html lang="he" dir="rtl">', 1)
@@ -427,6 +473,30 @@ async def recording_solo_js():
     from fastapi.responses import Response
 
     return Response(_SOLO_JS_PATH.read_text(encoding="utf-8"), media_type="application/javascript")
+
+
+_PERSON_SWITCH_JS_PATH = Path(__file__).parent / "person-switch.js"
+_PERSON_SWITCH_CSS_PATH = Path(__file__).parent / "person-switch.css"
+
+
+@router.get("/person-switch.js", include_in_schema=False)
+async def person_switch_js():
+    from fastapi.responses import Response
+
+    return Response(
+        _PERSON_SWITCH_JS_PATH.read_text(encoding="utf-8"),
+        media_type="application/javascript",
+        headers=_STUDIO_ASSET_HEADERS,
+    )
+
+
+@router.get("/person-switch.css", include_in_schema=False)
+async def person_switch_css():
+    from fastapi.responses import Response
+
+    return Response(
+        _PERSON_SWITCH_CSS_PATH.read_text(encoding="utf-8"), media_type="text/css", headers=_STUDIO_ASSET_HEADERS
+    )
 
 
 @router.get("/i18n-he.js", include_in_schema=False)

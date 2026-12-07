@@ -190,6 +190,14 @@ class Settings(BaseSettings):
     # Talk button and open that seat, which reads only that workspace (its MCP signs in
     # as the client). A workspace not listed keeps no mic, exactly as before.
     client_voice_seats: str = ""
+    # 7-Dec (T-28066, The Integral Approach): one login for two people. Groups of
+    # client workspaces whose pages show a person switch at the top, separated by ";",
+    # each a comma list of <slug>:<Label>:<workspace uuid>, e.g.
+    # TCE_PERSON_SWITCH_GROUPS=leor:Leor:<uuid>,faye:Faye:<uuid>. The switch only sets a
+    # cookie (tce_person=<slug>); the proxy maps that cookie to the person's own scoped
+    # key, so every key stays fenced to its one workspace. It is drawn only when the
+    # proxy also sends X-TCE-Person-Switch: on. Empty = no switch anywhere, as before.
+    person_switch_groups: str = ""
     # Read by scripts/tce-schedule-tick.sh (comma list); declared so the API accepts the .env line.
     schedule_workspaces: str = ""
     # Per-workspace aside names (comma list of <workspace uuid>:Name|Name), the people or
