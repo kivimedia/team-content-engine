@@ -485,6 +485,13 @@ async def list_topics(
 
     total = len(rows)
     page = rows[offset : offset + limit]
+    if owner and filter_key == "news" and page:
+        from tce.editorial.news_workflow import saved_news_fields
+
+        page_ids = {uuid.UUID(row["candidate_id"]) for row in page}
+        sources = await saved_news_fields(db, ws, [c for c in candidates if c.id in page_ids], include_parks=True)
+        for row in page:
+            row.update(sources.get(uuid.UUID(row["candidate_id"]), {}))
     return {
         "filter": filter_key,
         "filter_label": tab_labels[filter_key],
