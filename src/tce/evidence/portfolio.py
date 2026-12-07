@@ -192,7 +192,8 @@ def reconcile(state: dict, inventory: list[dict], now: datetime) -> None:
         if (row.get("approved_files") != approved or row.get("metadata_only_policy") != protection
                 or row.get("withhold_commits") != withheld
                 or row["status"] == "removed"):
-            row.update(status="new", attempts=0)
+            row.update(status="new", attempts=0, implementation_state=None, implementation_version=None,
+                       implementation_offset=0, implementation_next_offset=None)
         row.update(metadata_only_policy=protection, withhold_commits=withheld, approved_files=approved, full_name=repo["full_name"], private=repo["private"], archived=repo["archived"],
                    default_branch=repo["default_branch"], pushed_at=repo.get("pushed_at"))
     for key in rows.keys() - seen:

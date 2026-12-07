@@ -183,3 +183,18 @@ async def test_comment_only_change_does_not_claim_unchanged_context_as_new_imple
         data, _ = await portfolio.snapshot(gh, "owner/repo", "main", "1")
     assert data["meta"]["implementation_state"] == "pinned_file"
     assert "present at HEAD" in render_commit_group(data["payload"])
+
+
+def test_new_privacy_hold_immediately_retires_a_visible_implementation_receipt(monkeypatch):
+    repo = {"id": 91, "full_name": "owner/test", "private": True, "archived": False,
+            "default_branch": "main", "pushed_at": "today"}
+    row = {**repo, "status": "ready", "metadata_only_policy": False, "withhold_commits": [],
+           "approved_files": {}, "head_sha": HEAD, "implementation_state": "pinned_file",
+           "implementation_version": portfolio.IMPLEMENTATION_VERSION, "implementation_next_offset": 5}
+    state = {"repositories": {"91": row}}
+    monkeypatch.setattr(portfolio.github_privacy, "repo_policy",
+                        lambda: {"91": {"withhold": [], "files": {}}})
+    portfolio.reconcile(state, [repo], datetime.now(UTC))
+    assert row["status"] == "new" and row["head_sha"] == HEAD
+    assert portfolio.summary(state)["implementation_samples"] == {}
+    assert row.get("implementation_next_offset") is None
