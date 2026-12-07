@@ -49,7 +49,7 @@ from tce.editorial.lineup import (
     taken_candidate_ids,
 )
 from tce.models.editorial import RecordingPacket, TopicCandidate
-from tce.models.editorial_workspace import TOPIC_DECISIONS, TopicDecision
+from tce.models.editorial_workspace import TOPIC_DECISIONS, TopicDecision, WeeklyLineupItem
 
 # Filter keys the inbox offers, in the order the chips are shown.
 #
@@ -59,7 +59,7 @@ FILTERS = ("best", "calls", "code", "news", "evergreen", "later", "away")
 # The owner's last three tabs are his sorting since 18-Nov-2026 (T-22744): Needs
 # AI work, Needs my thinking, Bad. Good is the week itself. "later" stays a filter
 # a saved link can still ask for, but it is no longer a tab he is offered.
-OWNER_FILTERS = ("all", "best", "calls", "builds", "news", "evergreen", "improve", "discuss", "away")
+OWNER_FILTERS = ("all", "best", "calls", "builds", "software", "news", "evergreen", "improve", "discuss", "away")
 OWNER_HIDDEN_FILTERS = ("later", "copy")
 
 # A subject for the owner's recording workshop. Provenance is still calls, builds or news.
@@ -95,6 +95,7 @@ OWNER_FILTER_LABELS = {
     "away": "Bad",
     "calls": "From my calls",
     "builds": "From my builds",
+    "software": "Code ideas",
     "code": "From my builds",  # alias for saved links
     "news": "From the news",
 }
@@ -296,6 +297,8 @@ def _matches(
         # Needs my thinking has its own tab for him now, so it leaves Best too.
         if decided in (*FILED_AWAY, "this_week", "discuss"):
             return False
+        if filter_key == "software":
+            return decided is None and candidate.status == "proposed" and is_code_topic(candidate)
         if filter_key == "copy":
             tagged = (candidate.gates or {}).get("_copywriting_lesson")
             if isinstance(tagged, bool):
@@ -419,19 +422,21 @@ async def list_topics(
     if filter_key not in (tab_keys + ("code", *OWNER_HIDDEN_FILTERS) if owner else tab_keys):
         raise InboxError("bad_filter", f"unknown filter {filter_key}", status=400)
 
-    result = await db.execute(
-        select(TopicCandidate)
-        .where(
-            TopicCandidate.workspace_id == ws,
-            TopicCandidate.status.notin_(("rejected", "published")),
-            TopicCandidate.origin.notin_(HIDDEN_ORIGINS),
-        )
-        .order_by(
-            TopicCandidate.rank.is_(None).asc(),
-            TopicCandidate.rank.asc(),
-            TopicCandidate.created_at.desc(),
-        )
+    query = select(TopicCandidate).where(
+        TopicCandidate.workspace_id == ws,
+        TopicCandidate.status.notin_(("rejected", "published")),
+        TopicCandidate.origin.notin_(HIDDEN_ORIGINS),
     )
+    if filter_key == "software":
+        on_lineup = select(WeeklyLineupItem.id).where(
+            WeeklyLineupItem.workspace_id == ws,
+            WeeklyLineupItem.candidate_id == TopicCandidate.id,
+            WeeklyLineupItem.status != "dropped",
+        ).exists()
+        query = query.where(TopicCandidate.status == "proposed", ~on_lineup)
+    result = await db.execute(query.order_by(
+        TopicCandidate.rank.is_(None).asc(), TopicCandidate.rank.asc(), TopicCandidate.created_at.desc()
+    ))
     candidates = list(result.scalars().all())
     # What he has filmed is done and lives in the Library. Asked the way the week
     # asks it (28-Sep review): any upload marks a topic "recorded", even a take

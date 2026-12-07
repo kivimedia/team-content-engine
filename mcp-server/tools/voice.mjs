@@ -520,31 +520,79 @@ export function register(server, call, { reply, failure, shortId }) {
     }
   );
 
+
+  async function readCodeReview(limit, fill = false) {
+    const result = await call('GET', '/editorial/topics?filter=software&limit=' + limit);
+    const page = result.ok && result.data?.filter === 'software' && Array.isArray(result.data.topics)
+      ? result.data : null;
+    const topics = (page?.topics || []).filter((t) => t.candidate_id && t.title && !t.decision
+      && !t.filmed && !t.in_this_week && !t.set_aside_by_engine).slice(0, limit).map((t) => ({
+      candidate_id: t.candidate_id, title: t.title, big_idea: t.big_idea,
+      source_category_label: t.source_category_label, solution_label: t.solution_label,
+    }));
+    const review = { saved_total: page ? page.total : null, topics, proposals: [] };
+    const lines = [page ? `Saved software topics awaiting a decision: ${review.saved_total}.`
+      : 'The saved software topic list is unavailable.'];
+    for (const t of topics) {
+      lines.push(`Saved topic (id ${shortId(t.candidate_id)}): ${t.title}. ${t.big_idea || ''} ${t.source_category_label || ''}`.trim());
+    }
+    if (!topics.length || (fill && topics.length < limit)) {
+      const studio = await call('GET', '/hooks/workshop');
+      if (studio.ok && Array.isArray(studio.data?.build_demos)) {
+        const savedProducts = new Set(topics.map((t) => t.solution_label).filter(Boolean));
+        review.proposals = studio.data.build_demos
+          .filter((d) => d.moment_id && d.product && d.behavior && !savedProducts.has(d.product))
+          .slice(0, limit - topics.length)
+          .map(({ moment_id, product, behavior, public_url }) => ({ moment_id, product, behavior, public_url }));
+        for (const d of review.proposals) lines.push(`Proposed demo from a build: ${d.product}. ${d.behavior}`);
+        if (!review.proposals.length) lines.push('No additional demonstrated build was returned.');
+      } else {
+        lines.push('The build demo list is unavailable.');
+      }
+    }
+    lines.push('For review, discuss one at a time. Open each saved topic by its candidate id. '
+      + 'For an unsaved demo, say it is a proposal and explain what the viewer would see. '
+      + 'Only a saved topic has an id for an editorial decision.');
+    return { review, text: lines.join('\n') };
+  }
+
   server.tool(
     'tce_week',
     'This week at a glance: the recording list in order with each script\'s state (or that he '
       + 'filmed it already: never offer to record a filmed one again), and the ideas '
       + 'still waiting for a decision, each with its id (and, for a client with pillars, each one\'s '
       + 'pillar and how many wait in each pillar), and the trends he said yes to with TCE\'s idea for each. '
+      + 'For unapproved topics related to code, use subject=code even when no number or project is named. '
       + 'Read-only. Start here when he says "the week"; '
       + 'a change to one of them takes the id listed here. For weekly planning or brainstorming '
       + 'openings and trends, set workshop=true to see build, copywriting and news pitches, visual formats and dated observations.',
     { type: 'object', properties: {
+      subject: { type: 'string', enum: ['code'], description: 'Review software topics awaiting a decision and evidenced build demos.' },
       workshop: { type: 'boolean', description: 'Discuss ideas, hooks, trends or the weekly mix.' },
       count: { type: 'integer', description: 'How many distinct titles the creator asked for, up to 15.' },
       mix: { type: 'object', description: 'The requested numbers of builds, copywriting lessons and AI news stories.',
         properties: { build: { type: 'integer' }, copy: { type: 'integer' }, news: { type: 'integer' } },
         required: ['build', 'copy', 'news'] },
     } },
-    async ({ workshop = false, mix, count: requestedCount } = {}) => {
+    async ({ subject, workshop = false, mix, count: requestedCount } = {}) => {
+      if (subject === 'code') {
+        const limit = Number.isInteger(requestedCount) ? Math.min(15, Math.max(1, requestedCount)) : 15;
+        const { review, text } = await readCodeReview(limit, requestedCount !== undefined);
+        return reply(text, { code_review: review });
+      }
       workshop = workshop || Boolean(mix) || requestedCount !== undefined;
       const today = await call('GET', '/editorial/today');
       if (!today.ok && !workshop) return failure(today, 'read this week');
       // 3-Nov: 60, not 8, so the count per pillar covers the waiting list, not its top.
-      const waiting = await call('GET', '/editorial/topics?filter=best&limit=60');
       const week = today.data?.week || {};
+      const owner = Boolean(week.source_counts);
+      const [waiting, trendRead, codePreview] = await Promise.all([
+        call('GET', '/editorial/topics?filter=best&limit=60'),
+        call('GET', '/hooks/trend-ideas'),
+        owner && !workshop ? readCodeReview(1) : null,
+      ]);
       const primary = week.primary || [];
-      const lines = [];
+      const lines = codePreview ? [codePreview.text, 'Read the rest of this code queue with subject=code.'] : [];
       // 28-Sep review: a topic he filmed stays in its week, and Today counts it out
       // of "scripts ready". Said as filmed here too, or the call counts one more
       // script to film than the screen in his hand.
@@ -568,10 +616,10 @@ export function register(server, call, { reply, failure, shortId }) {
       const count = today.data?.attention?.waiting ?? undecided.length;
       // A lane client's ideas carry their pillar (Tim 3-Nov: the call could not split
       // "how many in each lane"). The owner's ideas have none and read as before.
-      const pillar = (t) => (t.lane_label ? ` [${t.lane_label}]` : '');
+      const pillar = (t) => (!owner && t.lane_label ? ` [${t.lane_label}]` : '');
       const perPillar = new Map();
       undecided.forEach((t) => {
-        if (t.lane_label) perPillar.set(t.lane_label, (perPillar.get(t.lane_label) || 0) + 1);
+        if (!owner && t.lane_label) perPillar.set(t.lane_label, (perPillar.get(t.lane_label) || 0) + 1);
       });
       if (count) {
         lines.push(`${count} idea${count === 1 ? '' : 's'} need${count === 1 ? 's' : ''} a decision, best first:`);
@@ -589,7 +637,6 @@ export function register(server, call, { reply, failure, shortId }) {
       // T-26074 (Ziv, 27-Nov): a trend he said yes to on the Trends page comes back on his
       // next talk with TCE's idea for it. Owner only: a client's key is refused, and the
       // week reads exactly as before.
-      const trendRead = await call('GET', '/hooks/trend-ideas');
       const trends = (trendRead.ok ? trendRead.data.trends : []) || [];
       if (trends.length) {
         lines.push('Trends he said yes to on the Trends page (bring a ready idea up early in the call):');
@@ -609,7 +656,7 @@ export function register(server, call, { reply, failure, shortId }) {
       if (workshop) {
         const [studio, builds, news, copy] = await Promise.all([
           call('GET', '/hooks/workshop'),
-          call('GET', '/editorial/topics?filter=builds&limit=60'),
+          call('GET', '/editorial/topics?filter=software&limit=15'),
           call('GET', '/editorial/topics?filter=news&limit=60'),
           call('GET', '/editorial/topics?filter=copy&limit=60'),
         ]);
@@ -641,11 +688,12 @@ export function register(server, call, { reply, failure, shortId }) {
           + 'A null list is unavailable; an empty list means there were no matching candidates.');
       }
       return reply(lines.join('\n'), {
+        ...(codePreview ? { code_review: codePreview.review } : {}),
         ...(workshop ? { workshop: workshopData } : {}),
         trend_ideas: trends,
         week: primary.map((t) => ({ candidate_id: t.candidate_id, title: t.title, rank: t.rank, script_state: t.script_state, packet_id: t.packet_id, filmed: Boolean(t.filmed) })),
         reserve: reserve.map((t) => ({ candidate_id: t.candidate_id, title: t.title, filmed: Boolean(t.filmed) })),
-        needs_decision: undecided.map((t) => ({ candidate_id: t.candidate_id, title: t.title, ...(t.lane ? { lane: t.lane, pillar: t.lane_label } : {}) })),
+        needs_decision: undecided.map((t) => ({ candidate_id: t.candidate_id, title: t.title, ...(!owner && t.lane ? { lane: t.lane, pillar: t.lane_label } : {}) })),
         attention: today.data?.attention,
       });
     },
@@ -1303,7 +1351,8 @@ export function register(server, call, { reply, failure, shortId }) {
 
   server.tool(
     'tce_find_ideas',
-    'Go and find NEW video topics in the background, when he asks for new topics or ideas. He can say '
+    'Start background research when the creator asks to generate new topics. To go over unapproved code ideas '
+      + 'already available, use tce_week with subject=code first. He can say '
       + 'HOW MANY (count, 1-10; 3 if he does not say) and WHAT TYPE: "news" (things happening in AI and '
       + 'tools, found on the web), "coaching" (from his own recent calls), "build" (from his own recent '
       + 'commits), or "any". A performer\'s workspace has its own types instead: "trend_reaction" (event '
@@ -1358,7 +1407,7 @@ export function register(server, call, { reply, failure, shortId }) {
       });
       if (!result.ok) return spokenError(result, 'start the research');
       const title = about || 'what you have been working on';
-      track({ kind: 'idea_research', title, run_id: result.data.run_id });
+      track({ kind: 'idea_research', idea_type: kind, title, run_id: result.data.run_id });
       const word = LANE_WORD[kind] || kind;
       const what = `${n} new ${kind === 'any' ? '' : `${word} `}topic${n === 1 ? '' : 's'}`;
       const where = kind === 'coaching' ? ` from your calls of the last ${back} days${cut}`
@@ -1446,7 +1495,14 @@ export function register(server, call, { reply, failure, shortId }) {
         job.script_tracked = true;
         track({ kind: 'script', title: res.title || job.title, candidate_id: res.candidate_id, replaces_version: null });
       }
-      return { state: 'done', said: d.said || 'is done', candidate_id: res.candidate_id ?? null };
+      if (job.kind === 'idea_research' && Array.isArray(res.ideas) && res.ideas.length) {
+        const ideas = res.ideas.filter((t) => t.candidate_id && t.title)
+          .map(({ candidate_id, title }) => ({ candidate_id, title }));
+        if (ideas.length) return { state: 'done', ideas, idea_type: res.kind,
+          said: (d.said || 'is done') + ' Open the first saved topic by id ' + shortId(ideas[0].candidate_id)
+            + ' and discuss it before moving on.' };
+      }
+      return { state: 'done', said: d.said || 'is done', candidate_id: res.candidate_id ?? null, idea_type: res.kind };
     }
     const r = await call('GET', `/editorial/research/${job.research_id}`);
     if (!r.ok) return { state: 'unknown', said: 'could not be checked' };
@@ -1460,25 +1516,34 @@ export function register(server, call, { reply, failure, shortId }) {
     'What happened to the scripts, openings and research started in this call, and to a new version '
       + 'of a video made from his notes (or going back from one). Finished ones come first, so you can '
       + 'tell him "the new script for X is ready". Set new_only to hear only what finished since you '
-      + 'last asked.',
+      + 'last asked. For one-by-one code review use idea_type=build to stay with that search.',
     {
       type: 'object',
-      properties: { new_only: { type: 'boolean', description: 'Only jobs that finished since the last check.' } },
+      properties: {
+        new_only: { type: 'boolean', description: 'Only jobs that finished since the last check.' },
+        idea_type: { type: 'string', enum: FIND_TYPES, description: 'Check only the requested idea research lane.' },
+      },
     },
-    async ({ new_only }) => {
+    async ({ new_only, idea_type }) => {
       if (!ledger.jobs.length) return reply('Nothing was started in this call.', { jobs: [] });
       const rows = [];
       for (const job of ledger.jobs) {
+        if (idea_type && (job.kind !== 'idea_research' || (job.idea_type && job.idea_type !== idea_type))) continue;
         const s = await jobState(job);
+        if (idea_type && (job.idea_type || s.idea_type) !== idea_type) continue;
         rows.push({ job, ...s });
       }
+      if (idea_type && !rows.length) return reply(`No matching ${idea_type} search is tracked in this call.`, { jobs: [] });
       const finished = rows.filter((r) => FINISHED.has(r.state));
       const running = rows.filter((r) => !FINISHED.has(r.state));
       const fresh = finished.filter((r) => !r.job.announced);
       const shown = new_only ? fresh : [...finished, ...running];
       fresh.forEach((r) => { r.job.announced = true; });
       if (fresh.length) save();
-      const jobs = rows.map((r) => ({ kind: r.job.kind, title: r.job.title, candidate_id: r.job.candidate_id, state: r.state }));
+      const jobs = rows.map((r) => ({
+        kind: r.job.kind, title: r.job.title, candidate_id: r.job.candidate_id, state: r.state,
+        ...(r.ideas ? { ideas: r.ideas } : {}),
+      }));
       if (!shown.length) return reply('Nothing new has finished yet.', { jobs });
       const lines = shown.map((r) => {
         const head = `${JOB_WORDS[r.job.kind]} for "${r.job.title}" ${r.said}`;

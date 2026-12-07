@@ -4277,7 +4277,7 @@ def test_week_workshop_reads_unsaved_formats_and_source_lanes():
         "responses": {
             "GET /editorial/today": {"ok": True, "data": {"week": {"primary_slots": 12}}},
             "GET /editorial/topics?filter=best": {"ok": True, "data": {"topics": []}},
-            "GET /editorial/topics?filter=builds": {"ok": True, "data": {"topics": [
+            "GET /editorial/topics?filter=software": {"ok": True, "data": {"topics": [
                 {"candidate_id": CID, "title": "Show the lesson access check", "big_idea": "Compare access before moving a student."},
                 {"candidate_id": CS, "title": "Parked", "decision": "discuss"},
             ]}},
@@ -4325,7 +4325,7 @@ def test_requested_week_is_numbered_unique_and_prefers_demonstrable_builds():
     result = run({"steps": [step("tce_week", workshop=True, mix={"build": 4, "copy": 4, "news": 4})], "responses": {
         "GET /editorial/today": {"ok": True, "data": {"week": {"primary_slots": 10}}},
         "GET /editorial/topics?filter=copy": {"ok": True, "data": {"topics": topics("copy", 4)}},
-        "GET /editorial/topics?filter=builds": {"ok": True, "data": {"topics": topics("generic-coaching", 6)}},
+        "GET /editorial/topics?filter=software": {"ok": True, "data": {"topics": topics("generic-coaching", 6)}},
         "GET /editorial/topics?filter=news": {"ok": True, "data": {"topics": topics("news", 2, news_kind="ai")}},
         "GET /hooks/workshop": {"ok": True, "data": {
             "build_demos": [{"moment_id": f"build-{i}", "product": f"Product {i}", "behavior": "Shows the changed screen."}
@@ -4340,3 +4340,76 @@ def test_requested_week_is_numbered_unique_and_prefers_demonstrable_builds():
     assert plan["ideas"][-1]["state"] == "proposed experiment"
     assert plan["missing"] == {"build": 0, "copy": 0, "news": 0}
     assert all(request["key"].startswith("GET ") for request in result["sent"])
+
+
+def test_owner_week_does_not_present_a_login_code_as_the_code_review_queue():
+    result = run({"steps": [step("tce_week"), step("tce_week", subject="code")], "responses": {
+        "GET /editorial/today": {"ok": True, "data": {"week": {"source_counts": {"builds": 2}}}},
+        "GET /editorial/topics?filter=best": {"ok": True, "data": {"total": 87, "topics": [
+            {"candidate_id": CS, "title": "Use an email code to recover your account", "lane_label": "Build"}]}},
+        "GET /editorial/topics?filter=software": {"ok": True, "data": {"filter": "software", "total": 2, "topics": [
+            {"candidate_id": CID, "title": "Point at a button on the live page",
+             "big_idea": "Mark the live button, then take the screenshot.",
+             "source_category_label": "From my builds", "solution_label": "Feature Pointer"},
+            {"candidate_id": "22222222-2222-3333-4444-555555555555", "title": "Find a page you visited yesterday",
+             "source_category_label": "From my builds"}]}},
+    }})
+    default, focused = [json.loads(item)["data"] for item in result["seen"]]
+    assert default["code_review"]["topics"][0]["candidate_id"] == CID
+    assert "Point at a button" in result["texts"][0]
+    assert focused["code_review"]["topics"][0]["candidate_id"] == CID
+    assert focused["code_review"]["saved_total"] == 2
+    assert "email code" not in result["seen"][1]
+    assert "Mark the live button" in result["texts"][1]
+    assert "From my builds" in result["texts"][1]
+    assert "one at a time" in result["texts"][1].lower()
+    assert all(request["key"].startswith("GET ") for request in result["sent"])
+
+
+@pytest.mark.parametrize(("stock", "saved_total"), [
+    ({"ok": True, "data": {"filter": "software", "topics": [], "total": 0}}, 0),
+    ({"ok": False, "status": 503}, None),
+])
+def test_code_review_offers_an_actual_demo_without_making_it_a_saved_candidate(stock, saved_total):
+    result = run({"steps": [step("tce_week", subject="code")], "responses": {
+        "GET /editorial/topics?filter=software": stock,
+        "GET /hooks/workshop": {"ok": True, "data": {"build_demos": [
+            {"moment_id": CS, "product": "Feature Pointer", "behavior": "Marks the live button before taking a screenshot.",
+             "public_url": "https://example.com/feature-pointer"}]}},
+    }})
+    review = json.loads(result["seen"][0])["data"]["code_review"]
+    assert review["saved_total"] == saved_total and not review["topics"]
+    assert review["proposals"][0]["moment_id"] == CS
+    assert "candidate_id" not in review["proposals"][0]
+    assert "proposed demo" in result["texts"][0].lower()
+    assert "Marks the live button" in result["texts"][0]
+    assert ("unavailable" in result["texts"][0].lower()) == (saved_total is None)
+    assert all(request["key"].startswith("GET ") for request in result["sent"])
+
+
+def test_done_build_research_keeps_candidate_ids_for_one_by_one_feedback():
+    result = run({"steps": [step("tce_find_ideas", count=2, type="build"), step("tce_jobs")], "responses": {
+        "POST /editorial/idea-research": {"ok": True, "status": 202, "data": {"run_id": RUN}},
+        f"GET /editorial/idea-runs/{RUN}": {"ok": True, "data": {"state": "done", "said": "Two topics are saved.",
+            "result": {"kind": "build", "ideas": [
+                {"candidate_id": CID, "title": "Mark the button before taking the screenshot"},
+                {"candidate_id": CS, "title": "Test the change before routing live calls"}]}}},
+    }})
+    job = json.loads(result["seen"][1])["data"]["jobs"][0]
+    assert job["ideas"][0]["candidate_id"] == CID and job["ideas"][1]["candidate_id"] == CS
+    assert "Open the first saved topic" in result["texts"][1]
+
+
+def test_while_reviewing_code_a_news_job_does_not_interrupt_or_consume_the_next_build():
+    news_run = "22222222-3333-4444-5555-666666666666"
+    result = run({"steps": [step("tce_find_ideas", type="news"), step("tce_find_ideas", type="build"),
+                            step("tce_jobs", idea_type="build"), step("tce_jobs", new_only=True)], "responses": {
+        "POST /editorial/idea-research": [{"ok": True, "data": {"run_id": news_run}},
+                                          {"ok": True, "data": {"run_id": RUN}}],
+        f"GET /editorial/idea-runs/{RUN}": {"ok": True, "data": {"state": "done",
+            "said": "Found a build.", "result": {"kind": "build", "ideas": [{"candidate_id": CID, "title": "The live page pointer"}]}}},
+        f"GET /editorial/idea-runs/{news_run}": {"ok": True, "data": {"state": "done",
+            "said": "Found news.", "result": {"kind": "news", "ideas": [{"candidate_id": CS, "title": "A news launch"}]}}},
+    }})
+    assert "Found a build" in result["texts"][2] and "Found news" not in result["texts"][2]
+    assert "Found news" in result["texts"][3] and "Found a build" not in result["texts"][3]
