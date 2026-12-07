@@ -3218,7 +3218,8 @@
              + [["pill", "Pill"], ["creatorz", "Creatorz"]].map(function (s) {
                  var on = action.current === s[0];
                  // Review, 11-Nov: after the pictures changed, Creatorz reads as an action, not a pressed toggle.
-                 var again = on && s[0] === "creatorz" && action.stale;
+                 // 7-Dec: or Creatorz was chosen but could not be made, so this edit is Pill.
+                 var again = s[0] === "creatorz" && ((on && action.stale) || (!on && action.missed));
                  if (again) {
                    return '<button class="btn primary" type="button" data-style-pick="' + esc(item.upload_id)
                         + '" data-style="creatorz">Creatorz again</button>';
@@ -3226,6 +3227,9 @@
                  return '<button class="btn' + (on ? " primary" : " quiet") + '" type="button" aria-pressed="' + on + '"'
                       + (on ? "" : ' data-style-pick="' + esc(item.upload_id) + '" data-style="' + s[0] + '"') + ">" + s[1] + "</button>";
                }).join("") + "</div>";
+        if (action.missed && action.current !== "creatorz") {
+          buf += '<p class="style-pick-note">This edit is Pill: Creatorz could not be made (' + esc(action.missed) + ").</p>";
+        }
         // Keep the current selection still. Only the paid path needs a cost confirmation.
         if (action.backdrop && (action.current === "creatorz" || action.backdrop.local)) {
           buf += '<div class="style-pick" role="group" aria-label="Backgrounds"><span class="style-pick-label">Backgrounds</span>'
