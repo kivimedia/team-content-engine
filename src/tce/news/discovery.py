@@ -35,8 +35,8 @@ from tce.news.appraise import (
     validate_appraisal,
     OWNER_PROMPT_VERSION,
 )
-from tce.news.feeds import fetch_feed, is_blocked_host, record_items, sha256_of
-from tce.news.matcher import match_item
+from tce.news.feeds import ensure_owner_builder_feeds, fetch_feed, is_blocked_host, record_items, sha256_of
+from tce.news.matcher import business_capability, match_item
 from tce.news.record import NEWS_SOURCE_KIND, record_appraisal
 
 # Something older than this is not news, however it arrived.
@@ -272,6 +272,7 @@ async def discover(
     counts["expiry"] = await expire_sweep(session, ws, now=now)
     counts["refresh"] = await refresh_live(session, ws, fetch_text=fetch_text, now=now)
 
+    await ensure_owner_builder_feeds(session, ws)
     feeds = (
         await session.execute(
             select(NewsFeed).where(NewsFeed.workspace_id == ws, NewsFeed.enabled.is_(True))
@@ -354,6 +355,11 @@ async def match_pending(
             "source": [item.title, item.summary, item.source_version],
             "editor_retry": _meta(item).get("retry_nonce") if owner else None,
         })
+        if owner:
+            # Reconsider fresh misses once when a newly supported builder task
+            # matches. Unrelated history retains its original fingerprint.
+            if business_capability(item.title, item.summary) in _BUILDER_EVIDENCE_TERMS:
+                signature = _fingerprint({"previous": signature, "builder_workflow": 1})
         if owner and prefilter.get("fingerprint") == signature:
             # Only a temporary fetch failure has a time-based retry. A corrected
             # anchor or policy reopens deterministic matching once.
@@ -463,9 +469,15 @@ _CAPABILITY_PROBLEMS = {
 }
 
 
-async def _standing_problem_context(session: Any, ws: uuid.UUID, item: NewsItem) -> list[Any]:
-    from tce.news.matcher import business_capability
+# Look for evidence of this kind of work. An announced tool or connector does
+# not imply the owner has used it.
+_BUILDER_EVIDENCE_TERMS = {
+    "AI usage by model": ("token usage", "token accounting", "per-model", "model costs"),
+    "coding agent connectors": ("mcp server", "mcp connector", "copilot connector"),
+}
 
+
+async def _standing_problem_context(session: Any, ws: uuid.UUID, item: NewsItem) -> list[Any]:
     capability = business_capability(
         item.title, " ".join((item.summary or "", (item.extract_private or "")[:8000])),
     )
@@ -541,6 +553,14 @@ async def _anchor_moments(
             if owner else ("vendor", "model_id", "capability")
         ) and a.normalized_term
     ]
+
+    if owner:
+        capability = business_capability(item.title, item.summary)
+        named.extend(_BUILDER_EVIDENCE_TERMS.get(capability or "", ()))
+        if re.fullmatch(r"Codex CLI [\d.]+", item.title):
+            named.append("codex")
+        elif re.fullmatch(r"Visual Studio Code [\d.]+", item.title):
+            named.extend(("visual studio code", "vs code", "vscode"))
 
     recent: list[dict[str, Any]] = []
     demonstrated_after = False

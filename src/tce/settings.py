@@ -124,6 +124,9 @@ class Settings(BaseSettings):
     service_key: str = ""  # Shared secret for km-worker -> TCE calls
 
     # Repo-based content (Start From Repo feature)
+    # Unconfigured portfolio workers use metadata-only proof for private repositories.
+    github_metadata_only_repo_ids: str | None = None
+    portfolio_enabled: bool = True  # also read by the installed cron wrapper
     github_pat: str = ""  # Personal access token for private repos + higher rate limits
     repo_cache_dir: str = str(_TMPDIR / "tce-repo-cache")
     repo_brief_ttl_hours: int = 6  # How long a cached RepoBrief survives before re-fetch

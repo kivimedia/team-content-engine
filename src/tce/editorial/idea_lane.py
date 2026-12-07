@@ -19,7 +19,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import load_only
 
 from tce.db.workspace_filter import workspace_language
 from tce.editorial import status as job_status
@@ -37,6 +38,7 @@ SEED_DAYS = 21
 # T-27536 (Ziv, 5-Dec): "I need it to be 180 days." The furthest a hunt in his calls or
 # commits looks back. Past it the spoken result says so; it never trims quietly.
 MAX_DAYS = 180
+BUILD_MAX_DAYS = 300
 # How many of his calls or commit groups one hunt reads. He logs about 70 commit
 # groups a day, so these are spread across the whole window he asked for, never
 # just the newest (which was about one day of commits).
@@ -434,7 +436,7 @@ async def run_idea_research(
     if kind in LANE_KINDS and kind not in kinds_for(ws):
         kind = "any"
     # 27-Sep: "five ideas from the last two weeks of Fathom" - his window, not ours.
-    days, cut = _window(days)
+    days, cut = _window(days, kind)
     try:
         if kind in KIND_SOURCES:
             await _run_from_his_work(sm, ws, run_id, topic=topic, count=count, kind=kind, days=days,
@@ -453,12 +455,13 @@ async def run_idea_research(
         )
 
 
-def _window(days: Any) -> tuple[int, str]:
-    """His window in days, at most MAX_DAYS, and the words saying so when it was cut."""
+def _window(days: Any, kind: str) -> tuple[int, str]:
+    """Bound the search by its source and disclose when the request was clipped."""
+    limit = BUILD_MAX_DAYS if kind == "build" else MAX_DAYS
     asked = max(1, int(days or SEED_DAYS))
-    if asked <= MAX_DAYS:
+    if asked <= limit:
         return asked, ""
-    return MAX_DAYS, f" ({MAX_DAYS} days is the furthest it looks back, so not the {asked} you asked for)"
+    return limit, f" ({limit} days is the furthest it looks back, so not the {asked} you asked for)"
 
 
 def _when():
@@ -491,6 +494,63 @@ def _spread(rows: list[tuple[uuid.UUID, datetime]], cap: int, since: datetime,
     return [rows[i][0] for i in sorted(picked)]
 
 
+async def _build_sample(
+    db, ws: uuid.UUID, topic: str | None, since: datetime, until: datetime
+) -> tuple[list[uuid.UUID], int, int]:
+    """Sample current, usable commit groups across projects and the requested dates."""
+    from tce.editorial.selector import source_is_excluded
+
+    when = _when()
+    moment = select(EvidenceMoment.id).where(
+        EvidenceMoment.workspace_id == ws,
+        EvidenceMoment.source_id == EvidenceSource.id,
+        EvidenceMoment.status == "active",
+        or_(
+            EvidenceMoment.source_version_hash == EvidenceSource.version_hash,
+            EvidenceMoment.source_version_hash == "",
+            EvidenceMoment.source_version_hash.is_(None),
+        ),
+    )
+    if topic:
+        term = _clean(topic, 80)
+        moment = moment.where(or_(
+            EvidenceSource.title.icontains(term, autoescape=True),
+            EvidenceSource.meta["repo"].as_string().icontains(term, autoescape=True),
+            EvidenceMoment.lesson_summary.icontains(term, autoescape=True),
+        ))
+    query = (
+        select(EvidenceSource, when)
+        .options(load_only(EvidenceSource.meta, EvidenceSource.fetch_status, EvidenceSource.external_id))
+        .where(EvidenceSource.workspace_id == ws, EvidenceSource.source_kind == "github_commit_group",
+               when.between(since, until), moment.exists())
+        .order_by(when.desc(), EvidenceSource.id)
+    )
+    by_repo: dict[str, list[tuple[uuid.UUID, datetime]]] = {}
+    for source, date in (await db.execute(query)).all():
+        if source_is_excluded(source):
+            continue
+        repo = (source.meta or {}).get("repo")
+        if not repo and "@" in source.external_id:
+            repo = source.external_id.partition("@")[0]
+        by_repo.setdefault(str(repo or "").casefold(), []).append((source.id, date))
+
+    # Allocate one slot per repository before giving any a second. If there are more
+    # projects than slots, spread their latest activity across the requested dates.
+    heads = [rows[0] for rows in by_repo.values()]
+    heads_in_sample = set(_spread(heads, MAX_SOURCES_READ, since, until))
+    projects = [repo for repo, rows in by_repo.items() if rows[0][0] in heads_in_sample]
+    slots = dict.fromkeys(projects, 0)
+    free = MAX_SOURCES_READ
+    while free and any(slots[repo] < len(by_repo[repo]) for repo in projects):
+        for repo in projects:
+            if free and slots[repo] < len(by_repo[repo]):
+                slots[repo] += 1
+                free -= 1
+    ids = [ident for repo in projects
+           for ident in _spread(by_repo[repo], slots[repo], since, until)]
+    return ids, sum(map(len, by_repo.values())), sum(bool(repo) for repo in projects)
+
+
 async def _run_from_his_work(
     sm: Any, ws: uuid.UUID, run_id: uuid.UUID, *, topic: str | None, count: int, kind: str,
     days: int = SEED_DAYS, cut: str = "",
@@ -506,8 +566,11 @@ async def _run_from_his_work(
     job_status.update(ws, KIND_RESEARCH, key, current_activity=(
         f"Reading your {where}" if evergreen else f"Reading your recent {where}"))
     total = 0
+    repositories = 0
     async with open_session(sm) as db:
-        if evergreen:
+        if kind == "build":
+            source_ids, total, repositories = await _build_sample(db, ws, topic, since, _now())
+        elif evergreen:
             # Clips and seeds are evergreen: a curated clip does not age out.
             q = select(EvidenceSource.id).where(
                 EvidenceSource.workspace_id == ws,
@@ -534,7 +597,8 @@ async def _run_from_his_work(
     if not source_ids:
         job_status.update(
             ws, KIND_RESEARCH, key, state="done", finished_at=_now().isoformat(),
-            said=f"found no {where} of yours"
+            said=("found no commit groups with current, usable evidence" if kind == "build"
+                  else f"found no {where} of yours")
             + ("" if evergreen else f" from the last {days} days{cut}")
             + (f" about {topic}" if topic else "") + ". Nothing on your list changed.",
             result={"ideas": [], "kind": kind},
@@ -561,6 +625,8 @@ async def _run_from_his_work(
                   "spread across the whole time")
     else:
         looked = f"read {len(source_ids)} of your {where} from the last {days} days{cut}"
+    if kind == "build" and repositories:
+        looked += f" across {repositories} {'repository' if repositories == 1 else 'repositories'}"
     if ideas:
         said = f"{looked}. {_topics_word(len(ideas), kind).capitalize()} on your list: " + "; ".join(
             f'"{c["title"]}"' for c in ideas) + "."
@@ -568,7 +634,8 @@ async def _run_from_his_work(
         why = _rejection_said(result.rejected[0]) if result.rejected else ""
         said = f"{looked}. Nothing new passed the checks; the rest is already on your list. {why}".strip()
     job_status.update(ws, KIND_RESEARCH, key, state="done", finished_at=_now().isoformat(),
-                      said=said, result={"ideas": ideas, "kind": kind, "sources": len(source_ids)})
+                      said=said, result={"ideas": ideas, "kind": kind, "sources": len(source_ids),
+                                        **({"repositories_sampled": repositories} if kind == "build" else {})})
     await _tell_his_phone(sm, ws, run_id, ideas, kind)
 
 
@@ -818,12 +885,20 @@ async def rehearse_idea_research(
     """
     key = str(run_id)
     count = max(1, min(MAX_IDEAS_ASKED, int(count or MAX_RESEARCH_IDEAS)))
-    days, cut = _window(days)
+    days, cut = _window(days, kind)
     job_status.start(ws, KIND_RESEARCH, key, "Rehearsal: reading where a hunt would start",
                      topic=topic, count=count, type=kind, rehearsal=True)
     result: dict[str, Any] = {"ideas": [], "kind": kind, "rehearsal": True}
     try:
-        if kind in KIND_SOURCES:
+        if kind == "build":
+            until = _now()
+            async with open_session(sm) as db:
+                source_ids, total, repositories = await _build_sample(
+                    db, ws, topic, until - timedelta(days=days), until)
+            result.update(sources=total, repositories_sampled=repositories)
+            would = (f"would read {len(source_ids)} of your {total} usable commit groups "
+                     f"from the last {days} days{cut}")
+        elif kind in KIND_SOURCES:
             where = KIND_WHERE[kind]
             evergreen = kind in EVERGREEN_KINDS
             async with open_session(sm) as db:

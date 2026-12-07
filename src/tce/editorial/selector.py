@@ -21,6 +21,8 @@ persisted as `status=rejected, origin=selector_rejected` rows for later sampling
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 import asyncio
 import hashlib
 import json
@@ -75,6 +77,7 @@ SHARD_SIZE = 40
 # Keep provider pressure bounded while still processing every shard.
 MAX_IN_FLIGHT_SHARDS = 3
 RESERVE_POOL_LIMIT = 30
+OWNER_HISTORICAL_BUILD_SLOTS = 8
 EXCERPT_CHARS = 600
 
 EXCLUDED_FETCH_STATUSES = ("excluded", "failed", "unavailable")
@@ -112,28 +115,23 @@ _OUTCOME_LANGUAGE = re.compile(
     re.IGNORECASE,
 )
 
-SYSTEM_PROMPT = """\
-You are the editorial selector for Ziv Raviv's coaching content. You act like an editor \
+_SYSTEM_TEMPLATE = """\
+You are the editorial selector for {editorial_scope}. You act like an editor \
 who was in the room: you pick the few ideas from real evidence (his calls and his team's \
 work) that are worth him saying on camera this week.
 
-Apply the strategy you are given. In short: audience is coaches first, event-industry \
-small business owners second. The offer is Super Coaching (coaching plus AI integration \
-inside the client's business). No call to action: an idea never asks the viewer for \
+{audience_brief} No call to action: an idea never asks the viewer for \
 anything (no strategy session, no booking, no comment, DM or follow asks). His post rules, \
 given with the strategy, win over any call to action the strategy mentions. Never \
 prices, never a giveaway.
 
 Every candidate must pass ALL four gates, each with a one-sentence reason:
-- small_service_business: applies to a small owner-led service business
-- coach_or_event_owner_relevance: a coach or event-business owner would use it in \
-day-to-day work
+{audience_gates}
 - concrete_supported_substance: the cited moments actually support the lesson as stated
 - connects_to_ziv_work: it grows out of Ziv's coaching or his team's delivery
 
 Rules:
-- One lesson per candidate. The idea is the decision or lesson, not the product release.
-- Keep coaching lessons that do not mention AI. Do not turn ideas into AI news commentary.
+{pitch_rules}
 - Cite only moment ids from the pool. Never invent ids.
 - Claims discipline: built, tested, deployed, used and measured are different. Never state \
 an outcome (saved, grew, increased, percentages, more clients) unless a cited moment has \
@@ -162,6 +160,51 @@ a verification_note naming what must be checked before recording.
 reader do something with it), support_strength (how directly the evidence supports it).
 
 Return only JSON matching the schema."""
+
+
+SYSTEM_PROMPT = _SYSTEM_TEMPLATE.format(
+    editorial_scope="Ziv Raviv's coaching content",
+    audience_brief=(
+        "Apply the strategy you are given. In short: audience is coaches first, event-industry "
+        "small business owners second. The offer is Super Coaching (coaching plus AI integration "
+        "inside the client's business)."
+    ),
+    audience_gates=(
+        "- small_service_business: applies to a small owner-led service business\n"
+        "- coach_or_event_owner_relevance: a coach or event-business owner would use it in "
+        "day-to-day work"
+    ),
+    pitch_rules=(
+        "- One lesson per candidate. The idea is the decision or lesson, not the product release.\n"
+        "- Keep coaching lessons that do not mention AI. Do not turn ideas into AI news commentary."
+    ),
+)
+OWNER_SYSTEM_PROMPT = _SYSTEM_TEMPLATE.format(
+    editorial_scope="Ziv Raviv's recording week",
+    audience_brief=(
+        "Ziv records coaching, software he has built, AI news, and copy decisions. His "
+        "audiences include coaches, event owners, AI builders and small-business operators. "
+        "His own businesses and software are sources of demonstrable examples."
+    ),
+    audience_gates=(
+        "- small_service_business: a small business can apply the idea, including through "
+        "the person building or running its software.\n"
+        "- coach_or_event_owner_relevance: name a concrete decision or job for one of Ziv's "
+        "audiences. Use audience builders_operators for AI builders or small-business operators "
+        "when the practical workflow matters to them."
+    ),
+    pitch_rules=(
+        "- For a build, try an on-screen demonstration first. What triggers the software, what "
+        "does it do, and what can the viewer see? Lead the title and lesson with the actual "
+        "capability. A product demonstration can be the whole video. Use a verified public "
+        "name when supplied and central. Reject routine changes without a useful, supported "
+        "demonstration.\n"
+        "- For a sourced AI release, identify what changed and a test the viewer could run. "
+        "For copy, use an evidenced wording decision, its reader and the promise it makes. "
+        "Keep useful coaching ideas. Apply the same citation and claim gates to every idea."
+    ),
+)
+OWNER_AUDIENCE = "builders_operators"
 
 _GATE_SCHEMA = {
     "type": "object",
@@ -220,6 +263,15 @@ OUTPUT_SCHEMA: dict[str, Any] = {
     },
     "required": ["candidates", "rejections"],
 }
+OWNER_OUTPUT_SCHEMA = deepcopy(OUTPUT_SCHEMA)
+_owner_candidate_fields = OWNER_OUTPUT_SCHEMA["properties"]["candidates"]["items"]["properties"]
+_owner_candidate_fields["audience"]["enum"].append(OWNER_AUDIENCE)
+_owner_candidate_fields["copywriting_lesson"] = {
+    "type": "boolean",
+    "description": "True when the cited evidence supports a decision about what to write for a reader, offer or message.",
+}
+OWNER_OUTPUT_SCHEMA["properties"]["candidates"]["items"]["required"].append("copywriting_lesson")
+
 
 
 @dataclass
@@ -330,6 +382,28 @@ def _pick_reserve(reserve: list[PoolMoment], limit: int) -> list[PoolMoment]:
                 picked.append(q[depth])
         depth += 1
     return picked
+
+
+def _owner_weekly_reserve(reserve: list[PoolMoment], week: datetime) -> list[PoolMoment]:
+    """Rotate a few historical projects into the existing reserve each week."""
+    projects: dict[str, list[PoolMoment]] = {}
+    for pm in reserve:
+        if pm.source.source_kind == "github_commit_group":
+            repo = (pm.source.meta or {}).get("repo")
+            if repo:
+                projects.setdefault(repo.casefold(), []).append(pm)
+
+    keys = sorted(projects)
+    picked = []
+    week_number = week.toordinal() // 7
+    for i in range(min(OWNER_HISTORICAL_BUILD_SLOTS, len(keys), RESERVE_POOL_LIMIT)):
+        repo = keys[(week_number * OWNER_HISTORICAL_BUILD_SLOTS + i) % len(keys)]
+        moments = sorted(projects[repo], key=_pm_sort_key)
+        picked.append(moments[week_number % len(moments)])
+
+    chosen = {pm.id for pm in picked}
+    rest = [pm for pm in reserve if pm.id not in chosen]
+    return picked + _pick_reserve(rest, RESERVE_POOL_LIMIT - len(picked))
 
 
 def lane_reserve_used_since(label_start: datetime, profile: lane_profile.LaneProfile) -> datetime:
@@ -484,7 +558,12 @@ async def collect_pool(
         for pm in news_moments:
             pm.editorial_notes = notes.get(_coerce_news_id(pm.moment.news_ref), [])
     week.sort(key=_pm_sort_key)
-    picked = [] if source_ids else _pick_reserve(reserve, RESERVE_POOL_LIMIT)
+    if source_ids:
+        picked = []
+    elif profile is None and news_rules.owner_policy(workspace_id):
+        picked = _owner_weekly_reserve(reserve, label_start)
+    else:
+        picked = _pick_reserve(reserve, RESERVE_POOL_LIMIT)
     picked = picked + lane_seeds
     return PoolPlan(
         moments=week + picked,
@@ -709,6 +788,16 @@ def build_selection_prompt(
         "the whole week."
     )
     lanes_block = [profile.lanes_prompt(max_candidates)] if profile is not None else []
+    if profile is None and pool and news_rules.owner_policy(getattr(pool[0].source, "workspace_id", None)):
+        if max_candidates > MAX_CANDIDATES_CAP:
+            target_line = f"The recording plan calls for up to {max_candidates} distinct ideas across the whole week."
+        lanes_block.append(
+            "For Ziv's build pitches, name the job someone can now do and the proof he can show "
+            "on screen. Use a verified public product name when supplied. For a copy lesson, "
+            "use a real wording decision from the evidence and explain the promise it makes to "
+            "the reader. For news, identify the named feature and propose a concrete test. "
+            "Separate observed results from a demo he could try. Prefer distinct examples."
+        )
     context_block: list[str] = []
     if context:
         # Only the news shard has context. These are the call, commit and
@@ -841,7 +930,7 @@ def _reject(
         "lesson": str(raw.get("lesson") or ""),
         "public_angle": str(raw.get("public_angle") or ""),
         "audience": raw.get("audience")
-        if raw.get("audience") in ("coaches", "event_owners", "both")
+        if raw.get("audience") in ("coaches", "event_owners", "both", OWNER_AUDIENCE)
         else "both",
         "gates": raw.get("gates") if isinstance(raw.get("gates"), dict) else {},
         # Present only on candidates that already passed every gate. They are what
@@ -1113,6 +1202,8 @@ def enforce_candidates(
     evidence is cited, one lane per idea, no invented memory, no method)."""
     gate_names = profile.gate_names if profile is not None else REJECTION_GATES
     audiences = profile.audiences if profile is not None else ("coaches", "event_owners", "both")
+    if profile is None and pool and news_rules.owner_policy(pool[0].source.workspace_id):
+        audiences = (*audiences, OWNER_AUDIENCE)
     by_id = {pm.id: pm for pm in pool}
     accepted: list[dict[str, Any]] = []
     rejected: list[dict[str, Any]] = []
@@ -1322,6 +1413,8 @@ def enforce_candidates(
                 "rank_score": round(rank_score, 4),
                 "citations_private": [_citation(pm) for pm in cited],
             }
+        if cited and news_rules.owner_policy(cited[0].source.workspace_id) and isinstance(raw.get("copywriting_lesson"), bool):
+            out["gates"]["_copywriting_lesson"] = raw["copywriting_lesson"]
         if cited and news_rules.owner_policy(cited[0].source.workspace_id) and primary_kind:
             out["gates"]["_primary_source_kind"] = primary_kind
             if primary_id:
@@ -1496,7 +1589,13 @@ Return only JSON matching the schema."""
 RANK_LANES_PROMPT_VERSION = "editorial_rank.v1.lanes"
 
 
-def rank_system_for(profile: Any = None) -> str:
+def rank_system_for(profile: Any = None, *, owner: bool = False) -> str:
+    if profile is None and owner:
+        return RANK_SYSTEM_PROMPT.replace("coaching content", "recording week", 1) + (
+            "\nFor Ziv's AI builders and small-business operators, compare the workflow the "
+            "viewer would see. Different demonstrations can teach the same broad lesson. "
+            "Keep distinct, evidence-backed jobs; collapse repeats of the same demonstration."
+        )
     if profile is None:
         return RANK_SYSTEM_PROMPT
     from tce.editorial.persona import swap
@@ -1837,7 +1936,7 @@ async def _global_rank(
                     ),
                 }
             ],
-            system=rank_system_for(lane_profile.profile_for(ws)),
+            system=rank_system_for(lane_profile.profile_for(ws), owner=news_rules.owner_policy(ws)),
             output_schema=RANK_OUTPUT_SCHEMA,
             # Every finalist remains explicit; reduction rounds can be added if measured
             # prompt size approaches the provider context window.
@@ -2182,12 +2281,17 @@ async def select_candidates(
     # path below is then exactly what it was.
     profile = lane_profile.profile_for(ws)
     cap = profile.max_candidates if profile is not None else MAX_CANDIDATES_CAP
+    if profile is None and not source_ids and news_rules.owner_policy(ws):
+        cap = lineup.MAX_VIDEOS_PER_WEEK
     max_candidates = max(0, min(int(max_candidates), cap))
-    system_prompt = profile.system_prompt if profile is not None else SYSTEM_PROMPT
+    owner_editorial = profile is None and news_rules.owner_policy(ws)
+    system_prompt = OWNER_SYSTEM_PROMPT if owner_editorial else SYSTEM_PROMPT
+    if profile is not None:
+        system_prompt = profile.system_prompt
     output_schema = (
         lane_profile.output_schema_for(OUTPUT_SCHEMA, profile)
         if profile is not None
-        else OUTPUT_SCHEMA
+        else (OWNER_OUTPUT_SCHEMA if owner_editorial else OUTPUT_SCHEMA)
     )
     gate_names = profile.gate_names if profile is not None else REJECTION_GATES
     run_id = selection_run_id or uuid.uuid4()
@@ -2225,7 +2329,9 @@ async def select_candidates(
                 "included": plan.reserve_included,
                 "omitted": plan.reserve_eligible - plan.reserve_included,
                 "policy": f"evergreen reserve: at most {RESERVE_POOL_LIMIT} unused earlier "
-                "moments, newest first, round robin across sources",
+                "moments, newest first, round robin across sources"
+                + (f", with up to {OWNER_HISTORICAL_BUILD_SLOTS} historical projects rotated weekly"
+                   if not source_ids and profile is None and news_rules.owner_policy(ws) else ""),
             },
             "shards": [],
             "considered": 0,
