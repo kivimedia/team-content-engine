@@ -196,12 +196,15 @@ def render_commit_group(payload: dict[str, Any], *, max_chars: int = GROUP_PROMP
                          "It describes the product as of this commit and does not prove a change in this commit.")
         for proof in overview.get("reviewed_files") or []:
             lines.append(f"File at {overview['head_sha']} ({proof['path']}):\n{proof['text']}")
+        for proof in overview.get("implementation_files") or []:
+            lines.append(f"Implementation present at HEAD {overview['head_sha']} ({proof['path']}). "
+                         f"It was sampled from the tree and may predate this change.\n{proof['text']}")
         if readme.get("text"):
             lines.append(f"README at {overview['head_sha']} ({readme['path']}):\n{readme['text']}")
         if overview.get("more_changed_files"):
             lines.append("Additional changed files are outside this portfolio sample.")
 
-    used = len(lines[0])
+    used = sum(len(line) + 1 for line in lines)
     patches_dropped = 0
     for c in payload.get("commits", []):
         head = [f"\n## Commit {c['sha']} at {c.get('committed_at')}"]
@@ -371,7 +374,8 @@ def validate_commit_moment(
             overview = payload.get("portfolio") or {}
             readme = overview.get("readme") or {}
             if overview.get("head_sha") == commit["sha"]:
-                files = [readme, *(overview.get("reviewed_files") or [])]
+                files = [readme, *(overview.get("reviewed_files") or []),
+                         *(overview.get("implementation_files") or [])]
                 file = next((f for f in files if f.get("path") == path and f.get("text")), None)
         if file is None:
             return None, "code ref path is not in that commit"
