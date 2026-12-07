@@ -499,6 +499,14 @@ body.overlay-mode .size-value { color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0
   body.layout-flipped .studio-view > .session-strip { order: 5; }
   body.layout-flipped .studio-view { grid-template-rows: minmax(150px, 40%) auto auto minmax(0, 1fr) auto; }
   body.layout-flipped .studio-view.is-recording .controls { bottom: auto; top: calc(45% - 60px); }
+  /* 7-Dec (James, phone): swapped AND words over the video. There is no seam over the
+     video: the words own the top, so the seam rules above put Finish, Pause and Stop
+     in the middle of the words and over A+, A- and the speed buttons. Over the video
+     the take buttons keep the foot of the screen, where Record was, swapped or not.
+     html raises it over the stacked phone rule (bottom: calc(55% + 12px)). */
+  html body.layout-flipped.overlay-mode .studio-view.is-recording .controls {
+    top: auto; bottom: calc(12px + env(safe-area-inset-bottom)); border-bottom: 0;
+  }
 }
 
 /* Background darkness behind the words (the moon and sun buttons). */
