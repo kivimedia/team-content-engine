@@ -151,3 +151,51 @@ def test_one_record_button_bottom_right_in_every_layout(studio, tmp_path, direct
             first = False
         context.close()
         browser.close()
+
+
+# Every drawn take button that overlaps an element: the words box or the A+/A- rail.
+COVERS_JS = """([ids, selector]) => {
+  const t = document.querySelector(selector).getBoundingClientRect();
+  return ids.map((id) => {
+    const el = document.getElementById(id);
+    const r = el.getBoundingClientRect();
+    if (getComputedStyle(el).display === 'none' || !r.width || !r.height) return null;
+    const apart = r.right <= t.left || r.left >= t.right || r.bottom <= t.top || r.top >= t.bottom;
+    return apart ? null : {id, top: Math.round(r.top), bottom: Math.round(r.bottom),
+                           over: selector, its_top: Math.round(t.top), its_bottom: Math.round(t.bottom)};
+  }).filter(Boolean);
+}"""
+
+
+def test_swapped_and_over_video_together_keep_the_buttons_off_the_words(studio, tmp_path):  # noqa: F811
+    """7-Dec (James, phone): swapped AND words over the video both on, a take paused.
+    Finish, Resume and Stop stood in the middle of the words and over A+, A- and the
+    speed buttons. The swapped rule lifts them to the seam of a split screen; over the
+    video there is no seam, the words own the top, so they belong at the foot."""
+    from playwright.sync_api import sync_playwright
+
+    shots = _shots(tmp_path)
+    with sync_playwright() as pw:
+        browser, context, page = _studio_page(pw, studio["base"], LANDSCAPE_CAMERA)
+        page.click("#flipLayoutButton")
+        page.click("#overlayButton")
+        assert page.evaluate(
+            "() => ['layout-flipped', 'overlay-mode'].every((c) => document.body.classList.contains(c))"
+        )
+        label = "swapped + over-video"
+        _check_idle(page, label)
+        _record(page, 2)
+        for state in ("recording", "paused"):
+            if state == "paused":
+                page.click("#pauseButton")
+                page.wait_for_function("() => document.getElementById('pauseButton').textContent.trim() === 'Resume'")
+            _check_live(page, f"{label} {state}")
+            page.screenshot(path=str(shots / f"swapped-over-video-{state}.png"))
+            for selector in ("#reader", ".size-rail"):
+                covered = page.evaluate(COVERS_JS, [IDS, selector])
+                assert not covered, f"{label} {state}: a take button covers {selector}: {covered}"
+        page.click("#pauseButton")
+        _stop(page)
+        _check_between(page, label)
+        context.close()
+        browser.close()
