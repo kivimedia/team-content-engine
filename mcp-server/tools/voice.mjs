@@ -482,7 +482,7 @@ export function register(server, call, { reply, failure, shortId }) {
       + 'pillar and how many wait in each pillar), and the trends he said yes to with TCE\'s idea for each. '
       + 'Read-only. Start here when he says "the week"; '
       + 'a change to one of them takes the id listed here. For weekly planning or brainstorming '
-      + 'openings and trends, set workshop=true to see build/news pitches, visual formats and dated observations.',
+      + 'openings and trends, set workshop=true to see build, copywriting and news pitches, visual formats and dated observations.',
     { type: 'object', properties: { workshop: { type: 'boolean', description: 'Discuss ideas, hooks, trends or the weekly mix.' } } },
     async ({ workshop = false } = {}) => {
       const today = await call('GET', '/editorial/today');
@@ -554,24 +554,28 @@ export function register(server, call, { reply, failure, shortId }) {
       }
       let workshopData;
       if (workshop) {
-        const [studio, builds, news] = await Promise.all([
+        const [studio, builds, news, copy] = await Promise.all([
           call('GET', '/hooks/workshop'),
           call('GET', '/editorial/topics?filter=builds&limit=60'),
           call('GET', '/editorial/topics?filter=news&limit=60'),
+          call('GET', '/editorial/topics?filter=copy&limit=60'),
         ]);
         const onList = new Set([...primary, ...reserve].map((t) => t.candidate_id));
-        const shortlist = (result) => result.ok
-          ? (result.data.topics || []).filter((t) => !t.decision && !t.filmed && !onList.has(t.candidate_id))
+        const shortlist = (result, eligible = () => true) => result.ok
+          ? (result.data.topics || []).filter((t) => !t.decision && !t.filmed && !onList.has(t.candidate_id) && eligible(t))
             .slice(0, 8).map(({ candidate_id, title, big_idea, source_category_label }) =>
               ({ candidate_id, title, big_idea, source_category_label }))
           : null;
         workshopData = {
           weekly_target: week.primary_slots ?? null, source_counts: week.source_counts ?? null,
-          builds: shortlist(builds), news: shortlist(news),
+          builds: shortlist(builds), copy: shortlist(copy),
+          news: shortlist(news, (t) => t.news_kind === 'ai' && !t.freshness_note?.startsWith('Went stale')),
           studio: studio.ok ? studio.data : null,
         };
         lines.push('Use the workshop data to compare two options for his audience. Open a topic by id for its evidence. '
           + 'A format is a way to film. Only call something a current trend when a dated observation supports it. '
+          + 'If saved news pitches run short, studio.primary_announcements provides dated publisher sources for proposed tests. '
+          + 'Use what the source actually says, distinguish vendor evidence from an owner demo, and never reuse a parked subject. '
           + 'A null list is unavailable; an empty list means there were no matching candidates.');
       }
       return reply(lines.join('\n'), {

@@ -23,6 +23,7 @@ or polled, and this one is polled.
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -59,7 +60,16 @@ FILTERS = ("best", "calls", "code", "news", "evergreen", "later", "away")
 # AI work, Needs my thinking, Bad. Good is the week itself. "later" stays a filter
 # a saved link can still ask for, but it is no longer a tab he is offered.
 OWNER_FILTERS = ("all", "best", "calls", "builds", "news", "evergreen", "improve", "discuss", "away")
-OWNER_HIDDEN_FILTERS = ("later",)
+OWNER_HIDDEN_FILTERS = ("later", "copy")
+
+# A subject for the owner's recording workshop. Provenance is still calls, builds or news.
+_COPY_SUBJECT = re.compile(
+    r"\b(?:copywrit(?:er|ing)|(?:sales|marketing|landing page|email|website|ad) copy|"
+    r"(?:shorten(?:ing)?|tighten(?:ing)?|rewrit(?:e|ing)|edit(?:ing)?) (?:the |your )?copy|"
+    r"sales page|subject lines?|headlines?|call[s]? to action|wording|"
+    r"(?:write|rewrite|reword|phrase) (?:a |an |your |the )?(?:offer|promise|guarantee))\b",
+    re.I,
+)
 
 # Legacy client labels and source filtering remain unchanged. Owner labels
 # describe where an idea began, while its decision remains a separate field.
@@ -76,6 +86,7 @@ FILTER_LABELS = {
 }
 OWNER_FILTER_LABELS = {
     **FILTER_LABELS,
+    "copy": "Copywriting ideas",
     "all": "All ideas",
     "improve": "Needs AI work",
     "discuss": "Needs my thinking",
@@ -283,6 +294,8 @@ def _matches(
         # Needs my thinking has its own tab for him now, so it leaves Best too.
         if decided in (*FILED_AWAY, "this_week", "discuss"):
             return False
+        if filter_key == "copy":
+            return bool(_COPY_SUBJECT.search(f"{candidate.title or ''} {candidate.lesson or ''}"))
         if filter_key == "evergreen":
             return source_category(candidate) != "news"
         return True

@@ -1,17 +1,21 @@
 """Private research and performance feedback for Hook Studio and Trend Studio."""
 
+import re
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
 from tce.api.routers.editorial import get_editorial_sessionmaker
 from tce.api.routers.hooks import _http, require_owner
 from tce.hooks import format_library, library, studio_outcomes, studio_research, trend_idea
 from tce.hooks.catalog import HOOKS
 from tce.hooks.formats import FORMATS
+from tce.models.editorial import TopicCandidate
+from tce.models.news import NewsAppraisal, NewsItem
 
 router = APIRouter(prefix="/hooks", tags=["hooks"])
 
@@ -44,11 +48,65 @@ class Retry(BaseModel):
     source_ids: list[str] | None = Field(default=None, max_length=10)
 
 
+_AI_TOPIC = re.compile(
+    r"\b(?:AI|artificial intelligence|Copilot|Codex|ChatGPT|Claude|Gemini|coding agents?|language models?)\b",
+    re.I,
+)
+
+
+async def _recent_primary_sources(db: Any, ws: uuid.UUID) -> list[dict[str, str]]:
+    """Verified announcements for proposed experiments, before a pitch exists."""
+    now = datetime.now(UTC).replace(tzinfo=None)
+    has_candidate = select(TopicCandidate.id).where(
+        TopicCandidate.workspace_id == ws, TopicCandidate.news_item_id == NewsItem.id
+    ).exists()
+    verdict = (
+        select(NewsAppraisal.verdict)
+        .where(NewsAppraisal.workspace_id == ws, NewsAppraisal.news_item_id == NewsItem.id)
+        .order_by(NewsAppraisal.created_at.desc(), NewsAppraisal.id.desc())
+        .limit(1).scalar_subquery()
+    )
+    rows = (await db.execute(
+        select(NewsItem.title, NewsItem.primary_url, NewsItem.publisher, NewsItem.published_at,
+               NewsItem.summary, NewsItem.editorial_meta, verdict)
+        .where(NewsItem.workspace_id == ws, NewsItem.matched.is_(True),
+               NewsItem.published_at.between(now - timedelta(days=7), now),
+               NewsItem.superseded_by.is_(None), NewsItem.content_sha256.is_not(None),
+               NewsItem.primary_url.is_not(None), NewsItem.source_tier.in_(("1a", "1b")),
+               ~has_candidate)
+        .order_by(NewsItem.published_at.desc(), NewsItem.id).limit(120)
+    )).all()
+    items: list[dict[str, str]] = []
+    counts: dict[str, int] = {}
+    urls: set[str] = set()
+    for title, url, publisher, published, summary, meta, appraisal in rows:
+        if appraisal == "reject":
+            continue
+        if (meta or {}).get("news_category") not in (None, "ai", "unknown"):
+            continue
+        if (meta or {}).get("news_category") != "ai" and not _AI_TOPIC.search(f"{title} {publisher or ''}"):
+            continue
+        if not url.startswith("https://") or url in urls or counts.get(publisher, 0) >= 2:
+            continue
+        urls.add(url)
+        counts[publisher] = counts.get(publisher, 0) + 1
+        items.append({"title": title, "url": url, "date": published.date().isoformat(),
+                      "publisher": publisher or "", "appraisal": appraisal or "unappraised",
+                      "summary": " ".join((summary or "").split())[:450]})
+        if len(items) >= 8:
+            break
+    return items
+
+
 @router.get("/workshop")
-async def editorial_workshop(ws: uuid.UUID = Depends(require_owner)):
+async def editorial_workshop(ws: uuid.UUID = Depends(require_owner),
+                             sm: Any = Depends(get_editorial_sessionmaker)):
     """Opening recipes, filming formats and separately dated research for a planning call."""
     signals = [s for s in studio_research.signals(ws) if s.get("fits") and not s.get("expired")]
+    async with sm() as db:
+        announcements = await _recent_primary_sources(db, ws)
     return {
+        "primary_announcements": announcements,
         "openings": [{"name": h.name, "record": h.record} for h in HOOKS],
         "formats": [{"name": f.name, "what": f.what} for f in FORMATS],
         "signals": [

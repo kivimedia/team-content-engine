@@ -4280,3 +4280,30 @@ def test_week_workshop_reads_unsaved_formats_and_source_lanes():
     assert "Blind comparison" in seen and "Show the lesson access check" in seen
     assert "Compare access before moving a student" in seen and "Parked" not in seen
     assert all(request["key"].startswith("GET ") for request in result["sent"])
+
+
+def test_week_workshop_provides_unassigned_copy_topics_for_voice_planning():
+    result = run({
+        "steps": [step("tce_week", workshop=True)],
+        "responses": {
+            "GET /editorial/today": {"ok": True, "data": {"week": {"primary_slots": 10}}},
+            "GET /editorial/topics?filter=copy": {"ok": True, "data": {"topics": [
+                {"candidate_id": CID, "title": "Shortening copy can turn usually into a promise",
+                 "big_idea": "Show the two versions of a guarantee.", "source_category_label": "From my calls"},
+                {"candidate_id": CS, "title": "Saved for later", "decision": "later"},
+            ]}},
+            "GET /editorial/topics?filter=news": {"ok": True, "data": {"topics": [
+                {"candidate_id": "first", "news_kind": "ai", "title": "A dated AI release"},
+                {"candidate_id": "second", "news_kind": "ai", "title": "Expired", "freshness_note": "Went stale on Monday"},
+                {"candidate_id": "third", "news_kind": "software", "title": "Ordinary software update"},
+            ]}},
+            "GET /hooks/workshop": {"ok": True, "data": {"formats": [], "signals": [], "openings": [],
+                "primary_announcements": [{"title": "A stable release", "date": "2026-12-04"}]}},
+        },
+    })
+    workshop = json.loads(result["seen"][0])["data"]["workshop"]
+    assert [topic["candidate_id"] for topic in workshop["copy"]] == [CID]
+    assert workshop["copy"][0]["source_category_label"] == "From my calls"
+    assert [topic["title"] for topic in workshop["news"]] == ["A dated AI release"]
+    assert workshop["studio"]["primary_announcements"][0]["date"] == "2026-12-04"
+    assert all(request["key"].startswith("GET ") for request in result["sent"])

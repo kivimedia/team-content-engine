@@ -175,3 +175,16 @@ def test_client_keeps_existing_subject_based_code_filter(monkeypatch):
     assert not _matches("code", idea, None)
     assert "source_category" not in _row_to_json(idea, {}, None, 0)
     assert "solution_label" not in _row_to_json(idea, {}, None, 0)
+
+
+def test_copy_workshop_is_an_angle_across_sources_and_respects_decisions(monkeypatch):
+    owner(monkeypatch)
+    for source in (CALL, COMMIT):
+        idea = cand([source])
+        idea.title = "Shortening copy can turn usually into a promise"
+        assert _matches("copy", idea, None)
+        assert not _matches("copy", idea, SimpleNamespace(decision="discuss"))
+        assert source_category(idea) in {"calls", "builds"}
+    idea.title = "Copy a file into the backup folder"
+    idea.lesson = "Keep a copy of the archive and restore it."
+    assert not _matches("copy", idea, None)
