@@ -134,6 +134,21 @@ def style_of(plan: dict[str, Any] | None) -> str:
     return style if style in STYLES else PILL
 
 
+def rendered_style(plan: dict[str, Any] | None) -> str:
+    """7-Dec: the style the edit on the card was actually made in. A Creatorz render that could
+    not run hands him the Pill version; before this, the card still lit Creatorz and a tap on it
+    did nothing. An edit made before this was saved reads as its choice, as it always did."""
+    made = (plan or {}).get("rendered_style")
+    return made if made in STYLES else style_of(plan)
+
+
+def missed_creatorz(plan: dict[str, Any] | None) -> str | None:
+    """Why the Creatorz he chose is not the edit on the card, or None when it is."""
+    if style_of(plan) != CREATORZ or rendered_style(plan) == CREATORZ:
+        return None
+    return str((plan or {}).get("style_failure") or "the Creatorz render did not finish")
+
+
 def enabled_for(workspace_id: uuid.UUID | str | None) -> bool:
     """TCE_PRODUCTION_CREATORZ_WORKSPACES: a comma list of workspaces, or "*" for all. Config, like
     the workspace languages: a workspace not listed sees nothing new."""

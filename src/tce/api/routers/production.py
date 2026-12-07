@@ -1618,6 +1618,15 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
                 return
             if styled is not None:
                 row.edit_plan = {**dict(row.edit_plan or {}), "creatorz": styled.cache}
+            # 7-Dec (Ziv: "I picked Creatorz but the edit rendered a Pill style"): the style this
+            # file was actually made in, and why Creatorz was not, so the card lights the truth
+            # and one tap on Creatorz makes it again instead of doing nothing.
+            missed = wants_creatorz and styled is None and mode == "cut" and not audio_only
+            row.edit_plan = {
+                **dict(row.edit_plan or {}),
+                "rendered_style": creatorz_reels.CREATORZ if styled is not None else creatorz_reels.PILL,
+                "style_failure": ((style_failure or "the Creatorz render did not finish")[:300] if missed else None),
+            }
             row.edited_path = str(out)
             row.captions_path = str(srt)
             row.status = "edited"
@@ -1872,7 +1881,10 @@ async def choose_style(
     if row.edit_plan.get("meaning_check", {}).get("status") == "blocked":
         raise HTTPException(status_code=409, detail="The meaning check is holding this edit. Settle that first.")
     # 11-Nov: Creatorz again after a picture changed makes a new version that uses them.
-    same = creatorz_reels.style_of(row.edit_plan) == body.style and not creatorz_reels.pictures_changed(row.edit_plan)
+    # 7-Dec: and Creatorz again when the last render could not make it and handed him Pill.
+    same = (creatorz_reels.style_of(row.edit_plan) == body.style
+            and creatorz_reels.rendered_style(row.edit_plan) == body.style
+            and not creatorz_reels.pictures_changed(row.edit_plan))
     if upload_busy(row) or same:
         return upload_json(row)
     if not row.storage_path or not Path(row.storage_path).exists():
