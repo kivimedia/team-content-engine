@@ -498,6 +498,7 @@ async def _build_sample(
     db, ws: uuid.UUID, topic: str | None, since: datetime, until: datetime
 ) -> tuple[list[uuid.UUID], int, int]:
     """Sample current, usable commit groups across projects and the requested dates."""
+    from tce.editorial import news_rules
     from tce.editorial.selector import source_is_excluded
 
     when = _when()
@@ -511,6 +512,15 @@ async def _build_sample(
             EvidenceMoment.source_version_hash.is_(None),
         ),
     )
+    if news_rules.owner_policy(ws):
+        # Commit extraction validates every reference before storing the moment.
+        # Proposals and unpinned summaries cannot produce a demonstrated code idea.
+        ref = EvidenceMoment.code_refs[0]
+        moment = moment.where(
+            EvidenceMoment.claim_type.in_(("demonstrated", "measured")),
+            ref["path"].as_string() != "", ref["repo"].as_string() != "",
+            func.length(ref["sha"].as_string()).in_((40, 64)),
+        )
     if topic:
         term = _clean(topic, 80)
         moment = moment.where(or_(
@@ -608,7 +618,7 @@ async def _run_from_his_work(
                       + ("checks" if evergreen else "four checks"))
     result = await selector.select_candidates(
         sm, ws, current_week_start(), max_candidates=count, selection_run_id=run_id,
-        source_ids=source_ids, adds_only=True,
+        source_ids=source_ids, adds_only=True, software_only=(kind == "build"),
         on_activity=lambda msg, **kw: job_status.update(ws, KIND_RESEARCH, key, current_activity=msg),
     )
     if result.status == "waiting_capacity":
@@ -632,7 +642,7 @@ async def _run_from_his_work(
             f'"{c["title"]}"' for c in ideas) + "."
     else:
         why = _rejection_said(result.rejected[0]) if result.rejected else ""
-        said = f"{looked}. Nothing new passed the checks; the rest is already on your list. {why}".strip()
+        said = f"{looked}. Nothing new passed the requested topic checks. {why}".strip()
     job_status.update(ws, KIND_RESEARCH, key, state="done", finished_at=_now().isoformat(),
                       said=said, result={"ideas": ideas, "kind": kind, "sources": len(source_ids),
                                         **({"repositories_sampled": repositories} if kind == "build" else {})})

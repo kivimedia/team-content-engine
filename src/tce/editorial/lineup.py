@@ -218,6 +218,66 @@ _CODE_WORDS = re.compile(
 )
 
 
+# Older pitches have only their public wording and citations. New selections record
+# an explicit subject decision independently of the product's name and provenance.
+_OWNER_SOFTWARE = re.compile(
+    r"\b(?:AI|software|app(?:s|lication)?|coding|codebase|bug(?:s|fix)?|deploy(?:ed|ment|s)?|"
+    r"APIs?|databases?|servers?|developer[s]?|programming|"
+    r"feature flags?|pull requests?|refactor|chatbots?|automations?|automate[ds]?|"
+    r"ChatGPT|Claude|Gemini|Copilot|CRM|LLM|webhooks?|source code|write code|coding agents?|"
+    r"dashboards?|screenshots?|login|live page|buttons?|websites?|connectors?|forms?|"
+    r"(?:editing|online|internal|digital|our|the|team['’]s) tool|automated|automatic|"
+    r"scheduled (?:task|run|job)|safety check|sender display name)\b",
+    re.IGNORECASE,
+)
+
+
+# A product name or a commit mentioning a revised offer is not an observable action.
+# Concrete hand-off/timer behavior can also be described without a technical noun.
+_SOFTWARE_ACTION = re.compile(
+    r"\b(?:send|sent|check|catch|show|mark|tag|record|route|draft|approv|hand|trigger|"
+    r"chang|set|connect|reconnect|block|detect|test|compar|refus|offer|"
+    r"stop|run|roll|tri(?:es|ed)|try|edit|sav|stor|load|return|updat|rehears|confirm|"
+    r"alert|notif|deploy|verif|skip|display|charg|fill|select|open|track|generat|"
+    r"calculat|match|filter|import|export|render|sync|fail|replac|extract)\w*\b", re.I,
+)
+_TIMED_BEHAVIOR = re.compile(
+    r"\b(?:\d+ minutes?|time[- ]?out|deadline)\b.{0,110}\b(?:nudge|notify|escalate|stop|cancel)\w*\b",
+    re.I,
+)
+
+
+_ACCESS_CODE = re.compile(r"\b(?:passcode|(?:verification|login|email|access|one-time) code)s?\b", re.I)
+_ACCESS_FEATURE = re.compile(r"\b(?:issue|generat|expir|reject|resend|invalidat|revok|rotat|rate.limit)\w*", re.I)
+
+
+def shows_software_behavior(words: str) -> bool:
+    if _ACCESS_CODE.search(words) and not _ACCESS_FEATURE.search(words):
+        return False
+    return bool((_OWNER_SOFTWARE.search(words) and _SOFTWARE_ACTION.search(words))
+                or _TIMED_BEHAVIOR.search(words))
+
+
+def software_subject(gates: dict[str, Any], words: str) -> bool:
+    return gates.get("_software_demo") is not False and shows_software_behavior(words)
+
+
+def pinned_code_ref(ref: Any) -> bool:
+    if not isinstance(ref, dict) or not ref.get("path") or not ref.get("repo"):
+        return False
+    sha = str(ref.get("sha") or "")
+    return len(sha) in (40, 64) and re.fullmatch(r"[a-f0-9]+", sha) is not None
+
+
+def has_pinned_build_proof(citations: list[dict[str, Any]]) -> bool:
+    return any(
+        isinstance(cite, dict) and cite.get("source_kind") == "github_commit_group"
+        and cite.get("claim_type") in ("demonstrated", "measured")
+        and any(pinned_code_ref(ref) for ref in cite.get("code_refs") or [])
+        for cite in citations
+    )
+
+
 def is_code_topic(candidate: TopicCandidate) -> bool:
     """True when the idea is about software, not just mined from a commit.
 
@@ -238,6 +298,12 @@ def is_code_topic(candidate: TopicCandidate) -> bool:
     words = " ".join(
         str(x or "") for x in (candidate.title, candidate.lesson, candidate.public_angle)
     )
+    from tce.editorial import news_rules
+
+    if news_rules.owner_policy(getattr(candidate, "workspace_id", None)):
+        return (source_category(candidate) == "builds"
+                and has_pinned_build_proof(candidate.citations_private or [])
+                and software_subject(candidate.gates or {}, words))
     return _CODE_WORDS.search(words) is not None
 
 

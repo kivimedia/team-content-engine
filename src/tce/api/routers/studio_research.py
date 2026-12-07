@@ -11,12 +11,13 @@ from sqlalchemy import func, or_, select
 
 from tce.api.routers.editorial import get_editorial_sessionmaker
 from tce.api.routers.hooks import _http, require_owner
+from tce.editorial.lineup import pinned_code_ref, shows_software_behavior
 from tce.editorial.solution_names import PUBLIC_BUILD_SOLUTIONS
 from tce.hooks import format_library, library, studio_outcomes, studio_research, trend_idea
 from tce.hooks.catalog import HOOKS
 from tce.hooks.formats import FORMATS
 from tce.models.editorial import EvidenceMoment, EvidenceSource, RecordingUpload, TopicCandidate
-from tce.models.editorial_workspace import TopicDecision
+from tce.models.editorial_workspace import TopicDecision, WeeklyLineupItem
 from tce.models.news import NewsAppraisal, NewsItem
 
 router = APIRouter(prefix="/hooks", tags=["hooks"])
@@ -119,8 +120,10 @@ async def _build_demos(db: Any, ws: uuid.UUID) -> list[dict[str, str]]:
         TopicDecision.candidate_id == TopicCandidate.id, TopicDecision.decision.is_not(None)).exists()
     filmed = select(RecordingUpload.id).where(RecordingUpload.workspace_id == ws,
         RecordingUpload.candidate_id == TopicCandidate.id).exists()
+    assigned = select(WeeklyLineupItem.id).where(WeeklyLineupItem.workspace_id == ws,
+        WeeklyLineupItem.candidate_id == TopicCandidate.id, WeeklyLineupItem.status != "dropped").exists()
     used = {str(mid) for ids in (await db.execute(select(TopicCandidate.moment_ids).where(
-        TopicCandidate.workspace_id == ws, or_(decided, filmed, TopicCandidate.status == "published")
+        TopicCandidate.workspace_id == ws, or_(decided, filmed, assigned, TopicCandidate.status == "published")
     ))).scalars() for mid in (ids or [])}
     demos: list[dict[str, str]] = []
     seen: set[str] = set()
@@ -129,11 +132,10 @@ async def _build_demos(db: Any, ws: uuid.UUID) -> list[dict[str, str]]:
         refs = row["code_refs"] or []
         if key in seen or str(row["id"]) in used or row["sensitivity_flags"] or not refs:
             continue
-        if not all(isinstance(ref, dict) and ref.get("repo") == key and ref.get("sha") and ref.get("path")
-                   for ref in refs):
+        if not all(pinned_code_ref(ref) and ref["repo"] == key for ref in refs):
             continue
         behavior = " ".join((row["lesson_summary"] or "").split())
-        if not behavior:
+        if not shows_software_behavior(behavior):
             continue
         name, url = PUBLIC_BUILD_SOLUTIONS[key]
         demos.append({"product": name, "behavior": behavior[:640], "moment_id": str(row["id"]),

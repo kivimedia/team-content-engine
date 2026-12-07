@@ -270,7 +270,14 @@ _owner_candidate_fields["copywriting_lesson"] = {
     "type": "boolean",
     "description": "True when the cited evidence supports a decision about what to write for a reader, offer or message.",
 }
-OWNER_OUTPUT_SCHEMA["properties"]["candidates"]["items"]["required"].append("copywriting_lesson")
+_owner_candidate_fields["software_demo"] = {
+    "type": "boolean",
+    "description": "True only for a GitHub-backed software capability that is the subject of the video. "
+                   "Describe the input, software behavior and visible proof in public_angle. "
+                   "A writing or coaching lesson found in a repository is false.",
+}
+OWNER_OUTPUT_SCHEMA["properties"]["candidates"]["items"]["required"].extend(["copywriting_lesson", "software_demo"])
+SOFTWARE_HUNT = "REQUESTED SUBJECT: filmable software built by the team."
 
 
 
@@ -960,12 +967,6 @@ RESERVE_CODES = frozenset(
 # them next to five call ideas. In the owner's workspace a week keeps up to this many
 # build ideas that talk about software or AI, when such finalists passed.
 OWNER_BUILD_SLOTS = 2
-_AI_WORDS = re.compile(
-    r"\b(ai|automation|automations|automate|automated|chatbot|claude|chatgpt|gemini|llm)\b",
-    re.IGNORECASE,
-)
-
-
 def _build_led(cand: dict[str, Any]) -> bool:
     """Began in a build: commits are its evidence, or a commit is its saved starter."""
     kinds = {
@@ -982,12 +983,10 @@ def _build_led(cand: dict[str, Any]) -> bool:
 def _build_topic(cand: dict[str, Any]) -> bool:
     """A build idea that is about software or AI in its own words (18-Oct: a lesson
     merely mined from a commit is a coaching idea, not a code one)."""
-    from tce.editorial.lineup import _CODE_WORDS
-
     if not _build_led(cand):
         return False
     words = " ".join(str(cand.get(k) or "") for k in ("title", "lesson", "public_angle"))
-    return bool(_CODE_WORDS.search(words) or _AI_WORDS.search(words))
+    return lineup.software_subject(cand.get("gates") or {}, words)
 
 
 def keep_build_lane(
@@ -1195,6 +1194,7 @@ def enforce_candidates(
     pool: list[PoolMoment],
     workspace_moment_ids: set[str],
     profile: lane_profile.LaneProfile | None = None,
+    *, software_only: bool = False,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Apply code-side gates. Returns (accepted, rejected); accepted are unranked.
 
@@ -1426,6 +1426,23 @@ def enforce_candidates(
                 }
                 if len(names) == 1 and None not in names:
                     out["gates"]["_solution_central"] = True
+        if cited and news_rules.owner_policy(cited[0].source.workspace_id):
+            if isinstance(raw.get("software_demo"), bool) or software_only:
+                demonstrated = [
+                    cite for pm, cite in zip(cited, out["citations_private"], strict=True)
+                    if pm.source.source_kind == "github_commit_group"
+                    and lineup.shows_software_behavior(pm.moment.lesson_summary or "")
+                ]
+                out["gates"]["_software_demo"] = bool(
+                    raw.get("software_demo") is not False and primary_kind == "github_commit_group"
+                    and lineup.shows_software_behavior(public_text)
+                    and lineup.has_pinned_build_proof(demonstrated)
+                )
+            if software_only and not out["gates"]["_software_demo"]:
+                rejected.append(_reject(raw, ids, "concrete_supported_substance", "not_software_demo",
+                                        "The requested video needs a demonstrable software capability "
+                                        "with a pinned code citation."))
+                continue
         if lane_key is not None:
             out["lane"] = lane_key
         accepted.append(out)
@@ -2259,6 +2276,7 @@ async def select_candidates(
     source_ids: list[uuid.UUID] | None = None,
     adds_only: bool = False,
     week_news_counts: bool = False,
+    software_only: bool = False,
 ) -> SelectionResult:
     """Run (or resume) one selection for a week.
 
@@ -2285,7 +2303,15 @@ async def select_candidates(
         cap = lineup.MAX_VIDEOS_PER_WEEK
     max_candidates = max(0, min(int(max_candidates), cap))
     owner_editorial = profile is None and news_rules.owner_policy(ws)
+    software_only = software_only and owner_editorial
     system_prompt = OWNER_SYSTEM_PROMPT if owner_editorial else SYSTEM_PROMPT
+    if software_only:
+        system_prompt += (
+            "\n" + SOFTWARE_HUNT + " Return only true software_demo candidates. Explain the trigger, "
+            "what the software does and what the viewer will see in plain words. Prefer distinct "
+            "working features with a demonstrated or measured source and pinned code reference. "
+            "A copy or coaching lesson sourced from a commit does not fill a requested code slot."
+        )
     if profile is not None:
         system_prompt = profile.system_prompt
     output_schema = (
@@ -2361,6 +2387,8 @@ async def select_candidates(
                     session, ws, resumed_context, include_standing=False
                 ):
                     pool_by_id.setdefault(pm.id, pm)
+            if owner_editorial and SOFTWARE_HUNT in (specs[0].request.system or ""):
+                software_only = True
             stored_max = parse_selection_header(specs[0].request.messages[0]["content"])
             if stored_max and stored_max["max_candidates"] is not None:
                 max_candidates = result.max_candidates = stored_max["max_candidates"]
@@ -2553,7 +2581,8 @@ async def select_candidates(
                     if i in pool_by_id
                 ]
                 raw_candidates = data.get("candidates") or []
-                acc, rej = enforce_candidates(raw_candidates, shard_pool, ws_ids, profile=profile)
+                acc, rej = enforce_candidates(raw_candidates, shard_pool, ws_ids, profile=profile,
+                                              software_only=software_only)
                 accounted = {
                     str(i)
                     for c in raw_candidates
