@@ -596,6 +596,32 @@ async def test_when_creatorz_cannot_run_he_gets_pill_and_the_reason(wired, tmp_p
     assert row.status == "edited" and len(wired["calls"]["pill"]) == 1
     assert "did not answer" in row.status_detail and "Pill" in row.status_detail
     assert "style" not in prod._read_render_sidecar(row.edited_path)
+    # 7-Dec (Ziv: "I picked Creatorz but the edit rendered a Pill style"): the card lights the
+    # style the file was made in, says why, and his choice stays Creatorz for the next try.
+    assert reels.style_of(row.edit_plan) == "creatorz"
+    assert reels.rendered_style(row.edit_plan) == "pill"
+    assert "did not answer" in reels.missed_creatorz(row.edit_plan)
+
+
+async def test_a_creatorz_render_says_it_is_creatorz_and_nothing_was_missed(wired, tmp_path, monkeypatch):
+    fake_engine(monkeypatch, wired)
+    src = tmp_path / "walk.mp4"
+    src.write_bytes(b"raw")
+    uid, attempt = await seed(wired["sm"], src, overrides={"style": "creatorz"})
+    await prod._run_render(uid, WS, attempt, "cut")
+    row = await load(wired["sm"], uid)
+    assert reels.rendered_style(row.edit_plan) == "creatorz"
+    assert reels.missed_creatorz(row.edit_plan) is None and row.edit_plan["style_failure"] is None
+
+
+def test_an_edit_made_before_the_made_style_was_saved_reads_as_its_choice():
+    assert reels.rendered_style({"overrides": {"style": "creatorz"}}) == "creatorz"
+    assert reels.rendered_style({}) == "pill"
+    assert reels.missed_creatorz({"overrides": {"style": "creatorz"}}) is None
+    pill_by_choice = {"rendered_style": "pill", "style_failure": None}
+    assert reels.missed_creatorz(pill_by_choice) is None
+    missed = {"overrides": {"style": "creatorz"}, "rendered_style": "pill", "style_failure": None}
+    assert reels.missed_creatorz(missed) == "the Creatorz render did not finish"
 
 
 async def test_a_sideways_recording_stays_pill_and_says_why(wired, tmp_path, monkeypatch):
@@ -701,6 +727,30 @@ async def test_the_style_it_already_has_starts_nothing(client, editorial_session
     r = await client.post(f"/api/v1/production/uploads/{uid}/style", json={"style": "pill"}, headers=AUTH)
     assert r.status_code == 202 and client.spawned == []
     assert (await load(editorial_sessionmaker, uid)).status == "edited"
+
+
+async def test_creatorz_again_after_it_came_back_as_pill_makes_it_again(client, editorial_sessionmaker, tmp_path):
+    # 7-Dec: the choice was Creatorz, the render handed him Pill. A tap on Creatorz must start
+    # a new render, not answer "you already have it".
+    src, out = edited_file(tmp_path)
+    uid, _ = await seed(
+        editorial_sessionmaker, src, edited=str(out), status="edited", overrides={"style": "creatorz"},
+        extra={"rendered_style": "pill", "style_failure": "the writer of the text moments did not answer"},
+    )
+    r = await client.post(f"/api/v1/production/uploads/{uid}/style", json={"style": "creatorz"}, headers=AUTH)
+    assert r.status_code == 202, r.text
+    row = await load(editorial_sessionmaker, uid)
+    assert row.status == "rendering" and len(client.spawned) == 1
+
+
+def test_the_card_lights_pill_and_says_why_when_creatorz_was_missed(monkeypatch):
+    monkeypatch.setattr(settings, "production_creatorz_workspaces", str(WS))
+    plan = {"overrides": {"style": "creatorz"}, "rendered_style": "pill", "style_failure": "the engine stopped"}
+    action = next(a for a in library._actions(card(edit_plan=plan), 0) if a["key"] == "style")
+    assert action["current"] == "pill" and action["missed"] == "the engine stopped"
+    made = {"overrides": {"style": "creatorz"}, "rendered_style": "creatorz"}
+    action = next(a for a in library._actions(card(edit_plan=made), 0) if a["key"] == "style")
+    assert action["current"] == "creatorz" and action["missed"] is None
 
 
 async def test_a_workspace_not_listed_cannot_choose(client, editorial_sessionmaker, tmp_path, monkeypatch):

@@ -214,7 +214,10 @@ def _actions(upload: RecordingUpload, open_requests: int) -> list[dict[str, str]
         if creatorz_reels.enabled_for(upload.workspace_id) and upload.status not in _LIVE_STATUSES:
             actions.append(
                 {
-                    "key": "style", "label": "Style", "current": creatorz_reels.style_of(upload.edit_plan),
+                    # 7-Dec: lit is the style the edit was made in, not only the one chosen.
+                    "key": "style", "label": "Style", "current": creatorz_reels.rendered_style(upload.edit_plan),
+                    # Why the Creatorz he chose came back as Pill; the card offers it again.
+                    "missed": creatorz_reels.missed_creatorz(upload.edit_plan),
                     # 11-Nov: his pictures for the Creatorz writer, and whether the Creatorz
                     # version on the card was made before the last change to them.
                     "pictures": creatorz_reels.pictures_json(upload.id, upload.edit_plan),
