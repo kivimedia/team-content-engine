@@ -50,12 +50,152 @@ def _session():
     return new_session("u2net_human_seg", providers=["CPUExecutionProvider"])
 
 
-def _composite(source, target, plate, fps, expected, session, say):
+# 7-Dec (Ziv: "they don't look good. they must look very seamless"): the plate is made to
+# look like it was filmed by the same phone in the same moment, and the speaker's outline
+# sits in it like a real edge. Each step is a pure function with its own test.
+ANALYSIS_PX = 360  # long side the person model and the flow work at (was 300)
+MATTE_HZ = 10  # person model runs this many times a second; flow carries the matte between
+TIGHTEN = 0.08  # the matte's faint outer fringe still holds the old background: cut it off
+WRAP = 0.30  # how much of the new place's light falls on the speaker's outline
+COLOUR = 0.8  # how far the plate's color and light move toward the real shot's (0..1)
+FOLLOW = (0.8, 1.25)  # the exposure follow never brightens or darkens the plate past this
+
+
+def guided(guide, p, radius: int, eps: float = 1e-3):
+    """He's guided filter: ``p`` (a soft matte, 0..1) snapped to the edges of ``guide`` (gray
+    0..1), so the outline follows hair and shoulders instead of a blurry upscaled blob."""
+    import cv2
+    import numpy as np
+
+    size = (2 * radius + 1, 2 * radius + 1)
+
+    def mean(x):
+        return cv2.boxFilter(x, -1, size)
+
+    guide = guide.astype(np.float32)
+    p = p.astype(np.float32)
+    mi, mp = mean(guide), mean(p)
+    a = (mean(guide * p) - mi * mp) / (mean(guide * guide) - mi * mi + eps)
+    b = mp - a * mi
+    return np.clip(mean(a) * guide + mean(b), 0.0, 1.0)
+
+
+def refine(matte, frame, tighten: float = TIGHTEN):
+    """The small matte at full size: snapped to the frame's edges at half size, its fringe
+    cut, then a one-pixel feather so no edge is hard."""
+    import cv2
+    import numpy as np
+
+    h, w = frame.shape[:2]
+    hw, hh = max(16, w // 2), max(16, h // 2)
+    gray = cv2.cvtColor(cv2.resize(frame, (hw, hh), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+    soft = cv2.resize(matte.astype(np.float32), (hw, hh), interpolation=cv2.INTER_LINEAR)
+    snapped = guided(gray.astype(np.float32) / 255.0, soft, max(2, round(max(hw, hh) / 120)))
+    snapped = np.clip((snapped - tighten) / (1.0 - 2 * tighten), 0.0, 1.0)
+    full = cv2.resize(snapped, (w, h), interpolation=cv2.INTER_LINEAR)
+    return cv2.GaussianBlur(full, (0, 0), 0.8)
+
+
+def match_colour(plate, reference, strength: float = COLOUR):
+    """The plate's light, contrast and color moved toward ``reference`` (the real background
+    pixels, N x 3 BGR): a photo from another day reads as this walk, this sky, this phone."""
+    import cv2
+    import numpy as np
+
+    reference = np.asarray(reference, dtype=np.uint8).reshape(-1, 1, 3)
+    if len(reference) < 500:
+        return plate
+    lab = cv2.cvtColor(plate, cv2.COLOR_BGR2LAB).astype(np.float32)
+    ref = cv2.cvtColor(reference, cv2.COLOR_BGR2LAB).astype(np.float32).reshape(-1, 3)
+    flat = lab.reshape(-1, 3)
+    pm, ps = flat.mean(0), flat.std(0) + 1e-3
+    rm, rs = ref.mean(0), ref.std(0) + 1e-3
+    want_m = pm + strength * (rm - pm)
+    want_s = ps * (1.0 + strength * (rs / ps - 1.0))
+    out = (lab - pm) / ps * want_s + want_m
+    return cv2.cvtColor(np.clip(out, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
+
+
+def sharpness(gray, mask=None) -> float:
+    import cv2
+    import numpy as np
+
+    lap = cv2.Laplacian(gray.astype(np.float32), cv2.CV_32F)
+    seen = lap[mask] if mask is not None else lap
+    return float(seen.var()) if seen.size else 0.0
+
+
+def soften_to(plate, target: float):
+    """A phone's background is never as crisp as a still photo: blur the plate until it is no
+    sharper than the real background was."""
+    import cv2
+
+    out = plate
+    for sigma in (0.0, 0.7, 1.2, 1.8, 2.6, 3.6):
+        out = plate if not sigma else cv2.GaussianBlur(plate, (0, 0), sigma)
+        if sharpness(cv2.cvtColor(out, cv2.COLOR_BGR2GRAY)) <= target * 1.15:
+            break
+    return out
+
+
+def grain(gray, mask=None) -> float:
+    """The sensor noise in a picture, as a standard deviation (0-255)."""
+    import cv2
+    import numpy as np
+
+    g = gray.astype(np.float32)
+    high = g - cv2.GaussianBlur(g, (0, 0), 1.2)
+    seen = high[mask] if mask is not None else high
+    return float(1.4826 * np.median(np.abs(seen))) if seen.size else 0.0
+
+
+def light_wrap(frame, background, alpha, strength: float = WRAP):
+    """The new place's light on the inside of the speaker's outline, as real light falls."""
+    import cv2
+    import numpy as np
+
+    h, w = alpha.shape[:2]
+    sw, sh = max(8, w // 4), max(8, h // 4)
+    glow = cv2.resize(
+        cv2.GaussianBlur(cv2.resize(background, (sw, sh), interpolation=cv2.INTER_AREA), (0, 0), max(1.0, sw / 90)),
+        (w, h), interpolation=cv2.INTER_LINEAR,
+    ).astype(np.float32)
+    outside = cv2.resize(
+        cv2.GaussianBlur(cv2.resize(1.0 - alpha, (sw, sh), interpolation=cv2.INTER_AREA), (0, 0), max(1.0, sw / 110)),
+        (w, h), interpolation=cv2.INTER_LINEAR,
+    )
+    weight = (strength * outside * alpha)[:, :, None]
+    return frame.astype(np.float32) * (1.0 - weight) + glow * weight
+
+
+def blend(frame, background, alpha):
+    """Speaker over plate, with the light wrap. All float, one rounding at the end."""
+    import numpy as np
+
+    lit = light_wrap(frame, background, alpha)
+    a = alpha[:, :, None]
+    return (lit * a + background.astype(np.float32) * (1.0 - a)).clip(0, 255).astype(np.uint8)
+
+
+def _rembg_cutout(session):
+    from PIL import Image
+    from rembg import remove
+    import cv2
+    import numpy as np
+
+    def cutout(small_bgr):
+        rgb = Image.fromarray(cv2.cvtColor(small_bgr, cv2.COLOR_BGR2RGB))
+        return np.asarray(remove(rgb, session=session, only_mask=True), dtype=np.float32) / 255.0
+
+    return cutout
+
+
+def _composite(source, target, plate, fps, expected, session, say, cutout=None):
     import cv2
     import numpy as np
     from PIL import Image
-    from rembg import remove
 
+    cutout = cutout or _rembg_cutout(session)
     capture = cv2.VideoCapture(str(source))
     w = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
     h = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
@@ -65,36 +205,24 @@ def _composite(source, target, plate, fps, expected, session, say):
     with Image.open(plate) as photo:
         backdrop = cv2.cvtColor(np.asarray(photo.convert("RGB")), cv2.COLOR_RGB2BGR)
     scale = 1.13 * max(w / backdrop.shape[1], h / backdrop.shape[0])
-    backdrop = cv2.resize(backdrop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    backdrop = cv2.resize(backdrop, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)
     bh, bw = backdrop.shape[:2]
-    sw = max(32, round(w * min(1, 300 / max(w, h))))
-    sh = max(32, round(h * min(1, 300 / max(w, h))))
+    sw = max(32, round(w * min(1, ANALYSIS_PX / max(w, h))))
+    sh = max(32, round(h * min(1, ANALYSIS_PX / max(w, h))))
     yy, xx = np.indices((sh, sw), dtype=np.float32)
     prev = matte = None
     dx = dy = 0.0
     angle = log_scale = 0.0
     sampled = useful = 0
+    looked = False  # the plate is matched to this scene once, on its first frame
+    base_light = gain = 1.0
+    noise = 0.0
+    rng = np.random.default_rng(expected)
     encoder = subprocess.Popen(
         [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-y",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "bgr24",
-            "-s",
-            f"{w}x{h}",
-            "-r",
-            str(fps),
-            "-i",
-            "-",
-            "-an",
-            "-g",
-            str(fps),
-            *clips._X264,
-            str(target),
+            "ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
+            "-s", f"{w}x{h}", "-r", str(fps), "-i", "-", "-an", "-g", str(fps),
+            *clips._X264, str(target),
         ],
         stdin=subprocess.PIPE,
     )
@@ -112,10 +240,7 @@ def _composite(source, target, plate, fps, expected, session, say):
                 # Backward flow maps this frame to its predecessor, including the speaker.
                 flow = cv2.calcOpticalFlowFarneback(gray, prev, None, 0.5, 3, 15, 3, 5, 1.2, 0)
                 matte = cv2.remap(
-                    matte,
-                    xx + flow[:, :, 0],
-                    yy + flow[:, :, 1],
-                    cv2.INTER_LINEAR,
+                    matte, xx + flow[:, :, 0], yy + flow[:, :, 1], cv2.INTER_LINEAR,
                     borderMode=cv2.BORDER_REPLICATE,
                 )
                 eligible = matte[::5, ::5] < 0.12
@@ -132,36 +257,46 @@ def _composite(source, target, plate, fps, expected, session, say):
                         shift = motion[:, :2] @ centre + motion[:, 2] - centre
                         zoom = math.hypot(motion[0, 0], motion[1, 0])
                         if 0.92 < zoom < 1.08:
-                            log_scale = float(
-                                np.clip(0.99 * log_scale + math.log(zoom), -0.025, 0.065)
-                            )
+                            log_scale = float(np.clip(0.99 * log_scale + math.log(zoom), -0.025, 0.065))
                         rotation = math.degrees(math.atan2(motion[0, 1], motion[0, 0]))
                         angle = float(np.clip(0.98 * angle + rotation, -2, 2))
                     dx = float(np.clip(0.985 * dx + shift[0] * w / sw, -0.035 * w, 0.035 * w))
                     dy = float(np.clip(0.985 * dy + shift[1] * h / sh, -0.035 * h, 0.035 * h))
-            if reset or i % max(1, round(fps / 6)) == 0:
-                rgb = Image.fromarray(cv2.cvtColor(small, cv2.COLOR_BGR2RGB))
-                fresh = (
-                    np.asarray(remove(rgb, session=session, only_mask=True), dtype=np.float32)
-                    / 255.0
-                )
+            if reset or i % max(1, round(fps / MATTE_HZ)) == 0:
+                fresh = np.asarray(cutout(small), dtype=np.float32)
                 coverage = float(np.mean(fresh > 0.5))
                 if not 0.025 <= coverage <= 0.96:
                     raise clips.ClipError("the subject could not be separated clearly")
                 matte = fresh if reset else 0.85 * fresh + 0.15 * matte
                 sampled += 1
-            alpha = cv2.resize(matte, (w, h), interpolation=cv2.INTER_LINEAR)[:, :, None]
+            alpha = refine(matte, frame)
+            behind = alpha < 0.05
+            real_bg = frame[behind]
+            if not looked and len(real_bg) >= 500:
+                # This walk's light, color, softness and grain, taken from the real background.
+                full_gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                backdrop = match_colour(backdrop, real_bg[:: max(1, len(real_bg) // 20000)])
+                backdrop = soften_to(backdrop, sharpness(full_gray, behind))
+                noise = max(0.0, grain(full_gray, behind) - grain(cv2.cvtColor(backdrop, cv2.COLOR_BGR2GRAY)))
+                base_light = float(real_bg.mean()) or 1.0
+                looked = True
+            elif looked and len(real_bg) >= 500:
+                # The phone's exposure moves as he walks into sun or shade: the plate moves with it.
+                now = float(np.clip(real_bg.mean() / base_light, *FOLLOW))
+                gain = 0.85 * gain + 0.15 * now
             transform = cv2.getRotationMatrix2D((bw / 2, bh / 2), angle, math.exp(log_scale))
             transform[:, 2] += (w / 2 - bw / 2 + dx, h / 2 - bh / 2 + dy)
-            background = cv2.warpAffine(
-                backdrop, transform, (w, h), borderMode=cv2.BORDER_REPLICATE
-            )
+            background = cv2.warpAffine(backdrop, transform, (w, h), borderMode=cv2.BORDER_REPLICATE)
+            if gain != 1.0 or noise > 0.3:
+                lit = background.astype(np.float32) * gain
+                if noise > 0.3:
+                    lit += rng.normal(0.0, noise, lit.shape[:2]).astype(np.float32)[:, :, None]
+                background = lit.clip(0, 255).astype(np.uint8)
             if i % max(1, fps) == 0:
-                area = alpha[:, :, 0] < 0.1
+                area = alpha < 0.1
                 if area.any() and cv2.absdiff(frame, background)[area].mean() > 8:
                     useful += 1
-            combined = (frame * alpha + background * (1 - alpha)).clip(0, 255).astype("uint8")
-            encoder.stdin.write(combined.tobytes())
+            encoder.stdin.write(blend(frame, background, alpha).tobytes())
             prev = gray
             if i % max(1, fps * 2) == 0:
                 say(f"New Places: drawing frame {i + 1} of {expected}")
@@ -222,7 +357,7 @@ def render(plan, edit, hidden, cfg, say=print):
     ).hexdigest()[:24]
     choices = list(files)
     rows = scenes.natural_runs(spans, fps, choices, hidden, int(cfg.get("start_look", 0)))
-    cache = Path(cfg["cache_dir"]) / "local-v2"
+    cache = Path(cfg["cache_dir"]) / "local-v3"  # 7-Dec: the seamless compositor redraws every scene
     cache.mkdir(parents=True, exist_ok=True)
     swaps = []
     session = None
