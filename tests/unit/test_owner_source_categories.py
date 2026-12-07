@@ -188,3 +188,18 @@ def test_copy_workshop_is_an_angle_across_sources_and_respects_decisions(monkeyp
     idea.title = "Copy a file into the backup folder"
     idea.lesson = "Keep a copy of the archive and restore it."
     assert not _matches("copy", idea, None)
+
+
+def test_copy_planning_recovers_reader_and_offer_decisions_without_the_word_copy(monkeypatch):
+    owner(monkeypatch)
+    idea = cand([CALL])
+    idea.lesson = ""
+    for title in ("Write to past clients when the date gives you a reason",
+                  "Test your offer with one question: I hire you. Now what happens?",
+                  "Premium and high-end are different playbooks. Pick one before you write a word."):
+        idea.title = title
+        assert _matches("copy", idea, None), title
+    idea.title = "What the first sentence promised a disappointed buyer"
+    idea.gates = {"_copywriting_lesson": True}
+    assert _matches("copy", idea, None)
+    assert not _matches("copy", idea, SimpleNamespace(decision="away"))

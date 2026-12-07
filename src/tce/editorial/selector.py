@@ -264,7 +264,13 @@ OUTPUT_SCHEMA: dict[str, Any] = {
     "required": ["candidates", "rejections"],
 }
 OWNER_OUTPUT_SCHEMA = deepcopy(OUTPUT_SCHEMA)
-OWNER_OUTPUT_SCHEMA["properties"]["candidates"]["items"]["properties"]["audience"]["enum"].append(OWNER_AUDIENCE)
+_owner_candidate_fields = OWNER_OUTPUT_SCHEMA["properties"]["candidates"]["items"]["properties"]
+_owner_candidate_fields["audience"]["enum"].append(OWNER_AUDIENCE)
+_owner_candidate_fields["copywriting_lesson"] = {
+    "type": "boolean",
+    "description": "True when the cited evidence supports a decision about what to write for a reader, offer or message.",
+}
+OWNER_OUTPUT_SCHEMA["properties"]["candidates"]["items"]["required"].append("copywriting_lesson")
 
 
 
@@ -1407,6 +1413,8 @@ def enforce_candidates(
                 "rank_score": round(rank_score, 4),
                 "citations_private": [_citation(pm) for pm in cited],
             }
+        if cited and news_rules.owner_policy(cited[0].source.workspace_id) and isinstance(raw.get("copywriting_lesson"), bool):
+            out["gates"]["_copywriting_lesson"] = raw["copywriting_lesson"]
         if cited and news_rules.owner_policy(cited[0].source.workspace_id) and primary_kind:
             out["gates"]["_primary_source_kind"] = primary_kind
             if primary_id:

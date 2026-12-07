@@ -66,7 +66,9 @@ OWNER_HIDDEN_FILTERS = ("later", "copy")
 _COPY_SUBJECT = re.compile(
     r"\b(?:copywrit(?:er|ing)|(?:sales|marketing|landing page|email|website|ad) copy|"
     r"(?:shorten(?:ing)?|tighten(?:ing)?|rewrit(?:e|ing)|edit(?:ing)?) (?:the |your )?copy|"
-    r"sales page|subject lines?|headlines?|call[s]? to action|wording|"
+    r"sales page|subject lines?|headlines?|calls? to action|wording|brand voice|"
+    r"(?:write|writing) to (?:your |past |returning |former |potential )*(?:clients?|customers?|buyers?|subscribers?)|"
+    r"(?:before you write a word|test (?:your|the|an) offer|(?:follow[- ]up|sales) emails?)|"
     r"(?:write|rewrite|reword|phrase) (?:a |an |your |the )?(?:offer|promise|guarantee))\b",
     re.I,
 )
@@ -295,6 +297,9 @@ def _matches(
         if decided in (*FILED_AWAY, "this_week", "discuss"):
             return False
         if filter_key == "copy":
+            tagged = (candidate.gates or {}).get("_copywriting_lesson")
+            if isinstance(tagged, bool):
+                return tagged
             return bool(_COPY_SUBJECT.search(f"{candidate.title or ''} {candidate.lesson or ''}"))
         if filter_key == "evergreen":
             return source_category(candidate) != "news"
