@@ -288,6 +288,7 @@ function recordingDraft(workshop, mix, count) {
   }
   const saved = (topics) => (topics || []).map((t) => ({
     id: t.candidate_id, title: t.title, evidence: t.big_idea, state: 'topic',
+    ...t.news_source,
   }));
   const demos = (workshop.studio?.build_demos || []).map((d) => ({
     id: d.moment_id, title: d.product + ': ' + d.behavior.split(/(?<=[.!?])\s/)[0],
@@ -295,7 +296,7 @@ function recordingDraft(workshop, mix, count) {
   }));
   const announcements = (workshop.studio?.primary_announcements || []).map((a) => ({
     id: a.url, title: /^v?\d[\d.]+$/.test(a.title) ? a.publisher + ' ' + a.title : a.title,
-    date: a.date, url: a.url, evidence: a.summary, state: 'proposed experiment',
+    date: a.date, publisher: a.publisher, url: a.url, evidence: a.summary, state: 'proposed experiment',
   }));
   const copies = saved(workshop.copy);
   const reservedCopy = new Set(copies.slice(0, wanted.copy).map((t) => t.id));
@@ -663,20 +664,27 @@ export function register(server, call, { reply, failure, shortId }) {
         const onList = new Set([...primary, ...reserve].map((t) => t.candidate_id));
         const shortlist = (result, eligible = () => true) => result.ok
           ? (result.data.topics || []).filter((t) => !t.decision && !t.filmed && !onList.has(t.candidate_id) && eligible(t))
-            .slice(0, 15).map(({ candidate_id, title, big_idea, source_category_label, about_software }) =>
-              ({ candidate_id, title, big_idea, source_category_label, about_software }))
+            .slice(0, 15).map(({ candidate_id, title, big_idea, source_category_label, about_software, news_source }) =>
+              ({ candidate_id, title, big_idea, source_category_label, about_software,
+                ...(news_source && { news_source: {
+                  publisher: news_source.publisher, date: news_source.date, url: news_source.url,
+                } }) }))
           : null;
         workshopData = {
           weekly_target: week.primary_slots ?? null, source_counts: week.source_counts ?? null,
           builds: shortlist(builds), copy: shortlist(copy),
-          news: shortlist(news, (t) => t.news_kind === 'ai' && !t.freshness_note?.startsWith('Went stale')),
+          news: shortlist(news, (t) => t.news_kind === 'ai' && !t.news_story_parked
+            && !t.freshness_note?.startsWith('Went stale')),
           studio: studio.ok ? studio.data : null,
         };
         workshopData.draft = recordingDraft(workshopData, mix, requestedCount ?? workshopData.weekly_target);
         const draft = workshopData.draft;
         if (draft.ideas && (mix || requestedCount !== undefined)) {
           lines.push('Requested draft. Speak each numbered title, in order, once. These are suggestions.');
-          draft.ideas.forEach((d) => lines.push(d.number + '. ' + d.subject + ': ' + d.title));
+          draft.ideas.forEach((d) => {
+            const source = d.subject === 'news' && d.publisher && d.date ? ` (${d.publisher}, ${d.date})` : '';
+            lines.push(d.number + '. ' + d.subject + ': ' + d.title + source);
+          });
           if (Object.values(draft.missing).some(Boolean)) lines.push('Unfilled slots: ' + JSON.stringify(draft.missing));
         }
         lines.push('Use the workshop data to compare two options for his audience. Open a topic by id for its evidence. '
@@ -724,6 +732,10 @@ export function register(server, call, { reply, failure, shortId }) {
       lines.push(state);
       const b = t.brief.values || {};
       if (b.big_idea) lines.push(`Big idea: ${b.big_idea}`);
+      if (t.news_source) {
+        const { publisher, date, url } = t.news_source;
+        lines.push(`Primary news source: ${publisher}, ${date}. ${url}`);
+      }
       // 18 Nov call: 6 of 11 ideas could not be decided on the big idea alone.
       // The decision pack says why now, what the source said, his angle, a
       // takeaway and the points, and names what is still missing.

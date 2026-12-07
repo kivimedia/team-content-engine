@@ -4,14 +4,16 @@ import re
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, BackgroundTasks, Depends
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 
 from tce.api.routers.editorial import get_editorial_sessionmaker
 from tce.api.routers.hooks import _http, require_owner
 from tce.editorial.lineup import pinned_code_ref, shows_software_behavior
+from tce.editorial.news_workflow import parked_news_stories, public_primary_url
 from tce.editorial.solution_names import PUBLIC_BUILD_SOLUTIONS
 from tce.hooks import format_library, library, studio_outcomes, studio_research, trend_idea
 from tce.hooks.catalog import HOOKS
@@ -77,8 +79,10 @@ async def _recent_primary_sources(db: Any, ws: uuid.UUID) -> list[dict[str, str]
                NewsItem.superseded_by.is_(None), NewsItem.content_sha256.is_not(None),
                NewsItem.primary_url.is_not(None), NewsItem.source_tier.in_(("1a", "1b")),
                ~has_candidate)
-        .order_by(NewsItem.published_at.desc(), NewsItem.id).limit(120)
+        .order_by(func.date(NewsItem.published_at).desc(), case((verdict == "publish", 0), else_=1),
+                  NewsItem.published_at.desc(), NewsItem.id).limit(120)
     )).all()
+    _, parked_urls = await parked_news_stories(db, ws)
     items: list[dict[str, str]] = []
     counts: dict[str, int] = {}
     urls: set[str] = set()
@@ -89,12 +93,16 @@ async def _recent_primary_sources(db: Any, ws: uuid.UUID) -> list[dict[str, str]
             continue
         if (meta or {}).get("news_category") != "ai" and not _AI_TOPIC.search(f"{title} {publisher or ''}"):
             continue
-        if not url.startswith("https://") or url in urls or counts.get(publisher, 0) >= 2:
+        url = public_primary_url(url)
+        if not url or url in parked_urls or url in urls:
+            continue
+        publisher = publisher or urlsplit(url).hostname
+        if counts.get(publisher, 0) >= 2:
             continue
         urls.add(url)
         counts[publisher] = counts.get(publisher, 0) + 1
         items.append({"title": title, "url": url, "date": published.date().isoformat(),
-                      "publisher": publisher or "", "appraisal": appraisal or "unappraised",
+                      "publisher": publisher, "appraisal": appraisal or "unappraised",
                       "summary": " ".join((summary or "").split())[:450]})
         if len(items) >= 8:
             break

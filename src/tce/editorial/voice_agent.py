@@ -622,6 +622,10 @@ async def topic_detail(
     focus = ""
     solution = None
     if news_rules.owner_policy(ws):
+        if candidate.news_item_id:
+            from tce.editorial.news_workflow import saved_news_fields
+
+            detail.update((await saved_news_fields(db, ws, [candidate])).get(candidate.id, {}))
         focus = (candidate.gates or {}).get("_primary_source_kind") or ""
         if candidate.freshness_role == "news":
             focus = "news_item"

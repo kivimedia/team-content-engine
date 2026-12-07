@@ -4319,6 +4319,37 @@ def test_week_workshop_provides_unassigned_copy_topics_for_voice_planning():
     assert all(request["key"].startswith("GET ") for request in result["sent"])
 
 
+def test_requested_week_preserves_public_evidence_for_saved_news():
+    source = {"publisher": "Google Workspace release notes", "date": "2026-12-03",
+              "url": "https://workspaceupdates.googleblog.com/2026/12/meet-video-recaps.html"}
+    result = run({"steps": [step("tce_week", workshop=True, mix={"build": 0, "copy": 0, "news": 2}),
+                            step("tce_topic", topic=CID)], "responses": {
+        "GET /editorial/voice/topic": {"ok": True, "data": {"status": "found",
+            "topic": {**TOPIC, "news_source": source, "decision_pack": {"evidence": ["Mentioned again on December 4."]}}}},
+        "GET /editorial/today": {"ok": True, "data": {"week": {"primary_slots": 12}}},
+        "GET /editorial/topics?filter=news": {"ok": True, "data": {"topics": [
+            {"candidate_id": "parked-story", "news_kind": "ai", "title": "Reworded previously parked story",
+             "news_source": {**source, "url": "https://workspaceupdates.googleblog.com/previous-story"},
+             "news_story_parked": True},
+            {"candidate_id": CID, "news_kind": "ai", "title": "Watch a meeting recap", "news_source": source,
+             "private_notes": "never repeat the private digest"},
+            {"candidate_id": CS, "news_kind": "ai", "title": "An older story awaiting a primary source"},
+        ]}},
+    }})
+    workshop = json.loads(result["seen"][0])["data"]["workshop"]
+    assert workshop["news"][0]["news_source"] == source
+    verified, legacy = workshop["draft"]["ideas"]
+    assert verified["id"] == CID and verified["state"] == "topic"
+    assert {key: verified[key] for key in source} == source
+    assert "Watch a meeting recap" in result["texts"][0] and source["publisher"] in result["texts"][0]
+    assert source["date"] in result["texts"][0]
+    assert all(key not in legacy for key in source)
+    assert "never repeat the private digest" not in result["seen"][0]
+    assert "Reworded previously parked story" not in result["seen"][0]
+    assert source["publisher"] in result["texts"][1] and source["date"] in result["texts"][1]
+    assert source["url"] in result["texts"][1]
+
+
 def test_requested_week_is_numbered_unique_and_prefers_demonstrable_builds():
     def topics(prefix, count, **fields):
         return [{"candidate_id": f"{prefix}-{i}", "title": f"{prefix} {i}", **fields} for i in range(count)]
