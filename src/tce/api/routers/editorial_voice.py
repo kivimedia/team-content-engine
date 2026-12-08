@@ -396,7 +396,8 @@ class IdeaResearchRequest(BaseModel):
     count: int = Field(default=3, ge=1, le=10)
     type: str = "any"
     # How far back to look in his calls or commits ("the last two weeks" = 14).
-    days: int = Field(default=21, ge=1, le=60)
+    # The idea lane applies the source-specific lookback and reports when it clips it.
+    days: int = Field(default=21, ge=1, le=3650)
     # 27-Oct (T-fa0f): the voice test call's rehearsal. Reads where a hunt would
     # start and stops: no search, no model call, no topic, no buzz.
     rehearsal: bool = False

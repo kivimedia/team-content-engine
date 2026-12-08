@@ -136,9 +136,13 @@ def sim_tokens(text: str) -> list[str]:
 
 def negations_in(text: str) -> list[str]:
     found: list[str] = []
+    fr = _fr()
     for tok in raw_tokens(text):
         if tok in EN_NEGATIONS or tok.endswith("n't"):
             found.append(tok.replace("'", ""))
+            continue
+        if fr and tok in FR_NEGATIONS:
+            found.append(tok)
             continue
         candidate = tok
         for _ in range(3):
@@ -168,6 +172,20 @@ HE_WORKSPACE_STOPWORDS = HE_STOPWORDS | frozenset(
     "בעצם כאילו יעני סתם".split()
 )
 HE_WORKSPACE_FILLERS = frozenset({"אה", "אמ", "אממ", "אהה", "אההה", "אממם", "ממ", "אום"})
+# A French workspace (8-Dec). Written without accents: tokens lose their marks
+# (_strip_marks), so "très" is read as "tres". "ne"/"n'" is not counted: spoken French
+# drops it ("c'est pas cher"), so a retake without it says the same thing.
+FR_NEGATIONS = frozenset({"pas", "jamais", "rien", "aucun", "aucune", "sans", "ni", "non"})
+FR_WORKSPACE_STOPWORDS = frozenset(
+    "les des une est sont pour par avec dans sur sous chez que qui quoi quand mais donc car "
+    "alors aussi puis apres avant encore deja tres bien plus moins tout tous toute toutes "
+    "nous vous ils elles elle lui leur leurs cette ces mon ton son mes tes ses notre votre "
+    "nos vos etre avoir ete etait fait faire cest cetait jai voila oui juste vraiment "
+    "comme ici quil quelle quon dune dun aux".split()
+)
+# Hesitations only: "ben", "bah", "hein", "du coup" are said on purpose and stay in the
+# video (the captions leave them out, see wordbox.FRENCH_FILLERS).
+FR_WORKSPACE_FILLERS = frozenset({"euh", "euhh", "euuh", "heu", "heuu", "hum"})
 
 _language: contextvars.ContextVar[str] = contextvars.ContextVar("retakes_language", default="en")
 
@@ -175,7 +193,7 @@ _language: contextvars.ContextVar[str] = contextvars.ContextVar("retakes_languag
 @contextmanager
 def language_scope(language: str) -> Iterator[None]:
     """Plan in a workspace's language ("en" = exactly as before; "he" = Hebrew fillers,
-    stopwords and sentence joins)."""
+    stopwords and sentence joins; "fr" = French hesitations, stopwords and negations)."""
     token = _language.set(language or "en")
     try:
         yield
@@ -187,12 +205,25 @@ def _he() -> bool:
     return _language.get() == "he"
 
 
+def _fr() -> bool:
+    return _language.get() == "fr"
+
+
+def _fillers() -> frozenset[str]:
+    if _he():
+        return FILLERS | HE_WORKSPACE_FILLERS
+    if _fr():
+        return FILLERS | FR_WORKSPACE_FILLERS
+    return FILLERS
+
+
 def _content_forms(text: str) -> list[tuple[str, set[str]]]:
     """Content words with their accepted spellings (Hebrew one-letter prefixes stripped)."""
     out = []
     he_stop = HE_WORKSPACE_STOPWORDS if _he() else HE_STOPWORDS
+    fr_stop = FR_WORKSPACE_STOPWORDS if _fr() else frozenset()
     for tok in sim_tokens(text):
-        if tok in EN_STOPWORDS or tok in he_stop or len(tok) < 3 or negations_in(tok):
+        if tok in EN_STOPWORDS or tok in he_stop or tok in fr_stop or len(tok) < 3 or negations_in(tok):
             continue  # negations have their own, more specific check
         forms = {tok}
         cand = tok
@@ -999,7 +1030,7 @@ def _plan_words(
             for i in u.words:
                 reason[i] = reason[i] or "junk"
     for i, _s, _e, text in rows:
-        if re.sub(r"[^\w']+", "", text).lower() in (FILLERS | HE_WORKSPACE_FILLERS if _he() else FILLERS):
+        if re.sub(r"[^\w']+", "", text).lower() in _fillers():
             reason[i] = reason[i] or "filler"
     relisten.apply_confirmed_restart_choices(timings, reason, protected, overrides)
     # The agent's words are the other half of the conversation: whatever a rule or the

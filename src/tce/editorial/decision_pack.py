@@ -77,6 +77,27 @@ def _first_sentence(text: str) -> str:
     return (match.group(1) if match else text).strip()
 
 
+def news_excerpt(raw: str | None, pitch: str, angle: str | None = None) -> str:
+    """Find the source sentence about this pitch before shortening a long announcement."""
+    from tce.editorial.dedupe import tokens
+
+    raw = (raw or "").strip()
+    if len(raw) <= 220:
+        return raw
+    wanted = tokens(pitch)
+    sentences = re.split(r"(?<=[.!?])\s+|\n+", raw)
+    # The pitch tends to repeat the vendor's headline. The public angle picks
+    # out the behavior the creator means to show inside that announcement.
+    angle_words = tokens(angle)
+
+    def relevance(item: str) -> int:
+        words = tokens(item)
+        return len(words & wanted) + len(words & angle_words)
+
+    sentence = max(sentences, key=relevance)
+    return _clip(sentence, 220)
+
+
 def _source_words(kind: Any) -> str:
     return _SOURCE_WORDS.get(str(kind or ""), "a source")
 
@@ -98,20 +119,33 @@ def _why_now(values: dict[str, Any], evidence: list[dict[str, Any]]) -> str:
         count = len({e.get("title") for e, _ in calls})
         many = f" and {count - 1} other call{'s' if count > 2 else ''}" if count > 1 else ""
         return f"It came up on your call on {_day(w)}{many}."
+    builds = [(e, w) for e, w in dated if _source_words(e.get("source_kind")) == "your code"]
+    if builds:
+        _, w = max(builds, key=lambda pair: pair[1])
+        return f"The change was recorded in your code on {_day(w)}."
     return ""
 
 
-def _evidence_lines(evidence: list[dict[str, Any]]) -> list[str]:
+def _evidence_lines(evidence: list[dict[str, Any]], solution: str) -> list[str]:
     lines: list[str] = []
     seen: set[str] = set()
     for e in evidence:
-        said = _clip(e.get("lesson") or e.get("excerpt"), 220)
+        kind = e.get("source_kind")
+        news = kind == "news_item"
+        # A summary often contains the proposed advice. The excerpt says what
+        # the announcement actually described, which is what he wants explained.
+        excerpt = e.get("excerpt") if news else None
+        said = _clip(excerpt or e.get("lesson") or e.get("excerpt"), 220)
         if not said or said in seen:
             continue
         seen.add(said)
         where = _source_words(e.get("source_kind"))
         w = _when(e.get("occurred_at"))
         head = f"From {where} on {_day(w)}" if w else f"From {where}"
+        if news and e.get("title"):
+            head += f' ({_clip(e["title"], 130)})'
+        elif where == "your code" and solution:
+            head += f" ({solution})"
         lines.append(f"{head}: {said}")
         if len(lines) == EVIDENCE_LINES:
             break
@@ -153,7 +187,13 @@ def _takes(detail: dict[str, Any]) -> str:
     return "; ".join(parts) + "."
 
 
-def build(detail: dict[str, Any], evidence: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def build(
+    detail: dict[str, Any],
+    evidence: list[dict[str, Any]] | None = None,
+    *,
+    focus: str = "",
+    solution: str = "",
+) -> dict[str, Any]:
     """The pack for one topic, from topic_detail's own dict.
 
     `evidence` is the research's evidence when a research pass finished, else what
@@ -162,6 +202,10 @@ def build(detail: dict[str, Any], evidence: list[dict[str, Any]] | None = None) 
     values = dict(((detail.get("brief") or {}).get("values")) or {})
     script = detail.get("script") or {}
     evidence = list(evidence or [])
+    # Two generic supporting moments can otherwise crowd the announcement or
+    # the actual build out of the two spoken evidence lines.
+    if focus:
+        evidence.sort(key=lambda e: e.get("source_kind") != focus)
 
     takeaway = str(values.get("takeaway") or "").strip()
     takeaway_proposed = False
@@ -179,9 +223,10 @@ def build(detail: dict[str, Any], evidence: list[dict[str, Any]] | None = None) 
             takeaway = _first_sentence(lesson) if lesson else ""
         takeaway_proposed = bool(takeaway)
 
+    primary_evidence = [e for e in evidence if e.get("source_kind") == focus]
     pack = {
-        "why_now": _why_now(values, evidence),
-        "evidence": _evidence_lines(evidence),
+        "why_now": _why_now(values, primary_evidence or evidence),
+        "evidence": _evidence_lines(evidence, solution),
         "angle": str(values.get("distinctive_perspective") or "").strip(),
         "takeaway": takeaway,
         "takeaway_proposed": takeaway_proposed,
@@ -191,4 +236,15 @@ def build(detail: dict[str, Any], evidence: list[dict[str, Any]] | None = None) 
     missing = [key for key in MISSING_WORDS if not pack[key]]
     pack["missing"] = [MISSING_WORDS[key] for key in missing]
     pack["ready"] = not any(key in missing for key in REQUIRED)
+    if focus == "news_item" and not any(
+        str(e.get("title") or "").strip() and str(e.get("excerpt") or e.get("lesson") or "").strip()
+        for e in primary_evidence
+    ):
+        pack["missing"].append("a named news source describing the change")
+        pack["ready"] = False
+    if focus in ("github_commit_group", "github_commit") and not any(
+        e.get("lesson") or e.get("excerpt") for e in primary_evidence
+    ):
+        pack["missing"].append("evidence of what changed in the build")
+        pack["ready"] = False
     return pack

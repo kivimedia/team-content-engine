@@ -524,13 +524,16 @@ MOMENTS_SCHEMA: dict[str, Any] = {
 }
 
 
+_LANGUAGE_NAMES = {"he": "Hebrew", "fr": "French"}  # 8-Dec: a French workspace's lines are French
+
+
 def moments_prompt(shots: list[dict[str, Any]], lang: str, pictures: list[dict[str, Any]] = ()) -> str:
     lines = [
         f"[{s['pick']}] ({s['out_out'] - s['out_in']:.1f}s) {s['text']}" for s in shots if s.get("text")
     ]
     length = shots[-1]["out_out"] if shots else 0.0
     text = (
-        f"Language: {'Hebrew' if lang == 'he' else 'English'}. The video is {length:.0f} seconds long, so about "
+        f"Language: {_LANGUAGE_NAMES.get(lang, 'English')}. The video is {length:.0f} seconds long, so about "
         f"{max(1, round(length / 3.5))} moments.\n\nLines:\n" + "\n".join(lines)
     )
     if pictures:
@@ -581,7 +584,7 @@ def _hole_sentences(holes: list[tuple[float, float]], shots: list[dict[str, Any]
 
 async def get_moments(
     shots: list[dict[str, Any]], lang: str, ask: Ask, pictures: list[dict[str, Any]] = (), hook: Any = None,
-    fmt: Any = None,
+    fmt: Any = None, style: str = "",
 ) -> dict[str, Any]:
     """The writer's moments, checked. Anything wrong goes back once with the exact reasons,
     a stretch with nothing on screen included; after that the good ones go ahead and the
@@ -589,10 +592,14 @@ async def get_moments(
 
     With `hook` (the hook library's pick for this topic, T-25711) the writer is asked to
     open with it, and the opening is put in by rule when its answer does not. With `fmt`
-    (a trend format on the topic, T-25834) each of its words goes on screen as he says it."""
+    (a trend format on the topic, T-25834) each of its words goes on screen as he says it.
+    `style` is the block of his style examples (style_examples.directive, T-28115); a trend
+    format is its own recipe, so with `fmt` the style block is left out."""
     from tce.hooks import edit_open, format_edit
 
     prompt = moments_prompt(shots, lang, pictures) + edit_open.directive(hook, list(pictures)) + format_edit.directive(fmt)
+    if style and fmt is None:
+        prompt += style
     try:
         answer = await ask(prompt, MOMENTS_SYSTEM, MOMENTS_SCHEMA, 0)
     except CreatorzFailed:
