@@ -520,15 +520,11 @@ body.overlay-mode .size-value { color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0
 .reader-shell[data-shade="2"] .reader-line.opening,
 .reader-shell[data-shade="3"] .reader-line.opening,
 .reader-shell[data-shade="4"] .reader-line.opening { border-left-color: #ffe08a; }
-.size-rail .shade-button { background: #2c4a6e; font-size: 1.15rem; }
-.size-rail button:disabled { opacity: .45; }
+.reader-settings .shade-button { font-size: 1.15rem; }
 /* Auto-scroll: the switch is lit while it is on, like the see-through switch,
-   and its speed sits under it only then. */
-.size-rail .scroll-toggle { margin-top: 4px; background: #2c4a6e; font-size: 1.25rem; }
-.size-rail .scroll-toggle[aria-pressed="true"] { background: var(--signal); }
-.scroll-speed { display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.speed-caption { font-size: .66rem; font-weight: 800; color: var(--ink); }
-body.overlay-mode .speed-caption { color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0, .9); }
+   and its speed row shows under it only then. */
+.reader-settings .scroll-toggle { font-size: 1.25rem; }
+.reader-settings .scroll-toggle[aria-pressed="true"] { background: var(--signal); }
 /* Words over the video: the same steps set the see-through backing. */
 body.overlay-mode .reader-shell[data-shade] .reader { background: transparent; color: #fff; }
 body.overlay-mode .studio-view > .reader-shell[data-shade="0"] { background: linear-gradient(rgba(7, 17, 31, .35), rgba(7, 17, 31, .1)); }
@@ -538,15 +534,34 @@ body.overlay-mode .studio-view > .reader-shell[data-shade="3"] { background: rgb
 body.overlay-mode .studio-view > .reader-shell[data-shade="4"] { background: rgba(0, 0, 0, .88); }
 /* The paging arrows in the number column. */
 .beat-button.beat-arrow { background: #2c4a6e; color: #fff; border-color: #2c4a6e; font-size: 1.2rem; }
-/* A short column (split screen): the size label gives its room to the buttons. */
-@media (max-height: 520px) { .size-value, .speed-caption { display: none; } }
 .kmbot-link { display: inline-flex; align-items: center; min-height: 46px; padding: 0 12px; border-radius: 23px; background: #29405e; color: #fff; font-weight: 800; font-size: .86rem; text-decoration: none; white-space: nowrap; }
 
 /* 29-Sep: A+ and A- (and the size between them) only while the camera runs -
    that is when he resizes the script. The background buttons stay. */
-body:not(.rec-live) #textBigger,
-body:not(.rec-live) #textSmaller,
-body:not(.rec-live) #textSizeValue { display: none; }
+body:not(.rec-live) #textSizeRow { display: none; }
+
+/* 8-Dec (James, phone): "can't we make the settings less chaotic, it's so stuffed
+   in". The nine rail buttons (A+, size, A-, moon, sun, auto-scroll, speed + and -)
+   now open from one Aa button, in a small panel over the top of the words, a
+   labelled row each. Aa stays during a take: that is when he resizes the words. */
+.reader-shell { position: relative; }
+.size-rail .settings-toggle { font-family: Georgia, serif; font-size: 1.15rem; }
+.size-rail .settings-toggle[aria-expanded="true"] { background: var(--signal); }
+.reader-settings {
+  position: absolute; top: 8px; inset-inline-end: 56px; z-index: 28;
+  display: grid; gap: 8px; padding: 10px 12px; max-height: calc(100% - 16px); overflow-y: auto;
+  background: var(--ink); color: #fff; border-radius: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+}
+.reader-settings[hidden], .settings-row[hidden] { display: none; }
+.settings-row { display: flex; align-items: center; gap: 8px; }
+.settings-label { min-width: 6.5em; font: 800 .82rem "Trebuchet MS", sans-serif; color: #fff; }
+.reader-settings button { width: 44px; min-height: 44px; border: 0; border-radius: 8px; background: #2c4a6e; color: #fff; font-weight: 900; font-size: 1rem; }
+.reader-settings button:disabled { opacity: .45; }
+.reader-settings .size-value { min-width: 2.8em; text-align: center; color: #fff; font-size: .8rem; text-shadow: none; }
+/* While he is talking the top bar is Points and Full script only: swap and
+   words-over-video change the whole screen, so they wait for Pause. */
+body.rec-live:not(.rec-paused) .tabs .tab-icon { display: none; }
+body.rec-live:not(.rec-paused) .tabs { grid-template-columns: 1fr 1fr; }
 .topbar-actions { display: flex; align-items: center; gap: 8px; }
 .talk-link { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 
