@@ -25,6 +25,12 @@ from tests.unit.test_recording_studio_walk_safety import LANDSCAPE_CAMERA, _reco
 
 pytest.importorskip("playwright.sync_api")
 
+
+def _settings(page):
+    """8-Dec: text size, background and auto-scroll open from the Aa button."""
+    if page.locator("#readerSettings").is_hidden():
+        page.click("#readerSettingsButton")
+
 # A real take is minutes long; eight short phrases fit on one screen and never scroll.
 LONG_SCRIPT = [
     f"Phrase {n}: the coach keeps talking about the call, the pause and the question that follows it."
@@ -81,6 +87,7 @@ def _full_script(page):
     page.wait_for_function("() => document.getElementById('reader').classList.contains('script')")
     page.evaluate("() => { document.getElementById('reader').scrollTop = 0; }")
     if page.get_attribute("#scrollToggle", "aria-pressed") != "true":
+        _settings(page)
         page.click("#scrollToggle")
 
 
@@ -193,6 +200,7 @@ def test_speed_plus_is_faster_and_the_end_of_the_text_stops_it(long_script, stud
         _record(page, LEAD_S + 0.6)
         slow = _rate(page, 2.0)
         for _ in range(5):
+            _settings(page)
             page.click("#scrollFaster")
         assert page.locator("#scrollSpeedValue").inner_text().strip() == "180"
         fast = _rate(page, 2.0)
@@ -225,6 +233,7 @@ def test_auto_scroll_starts_off_in_both_tabs_and_each_tab_keeps_its_own_switch(l
         _record(page, LEAD_S + 0.6)
         assert _rate(page, 1.0) == 0, "the words moved by themselves with auto-scroll off"
         # Switched on in Points mid-take: they move, and Full script keeps its own (off) switch.
+        _settings(page)
         page.click("#scrollToggle")
         page.wait_for_timeout(int((LEAD_S + 0.4) * 1000))
         assert _rate(page, 1.0) > 2, "switched on mid-take, the points did not move"
@@ -278,7 +287,7 @@ def test_a_point_number_moves_the_words_and_the_lit_number_follows_them(long_scr
 RAIL_JS = """
 () => {
   const read = (id, name) => document.getElementById(id)?.getAttribute(name) || null;
-  const rail = document.querySelector('.size-rail');
+  const rail = document.getElementById('readerSettings');
   const visible = [...rail.querySelectorAll('*')]
     .filter((el) => el.getBoundingClientRect().height && getComputedStyle(el).visibility !== 'hidden')
     .flatMap((el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.nodeValue.trim()))
@@ -310,9 +319,10 @@ def test_the_auto_scroll_controls_speak_hebrew_on_a_hebrew_page(server):  # noqa
         page.locator("#hookView .hook-option").first.locator(".hook-use").click()
         page.wait_for_selector("#studioView:not([hidden])")
         page.click("#scriptTab")
-        page.wait_for_selector("#scrollToggle")
+        page.wait_for_selector("#readerSettingsButton")
         latin = re.compile(r"[A-Za-z]{3,}")
         # Switching it on says what it did, in Hebrew, and shows the speed under it.
+        _settings(page)
         page.click("#scrollToggle")
         page.wait_for_selector("#notice:not([hidden])")
         notice = page.locator("#notice").inner_text()

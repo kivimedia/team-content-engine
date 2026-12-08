@@ -210,23 +210,39 @@
         <!-- Text size, where the scroll slider was. The slider was "very un
              intuitive, first too slow then too fast" and the words scroll with a
              finger anyway; the size is the thing he actually adjusts. -->
+        <!-- 8-Dec (James, phone): "can't we make the settings less chaotic, it's so
+             stuffed in". Nine buttons stood down the right edge. Now one Aa button
+             opens them in a small panel over the words; a tap on Aa or anywhere
+             else closes it. -->
         <nav class="size-rail" aria-label="Text size">
-          <button id="textBigger" type="button" aria-label="Bigger text">A+</button>
-          <span id="textSizeValue" class="size-value" aria-live="polite">100%</span>
-          <button id="textSmaller" type="button" aria-label="Smaller text">A&#8722;</button>
+          <button id="readerSettingsButton" class="settings-toggle" type="button" aria-expanded="false" aria-controls="readerSettings" aria-label="Text and scroll settings" title="Text and scroll settings">Aa</button>
+        </nav>
+        <div id="readerSettings" class="reader-settings" role="group" aria-label="Text and scroll settings" hidden>
+          <div id="textSizeRow" class="settings-row">
+            <span class="settings-label">Text size</span>
+            <button id="textSmaller" type="button" aria-label="Smaller text">A&#8722;</button>
+            <span id="textSizeValue" class="size-value" aria-live="polite">100%</span>
+            <button id="textBigger" type="button" aria-label="Bigger text">A+</button>
+          </div>
           <!-- The background behind the words: darker makes white letters pop. -->
-          <button id="shadeDarker" class="shade-button" type="button" aria-label="Darker background" title="Darker background">&#9790;</button>
-          <button id="shadeLighter" class="shade-button" type="button" aria-label="Lighter background" title="Lighter background">&#9728;</button>
+          <div class="settings-row">
+            <span class="settings-label">Background</span>
+            <button id="shadeLighter" class="shade-button" type="button" aria-label="Lighter background" title="Lighter background">&#9728;</button>
+            <button id="shadeDarker" class="shade-button" type="button" aria-label="Darker background" title="Darker background">&#9790;</button>
+          </div>
           <!-- Auto-scroll (27-Oct): the words move by themselves while recording,
                at a speed in words per minute, not the old slider's pixels. -->
-          <button id="scrollToggle" class="scroll-toggle" type="button" aria-pressed="false" aria-label="Scroll the words by themselves" title="Scroll the words by themselves">&#8650;</button>
-          <div id="scrollSpeed" class="scroll-speed" hidden>
-            <span class="speed-caption">Speed</span>
-            <button id="scrollFaster" type="button" aria-label="Faster scrolling" title="Faster scrolling">+</button>
-            <span id="scrollSpeedValue" class="size-value" aria-live="polite" title="Words a minute">130</span>
-            <button id="scrollSlower" type="button" aria-label="Slower scrolling" title="Slower scrolling">&#8722;</button>
+          <div class="settings-row">
+            <span class="settings-label">Auto-scroll</span>
+            <button id="scrollToggle" class="scroll-toggle" type="button" aria-pressed="false" aria-label="Scroll the words by themselves" title="Scroll the words by themselves">&#8650;</button>
           </div>
-        </nav>
+          <div id="scrollSpeed" class="settings-row scroll-speed" hidden>
+            <span class="settings-label speed-caption">Speed</span>
+            <button id="scrollSlower" type="button" aria-label="Slower scrolling" title="Slower scrolling">&#8722;</button>
+            <span id="scrollSpeedValue" class="size-value" aria-live="polite" title="Words a minute">130</span>
+            <button id="scrollFaster" type="button" aria-label="Faster scrolling" title="Faster scrolling">+</button>
+          </div>
+        </div>
       </div>
 
       <div class="session-strip" id="sessionStrip" hidden>

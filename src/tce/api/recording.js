@@ -326,6 +326,9 @@ function rebindIdeas(ideas, next) {
     const view = document.getElementById("studioView");
     if (view) view.classList.toggle("is-recording", Boolean(active));
     document.body.classList.toggle("rec-live", Boolean(active));
+    // A new take always starts unpaused, and the screen reflows: the Aa panel closes.
+    document.body.classList.remove("rec-paused");
+    closeReaderSettings();
     paintControls();
     if (state.idea && state.mode === "points") renderReader();
   }
@@ -2040,12 +2043,14 @@ function rebindIdeas(ideas, next) {
       state.recorder.pause();
       $("pauseButton").textContent = "Resume";
       $("recordingFlag").hidden = true;
+      document.body.classList.add("rec-paused");
       showNotice("Paused. The current clip is still open.");
     } else if (state.recorder.state === "paused") {
       state.activeStartedAt = performance.now();
       state.recorder.resume();
       $("pauseButton").textContent = "Pause";
       $("recordingFlag").hidden = false;
+      document.body.classList.remove("rec-paused");
       kickAutoScroll();
     }
   }
@@ -2737,6 +2742,27 @@ function rebindIdeas(ideas, next) {
   $("shadeLighter").addEventListener("click", () => changeShade(-1));
   // The number column pages by its own height, so a resize re-pages it.
   if (window.ResizeObserver) new ResizeObserver(() => { if (state.idea) renderBeats(); }).observe($("beatRail"));
+  /* 8-Dec (James): one Aa button opens text size, background and auto-scroll in a
+     small panel; Aa again, Escape or a tap anywhere else closes it. */
+  function closeReaderSettings() {
+    const panel = document.getElementById("readerSettings");
+    if (!panel || panel.hidden) return;
+    panel.hidden = true;
+    document.getElementById("readerSettingsButton")?.setAttribute("aria-expanded", "false");
+  }
+  $("readerSettingsButton").addEventListener("click", () => {
+    const panel = $("readerSettings");
+    if (!panel.hidden) { closeReaderSettings(); return; }
+    panel.hidden = false;
+    $("readerSettingsButton").setAttribute("aria-expanded", "true");
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (event.target.closest?.("#readerSettings, #readerSettingsButton")) return;
+    closeReaderSettings();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeReaderSettings();
+  });
   $("textBigger").addEventListener("click", () => changeTextSize(.1));
   $("textSmaller").addEventListener("click", () => changeTextSize(-.1));
   restoreTextSize();
