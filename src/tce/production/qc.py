@@ -34,7 +34,7 @@ import re
 from difflib import SequenceMatcher
 from typing import Any
 
-from tce.production import tightcut, wordbox
+from tce.production import retakes, tightcut, wordbox
 from tce.production.media import LOUDNESS_LUFS, LOUDNESS_PEAK_DB
 
 QC_VERSION = "qc-v1"
@@ -623,6 +623,9 @@ def caption_playback(
     if not data or not heard:
         return skipped("no independently timed audio and caption pair")
     boxes = data.get("boxes") if data.get("mode") == "wordbox" else None
+    # What was heard again is split like the first transcript ("d" + "'acheter"); the
+    # captions show the French word whole, and so does what it is compared with.
+    heard = retakes.join_split_words(heard, language)
     if boxes and language == "fr":
         marks = wordbox.filler_marks([str(w.get("text") or "").strip() for w in heard], language)
         heard = [w for w, filler in zip(heard, marks, strict=True) if not filler]
@@ -711,7 +714,9 @@ def check_captions(
         return skipped("this render has no caption data to check")
     # French word boxes leave out "du coup", "ben", "hein" (8-Dec); plain cue lines keep them.
     boxed = language if data.get("mode") == "wordbox" else "en"
-    words = spoken(expected if expected is not None else data["words"], boxed)
+    # A French word the recogniser split ("d" + "'acheter") is captioned whole (8-Dec).
+    said = retakes.join_split_words(expected if expected is not None else data["words"], language)
+    words = spoken(said, boxed)
     if not words:
         return skipped("there are no spoken words to caption", words=0, captioned=0)
     want = [wordbox.shown(str(w["text"])) for w in words]

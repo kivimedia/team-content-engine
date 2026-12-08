@@ -33,7 +33,7 @@ from typing import Any
 from tce.production.creatorz.engine.creatorz_reel import compose_plan
 from tce.production.creatorz.engine.creatorz_reel import cut as engine_cut
 from tce.production.creatorz.engine.creatorz_reel import plan as engine_plan
-from tce.production.retakes import CAPTION_GAP_S, EDIT_FPS
+from tce.production.retakes import CAPTION_GAP_S, EDIT_FPS, join_split_words
 from tce.settings import settings
 
 _log = logging.getLogger(__name__)
@@ -171,13 +171,18 @@ def bed_for(upload_id: uuid.UUID) -> str | None:
     return str(beds[int(hashlib.sha256(str(upload_id).encode()).hexdigest(), 16) % len(beds)])
 
 
-def engine_words(plan_words: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The plan's kept words as the engine reads them. "[sound]" marks a noise, not a word."""
-    return [
+def engine_words(
+    plan_words: list[dict[str, Any]], language: str = "en", anchors: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """The plan's kept words as the engine reads them. "[sound]" marks a noise, not a word.
+    In a French workspace a word the recogniser split ("d" + "'acheter") is one word, so
+    its caption reads "d'acheter" (8-Dec); a word a caption note starts on stays its own."""
+    words = [
         {"text": str(w["text"]), "start_s": float(w["start"]), "end_s": float(w["end"])}
         for w in plan_words
         if str(w.get("text") or "").strip() and str(w.get("text")) != "[sound]"
     ]
+    return join_split_words(words, language, anchors)
 
 
 def shots_for(keep: list[list[float]], words: list[dict[str, Any]]) -> list[dict[str, Any]]:
