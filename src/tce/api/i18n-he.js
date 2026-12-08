@@ -865,7 +865,14 @@
     "The editor finished without a written reply.": "העורך סיים בלי תשובה כתובה.",
     "The editor's answer has not come back here yet. It will be in the editor's chat in KM BOT.":
       "התשובה של העורך עוד לא הגיעה לכאן. היא תופיע בצ'אט של העורך ב-KM BOT.",
-    "The editor could not answer that.": "העורך לא הצליח לענות על זה."
+    "The editor could not answer that.": "העורך לא הצליח לענות על זה.",
+
+    // 8-Dec-2026 (T-14573): left in English on his rules page and the opening step
+    // (test_matan_every_screen_hebrew listed them; Malki's screens showed them too).
+    "Rules from your notes": "כללים מההערות שלך",
+    "Or write your own opening": "או לכתוב פתיחה משלך",
+    "Use my opening": "להשתמש בפתיחה שלי",
+    "The first line you will say on camera": "המשפט הראשון שאומרים מול המצלמה"
   };
 
   // The weekday letters an Israeli reads in a date ("ביום ה' 8.10"), Sunday first.

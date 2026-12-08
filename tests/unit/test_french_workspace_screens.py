@@ -251,6 +251,74 @@ def test_the_capacity_banner_is_one_french_line_in_israel_time(iso, want):
     assert got == want
 
 
+# --- Her Talk page (KM BOT's voice.html on her host, Ziv "talk + he", 8-Dec) --------------
+# Her vhost swaps the page's /i18n-he.js tag for this file. These are the words KM BOT's
+# web/voice.html (8-Dec-2026) writes on a client's call; the page is not in this repo, so
+# its list lives here. A new Talk word or tool on KM BOT's side goes here and in i18n-fr.js.
+
+TALK_PAGE = [
+    # fixed labels
+    "Talk to KM BOT", "Voice call", "Background", "Light", "Dark", "Console", "Back", "Talk to",
+    "checking the box…", "board loads when you press Talk", "Talk", "Stop", "Mute", "Unmute",
+    "Mute your microphone", "Unmute your microphone", "Your camera, as the video records it",
+    "Keep listening in other apps", "Press Talk, allow the microphone, and just speak.",
+    "Voice and language settings", "Updates waiting",
+    "Finished while you were talking. I will offer them at the next pause, or read one here.",
+    "Conversation", "The conversation will appear here.", "…or type it, if a name came out wrong",
+    "Send", "You", "Work you handed over", "An update", "Read it", "Nothing came back.", "Show all", "Show less",
+    "A spoken conversation. Say what you want changed; it will tell you what it did.",
+    # the status line under Talk
+    "Connecting…", "Natural voice connecting…", "Listening - just talk.", "Listening.", "Thinking…",
+    "Speaking - press Esc to cut in.", "Listening mode - say over to you when you're done.",
+    "Muted. The agent cannot hear you until you press Unmute.", "Hanging up…", "Call ended.",
+    "Call ended. Press Talk to start again.",
+    "This browser has no speech recognition, so type below instead. Chrome has it.",
+    "Talk is in a small window now. Open Waze or any app and keep talking. Tap the window to come back.",
+    "The voice service is not answering right now. Try again in a minute, or go Back.",
+    "The voice service is not answering right now. Try again in a minute.",
+    "The voice service is not answering right now. Try again in a moment.",
+    "Part of what you said on the call did not reach me", "Say it again or type it here.",
+    # the voice pill
+    "Not connected", "Reconnecting…", "not signed in", "not answering", "Browser voice",
+    "Browser voice · natural voice didn't connect", "The voice OpenAI reports it is using", "The voice asked for",
+    # lines with a name, a number or a model in them
+    "Talk to TCE", "Waking TCE…", "Moving you to jack…", "voice · marin", "2 waiting", "1 running", "3 finished",
+    "Ready · offered by voice", "Did not go through · waiting for a pause",
+    "Grok Voice 3 · Grok didn't connect", "GPT Live 1 did not connect, so this call is on the backup voice",
+    "Your phone would not open the small window (NotAllowedError), so Talk stops hearing you about 10 seconds after "
+    "you leave this screen.",
+    "A spoken conversation with Doni. Ask about any open ticket, give instructions, and keep talking while the work runs.",
+]
+# The same word in French and in English: present in the dictionary, written as is.
+TALK_SAME = {"Console", "Conversation"}
+# KM BOT's TOOL_SAID (web/voice.html, 8-Dec-2026): what the call is doing, after "· ".
+TALK_TOOLS = [
+    "reading the ticket board", "opening that ticket", "handing that over", "checking what is running",
+    "reading back what the agent did", "thinking it over", "moving the call", "reading the week",
+    "opening the topic", "making the change", "recording the decision", "putting it away", "bringing it back",
+    "choosing the hook", "reordering the week", "undoing that", "writing the script", "finding more hooks",
+    "researching it", "saving the idea", "looking for ideas", "reading the recordings", "reading the posts",
+    "publishing", "finding that moment", "saving the note", "reading the notes", "making the new version",
+    "going back a version", "checking the edit", "reading the rules", "reading the edit", "settling the hold",
+    "working on it", "call moved from tce to jack",
+]
+
+
+@needs_node
+def test_every_word_of_her_talk_page_is_french():
+    path = json.dumps(str(API / "i18n-fr.js"))
+    lines = TALK_PAGE + ["· " + tool for tool in TALK_TOOLS]
+    got = _node(f"const t = require({path}).translate;"
+                f"process.stdout.write(JSON.stringify({json.dumps(lines)}.map((s) => t(s))));")
+    left = [s for s, fr in zip(lines, got, strict=True)
+            if fr is None or (fr == s and s not in TALK_SAME)]
+    assert left == []
+    said = dict(zip(lines, got, strict=True))
+    assert said["Voice call"] == "Appel vocal"
+    assert said["· reading the week"] == "· lecture de la semaine"
+    assert said["Talk to TCE"] == "Parler à TCE"
+
+
 # --- Every screen of her login in a real browser, phone and desktop ------------------
 
 FR_DAYS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]  # weekday() order

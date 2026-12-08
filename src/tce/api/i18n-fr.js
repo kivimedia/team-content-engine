@@ -963,7 +963,13 @@
     "The editor finished without a written reply.": "Le monteur a terminé sans réponse écrite.",
     "The editor's answer has not come back here yet. It will be in the editor's chat in KM BOT.":
       "La réponse du monteur n'est pas encore arrivée ici. Elle sera dans la conversation du monteur sur KM BOT.",
-    "The editor could not answer that.": "Le monteur n'a pas pu répondre à cela."
+    "The editor could not answer that.": "Le monteur n'a pas pu répondre à cela.",
+    // 8-Dec-2026 (T-14573): left in English on his rules page and the opening step
+    // (test_matan_every_screen_hebrew listed them; Malki's screens showed them too).
+    "Rules from your notes": "Règles tirées de vos notes",
+    "Or write your own opening": "Ou écrivez votre propre accroche",
+    "Use my opening": "Utiliser mon accroche",
+    "The first line you will say on camera": "La première phrase que vous direz face caméra"
   };
 
   // Strings the Hebrew file does not have, seen on a French login's screens.
@@ -976,17 +982,109 @@
     // Found by the French every-screen walk (test_french_workspace_screens.py, 8-Dec).
     "TCE posts only to the owner's own accounts. Copy this post and publish it from your own Instagram, Facebook page, YouTube and TikTok.":
       "TCE ne publie que sur les comptes de son propriétaire. Copiez cette publication et publiez-la depuis vos propres comptes Instagram, page Facebook, YouTube et TikTok.",
-    "Rules from your notes": "Règles tirées de vos notes",
     "Jennifer's voice needs its own sign-in on this phone. Sign in, then come back. Typing still works.":
       "La voix de Jennifer demande sa propre connexion sur ce téléphone. Connectez-vous, puis revenez. Écrire fonctionne toujours.",
-    "Or write your own opening": "Ou écrivez votre propre accroche",
-    "Use my opening": "Utiliser mon accroche",
-    "The first line you will say on camera": "La première phrase que vous direz face caméra",
     // The reader's one Aa button (GitHub master, 033bef2): its words are in the Hebrew file
     // there, so the French file has them before that change reaches the live server.
     "Text and scroll settings": "Réglages du texte et du défilement",
     "Background": "Fond",
     "Auto-scroll": "Défilement auto"
+  };
+
+  /* Her Talk page (8-Dec-2026, Ziv "talk + he"). The call page is KM BOT's voice.html,
+     served on her own host; her vhost swaps its /i18n-he.js tag for this file, so these
+     are the words that page writes on a client's call: the fixed labels, the status
+     line under Talk, the voice pill, waiting updates, and the tool line ("· reading the
+     week"). tests/unit/test_french_workspace_screens.py holds the page's list (KM BOT
+     web/voice.html of 8-Dec) and fails on any of them left English. */
+  var TALK = {
+    "Talk to KM BOT": "Parler à KM BOT",
+    "Voice call": "Appel vocal",
+    "A spoken conversation. Say what you want changed; it will tell you what it did.":
+      "Une conversation à voix haute. Dites ce que vous voulez changer ; l'agent vous dira ce qu'il a fait.",
+    "Light": "Clair",
+    "Dark": "Sombre",
+    "Console": "Console",
+    "Back": "Retour",
+    "Talk to": "Parler à",
+    "Talk": "Parler",
+    "checking the box…": "vérification du serveur…",
+    "board loads when you press Talk": "le tableau se charge quand vous appuyez sur Parler",
+    "Mute": "Muet",
+    "Unmute": "Réactiver",
+    "Mute your microphone": "Couper votre micro",
+    "Unmute your microphone": "Réactiver votre micro",
+    "Your camera, as the video records it": "Votre caméra, telle que la vidéo l'enregistre",
+    "Keep listening in other apps": "Continuer l'écoute dans d'autres applis",
+    "Press Talk, allow the microphone, and just speak.": "Appuyez sur Parler, autorisez le micro, et parlez simplement.",
+    "Voice and language settings": "Réglages de la voix et de la langue",
+    "Updates waiting": "Mises à jour en attente",
+    "Finished while you were talking. I will offer them at the next pause, or read one here.":
+      "Terminées pendant que vous parliez. Je vous les proposerai à la prochaine pause, ou lisez-en une ici.",
+    "An update": "Une mise à jour",
+    "Read it": "La lire",
+    "Nothing came back.": "Rien n'est revenu.",
+    "Conversation": "Conversation",
+    "The conversation will appear here.": "La conversation s'affichera ici.",
+    "…or type it, if a name came out wrong": "…ou écrivez-le, si un nom a été mal compris",
+    "Work you handed over": "Travail transmis",
+    "Show all": "Tout afficher",
+    "Show less": "Afficher moins",
+    // The status line under Talk
+    "Connecting…": "Connexion…",
+    "Natural voice connecting…": "Connexion de la voix naturelle…",
+    "Listening - just talk.": "À l'écoute - parlez simplement.",
+    "Listening.": "À l'écoute.",
+    "Thinking…": "Réflexion…",
+    "Speaking - press Esc to cut in.": "L'agent parle - appuyez sur Échap pour l'interrompre.",
+    // Listening mode is the owner's (never a client seat); its cue words stay as they work.
+    "Listening mode - say over to you when you're done.": "Mode écoute - dites « over to you » quand vous avez fini.",
+    "Muted. The agent cannot hear you until you press Unmute.": "Micro coupé. L'agent ne vous entend pas tant que vous n'appuyez pas sur Réactiver.",
+    "Hanging up…": "Raccrochage…",
+    "Call ended.": "Appel terminé.",
+    "Call ended. Press Talk to start again.": "Appel terminé. Appuyez sur Parler pour recommencer.",
+    "This browser has no speech recognition, so type below instead. Chrome has it.":
+      "Ce navigateur n'a pas de reconnaissance vocale : écrivez plutôt ci-dessous. Chrome l'a.",
+    "Talk is in a small window now. Open Waze or any app and keep talking. Tap the window to come back.":
+      "Parler est maintenant dans une petite fenêtre. Ouvrez Waze ou une autre appli et continuez à parler. Touchez la fenêtre pour revenir.",
+    "The voice service is not answering right now. Try again in a minute, or go Back.":
+      "Le service vocal ne répond pas pour l'instant. Réessayez dans une minute, ou touchez Retour.",
+    "The voice service is not answering right now. Try again in a minute.":
+      "Le service vocal ne répond pas pour l'instant. Réessayez dans une minute.",
+    "The voice service is not answering right now. Try again in a moment.":
+      "Le service vocal ne répond pas pour l'instant. Réessayez dans un instant.",
+    "Part of what you said on the call did not reach me": "Une partie de ce que vous avez dit pendant l'appel ne m'est pas parvenue",
+    "Say it again or type it here.": "Redites-le ou écrivez-le ici.",
+    // The voice pill
+    "Not connected": "Non connecté",
+    "Reconnecting…": "Reconnexion…",
+    "not signed in": "non connecté",
+    "not answering": "ne répond pas",
+    "Browser voice": "Voix du navigateur",
+    "Browser voice · natural voice didn't connect": "Voix du navigateur · la voix naturelle ne s'est pas connectée",
+    "The voice OpenAI reports it is using": "La voix qu'OpenAI dit utiliser",
+    "The voice asked for": "La voix demandée"
+  };
+
+  // What the call is doing, as KM BOT's TOOL_SAID writes it after "· ".
+  var TALK_TOOLS = {
+    "reading the ticket board": "lecture du tableau des tickets", "opening that ticket": "ouverture du ticket",
+    "handing that over": "transmission en cours", "checking what is running": "vérification de ce qui tourne",
+    "reading back what the agent did": "relecture de ce que l'agent a fait", "thinking it over": "réflexion",
+    "moving the call": "transfert de l'appel", "reading the week": "lecture de la semaine",
+    "opening the topic": "ouverture du sujet", "making the change": "modification en cours",
+    "recording the decision": "enregistrement de la décision", "putting it away": "mise de côté",
+    "bringing it back": "récupération", "choosing the hook": "choix de l'accroche",
+    "reordering the week": "réorganisation de la semaine", "undoing that": "annulation",
+    "writing the script": "rédaction du script", "finding more hooks": "recherche d'autres accroches",
+    "researching it": "recherche en cours", "saving the idea": "enregistrement de l'idée",
+    "looking for ideas": "recherche d'idées", "reading the recordings": "lecture des enregistrements",
+    "reading the posts": "lecture des publications", "publishing": "publication",
+    "finding that moment": "recherche de ce moment", "saving the note": "enregistrement de la note",
+    "reading the notes": "lecture des notes", "making the new version": "création de la nouvelle version",
+    "going back a version": "retour à la version précédente", "checking the edit": "vérification du montage",
+    "reading the rules": "lecture des règles", "reading the edit": "lecture du montage",
+    "settling the hold": "levée de la retenue", "working on it": "en cours"
   };
 
   var NBSP = String.fromCharCode(160);   // no-break space
@@ -997,6 +1095,7 @@
   }
 
   Object.keys(EXTRA).forEach(function (key) { EXACT[key] = EXTRA[key]; });
+  Object.keys(TALK).forEach(function (key) { EXACT[key] = TALK[key]; });
   Object.keys(EXACT).forEach(function (key) { EXACT[key] = nb(EXACT[key]); });
 
   var FR_DAYS = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
@@ -1301,7 +1400,31 @@
     // A typed Book comment KM BOT did not take (book.js)
     [/^Comment not sent: ([\s\S]*)\. Your draft is saved\.$/, "Commentaire non envoyé : $1. Votre brouillon est enregistré."],
     // French only: the person switch while it opens the other person's pages.
-    [/^Opening (.+)\.\.\.$/, "Ouverture de $1..."]
+    [/^Opening (.+)\.\.\.$/, "Ouverture de $1..."],
+    // French only: her Talk page (KM BOT voice.html), lines with a name, a number or a tool.
+    [/^· (.+)$/, function (_, what) {
+      var moved = /^call moved from (.+) to (.+)$/.exec(what);
+      if (moved) return "· appel transféré de " + moved[1] + " à " + moved[2];
+      return "· " + (TALK_TOOLS[what] ? nb(TALK_TOOLS[what]) : tr(what));
+    }],
+    [/^Talk to (.+)$/, "Parler à $1"],
+    [/^A spoken conversation with (.+)\. Ask about any open ticket, give instructions, and keep talking while the work runs\.$/,
+      "Une conversation à voix haute avec $1. Posez vos questions sur un ticket ouvert, donnez des consignes, et continuez à parler pendant que le travail avance."],
+    [/^Waking (.+)…$/, "Réveil de $1…"],
+    [/^Moving you to (.+)…$/, "Transfert vers $1…"],
+    [/^Your phone would not open the small window \(([\s\S]*)\), so Talk stops hearing you about 10 seconds after you leave this screen\.$/,
+      "Votre téléphone n'a pas ouvert la petite fenêtre ($1) : Parler cessera de vous entendre environ 10 secondes après que vous aurez quitté cet écran."],
+    [/^voice · (.+)$/, "voix · $1"],
+    [/^(.+) · (Live|Gemini|Eleven|Grok) didn't connect$/, "$1 · $2 ne s'est pas connecté"],
+    [/^(GPT Live 1|Gemini Live|Eleven Realtime|Grok Voice 3) did not connect, so this call is on the backup voice$/,
+      "$1 ne s'est pas connecté : cet appel utilise la voix de secours"],
+    [/^(\d+) waiting$/, "$1 en attente"],
+    [/^(Did not go through|Ready) · (offered by voice|waiting for a pause)$/, function (_, state, how) {
+      return nb((state === "Ready" ? "Prête" : "Non aboutie") + " · "
+        + (how === "offered by voice" ? "proposée à l'oral" : "en attente d'une pause"));
+    }],
+    [/^(\d+) running$/, "$1 en cours"],
+    [/^(\d+) finished$/, "$1 terminés"]
   ];
   // The fixed words of every pattern get French spacing too; what a pattern captures
   // (her words, a name, a number) is put back exactly as it came.
