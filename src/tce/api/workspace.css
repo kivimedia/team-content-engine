@@ -157,6 +157,9 @@ main { width: min(100%, 860px); margin: 0 auto; }
 .card .big-idea { margin: 8px 0 0; color: var(--body); line-height: 1.45; }
 .card .why { margin: 10px 0 0; color: var(--moss); font-weight: 700; line-height: 1.4; font-size: .92rem; }
 .card .source { display: block; margin-top: 8px; color: var(--helper); font-size: .84rem; }
+.style-card ul { margin: 6px 0 0; padding-inline-start: 1.2em; color: var(--body); line-height: 1.45; }
+.style-card li + li { margin-top: 4px; }
+.style-examples + h2, .style-examples { margin-top: 18px; }
 .solution-line, .title-suggestion {
   margin: 8px 0 0; color: var(--ink); font-size: .9rem; line-height: 1.4;
   overflow-wrap: anywhere;
@@ -733,6 +736,17 @@ input,textarea,select { font-size:max(16px,1rem); }
 .creator-empty { margin: 0 0 14px; color: var(--body); }
 .creator-resume { margin: -4px 0 12px; color: var(--helper); }
 .batch-finish { color: #8c1725; font-weight: 700; }
+.batch-new { color: #1f4aa8; font-weight: 700; }
+/* 2-Dec (T-27128): "Record this now" and what kind of job it is. */
+.record-now { margin: 22px 0 10px; color: #ac2935; font-weight: 800; font-size: 1.05rem;
+  text-transform: uppercase; letter-spacing: .04em; }
+.task-type { margin: 0 0 14px; padding: 10px 14px; border-radius: 10px; border-inline-start: 5px solid;
+  display: flex; flex-direction: column; gap: 3px; color: var(--ink); line-height: 1.35; }
+.task-type b { font-size: 1.08rem; }
+.task-type span { color: var(--body); }
+.task-finish { background: #fdeef0; border-color: #ac2935; }
+.task-new { background: #edf2fd; border-color: #2455cf; }
+.record-after { margin: -4px 0 14px; color: var(--helper); }
 .batch-picker { margin-top: 8px; }
 .batch-picker summary { cursor: pointer; padding: 12px 0; color: var(--lake); font-weight: 700; }
 .batch-picker fieldset { margin: 4px 0 14px; border: 1px solid var(--line); border-radius: 8px; }

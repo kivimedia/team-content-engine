@@ -58,20 +58,56 @@ HOLD_GAP_S = 0.2  # the box stays on through a gap shorter than this
 
 FILLERS = {"um", "uh", "ah", "er", "erm", "hmm", "mm", "umm", "uhh", "ehh", "uhm"}
 HEBREW_FILLERS = {"אה", "אמ", "אממ", "אהה", "אההה", "אממם", "ממ", "אום"}
+# 8-Dec, a French workspace: hesitations and the spoken tics a caption leaves out. They
+# are still heard ("du coup", "ben", "hein" are not cut from the video, only from the
+# words on screen). "Ben" in the middle of a sentence is a name and stays; "du coup de"
+# is a real blow ("du coup de foudre") and stays.
+FRENCH_FILLERS = {"euh", "euhh", "euuh", "heu", "heuu", "hum", "ben", "bah", "hein"}
+_FRENCH_PAIRS = {("du", "coup")}
 _BARE = re.compile(r"[^\w']+")
 # The bundled Roboto is the Latin-1 build (review, 28-Sep: ā, č, ł drew as empty
 # boxes); a word it cannot draw keeps the plain libass captions.
 _LATIN = re.compile(r"^[\x00-\xff\u2018-\u201f\u2026]*$")
 # Heebo: Latin-1, Hebrew letters and points, maqaf/geresh/gershayim, dashes, quotes.
 _HEBREW = re.compile(r"^[\x00-\xff\u0590-\u05ff\u2010-\u2014\u2018-\u201f\u2026]*$")
+# A French workspace (8-Dec) draws in Heebo too: its Latin is Roboto's design (the same
+# widths within a few pixels) and, unlike the bundled Roboto, it has every French letter
+# (Ÿ included). Exactly what Heebo holds: Latin-1 but the soft hyphen, œ Œ Ÿ, the dashes,
+# quotes and guillemets it has, the ellipsis and the euro sign.
+_FRENCH = re.compile(
+    r"^[\x00-\xac\xae-\xff\u0152\u0153\u0178\u2013\u2014\u2018-\u201a\u201c-\u201e"
+    r"\u2026\u2039\u203a\u20ac]*$"
+)
 
 
 def font_path(language: str = "en") -> Path:
-    return HEBREW_FONT_PATH if language == "he" else FONT_PATH
+    return HEBREW_FONT_PATH if language in ("he", "fr") else FONT_PATH
 
 
 def _fillers(language: str) -> set[str]:
     return FILLERS | HEBREW_FILLERS if language == "he" else FILLERS
+
+
+def filler_marks(texts: list[str], language: str = "en") -> list[bool]:
+    """Which words a caption leaves out, in order. English and Hebrew: each word on its
+    own, exactly as before. French (8-Dec) also reads its neighbours: "du coup" is one
+    tic (unless "de" follows), and "Ben" in the middle of a sentence is a name."""
+    bare = [_BARE.sub("", str(t)).lower() for t in texts]
+    if language != "fr":
+        fillers = _fillers(language)
+        return [b in fillers for b in bare]
+    marks = [b in FILLERS or b in FRENCH_FILLERS for b in bare]
+    for i, text in enumerate(texts):
+        if bare[i] == "ben" and str(text).strip()[:1].isupper() and i > 0 and not _ends_sentence(texts[i - 1]):
+            marks[i] = False  # "On a vu Ben hier."
+    for i in range(len(texts) - 1):
+        if (bare[i], bare[i + 1]) not in _FRENCH_PAIRS:
+            continue
+        after = str(texts[i + 2]).strip().lower() if i + 2 < len(texts) else ""
+        closed = str(texts[i + 1]).rstrip()[-1:] in ",.?!;:…"
+        if closed or not (bare[i + 2 : i + 3] == ["de"] or after.startswith(("d'", "d’"))):
+            marks[i] = marks[i + 1] = True
+    return marks
 
 
 def _rtl_ok() -> bool:
@@ -98,9 +134,12 @@ def shown(text: str) -> str:
 
 def usable(words: list[dict[str, Any]], language: str = "en") -> bool:
     """Every caption word has its own timing and can be drawn in the caption font
-    (Roboto; Heebo, right to left, in a Hebrew workspace)."""
+    (Roboto; Heebo, right to left, in a Hebrew workspace; Heebo, left to right, in a
+    French one)."""
     if language == "he":
         return bool(words) and _rtl_ok() and all(_HEBREW.match(str(w.get("text") or "")) for w in words)
+    if language == "fr":
+        return bool(words) and all(_FRENCH.match(str(w.get("text") or "")) for w in words)
     return bool(words) and all(_LATIN.match(str(w.get("text") or "")) for w in words)
 
 
@@ -122,6 +161,12 @@ def _ends_sentence(text: str) -> bool:
 def pages(words: list[dict[str, Any]], language: str = "en", *, gap_s: float = CAPTION_GAP_S) -> list[Page]:
     """Group words already on the EDITED timeline ({text, start, end}) into pages."""
     fillers = _fillers(language)
+    # French reads a filler with its neighbours (filler_marks); the others word by word.
+    french = (
+        iter(filler_marks([t for t in (str(w.get("text") or "").strip() for w in words) if t], language))
+        if language == "fr"
+        else None
+    )
     out: list[Page] = []
     cur: Page | None = None
     last_spoken_end: float | None = None
@@ -134,7 +179,8 @@ def pages(words: list[dict[str, Any]], language: str = "en", *, gap_s: float = C
         if last_spoken_end is not None and start - last_spoken_end >= gap_s - 1e-6:
             new_phrase = True
         last_spoken_end = end
-        if _BARE.sub("", text).lower() in fillers:
+        filler = next(french) if french is not None else _BARE.sub("", text).lower() in fillers
+        if filler:
             continue  # an uncaptioned but spoken "um" is not silence
         item = {"text": text, "start": start, "end": end}
         if cur is not None and (new_phrase or w.get("caption_anchor") or _ends_sentence(cur.lines[-1][-1]["text"])):
@@ -223,7 +269,7 @@ class _Layout:
 
         if size not in self._fonts:
             font = ImageFont.truetype(str(self.font_path), size)
-            if self.rtl:
+            if self.font_path == HEBREW_FONT_PATH:  # Heebo is variable: draw its Bold
                 font.set_variation_by_name("Bold")
             self._fonts[size] = font
         return self._fonts[size]
@@ -347,6 +393,8 @@ def top_caption_drawable(text: str, language: str = "en") -> bool:
         return False
     if language == "he":
         return _rtl_ok() and bool(_HEBREW.match(text))
+    if language == "fr":
+        return bool(_FRENCH.match(text))
     return bool(_LATIN.match(text))
 
 

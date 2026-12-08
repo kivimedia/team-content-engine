@@ -520,17 +520,22 @@
     var unfinished = (data.continuing || []).filter(function (c) { return !c.building; });
     var first = ready[0];
     var slot = $("creatorScript");
+    /* 2-Dec (call with Doni), Ziv: "it should tell me, hey, record this now, and it
+       should mention somehow that this is a completion of a task I already did ... am
+       I recording something from scratch or am I continuing something ... the
+       priority is complete stuff". One item, named as finishing or new. */
     if (unfinished.length) {
       var rest = unfinished[0];
-      slot.innerHTML = '<p class="creator-label">Finish this video first</p><h2>' + esc(rest.title) + '</h2>'
-        + (rest.full_retake ? '<p class="creator-resume">Full retake from the top</p>' : "")
+      slot.innerHTML = recordNow(true, rest, unfinished.length - 1, ready.length)
+        + '<h2>' + esc(rest.title) + '</h2>'
         + (rest.continuity_note ? '<p class="creator-resume">Match the original: ' + esc(rest.continuity_note) + '</p>' : "")
         + (rest.repeat_line ? '<p class="creator-resume">Starts again from: "' + esc(rest.repeat_line) + '"</p>' : "")
         + '<a class="creator-primary" href="' + prefix + '/record?continue='
         + encodeURIComponent(rest.continue_upload_id) + '"><span aria-hidden="true"></span>Finish recording</a>';
       if (unfinished.length + ready.length >= 2) addBatchPicker(slot, unfinished, ready);
     } else if (first) {
-      slot.innerHTML = '<p class="creator-label">Next script</p><h2>' + esc(first.title) + '</h2>'
+      slot.innerHTML = recordNow(false, first, 0, ready.length - 1)
+        + '<h2>' + esc(first.title) + '</h2>'
         + '<a class="creator-primary" href="' + prefix + '/record?candidate='
         + encodeURIComponent(first.candidate_id) + '"><span aria-hidden="true"></span>Record this script</a>';
       if (ready.length >= 2) addBatchPicker(slot, [], ready);
@@ -553,6 +558,34 @@
     showDetails();
   }
 
+  /* The head of the Record card: "Record this now", then what kind of job it is, so he
+     knows before he presses whether he is finishing a video or starting one. */
+  function recordNow(finishing, item, moreToFinish, moreNew) {
+    var html = '<p class="record-now">Record this now</p>';
+    if (finishing && item.full_retake) {
+      html += '<p class="task-type task-finish" data-task-type="finish"><b>Finishing a video you started</b>'
+        + '<span>You recorded this one before. This time it is a full retake from the top.</span></p>';
+    } else if (finishing) {
+      var done = [];
+      if (item.recorded_s) done.push("the first " + clock(item.recorded_s));
+      var day = when(item.first_recorded_at);
+      var said = "You already recorded " + (done.length ? done[0] : "the first part")
+        + (day ? " on " + day : "") + ".";
+      var lines = item.lines_total && item.resume_index && item.resume_index < item.lines_total
+        ? " You pick up at line " + (item.resume_index + 1) + " of " + item.lines_total + "." : "";
+      html += '<p class="task-type task-finish" data-task-type="finish"><b>Finishing a video you started</b>'
+        + '<span>' + esc(said + lines) + '</span></p>';
+    } else {
+      html += '<p class="task-type task-new" data-task-type="new"><b>New video, from scratch</b>'
+        + '<span>Nothing recorded for this one yet. You start at the opening.</span></p>';
+    }
+    var after = [];
+    if (moreToFinish > 0) after.push(moreToFinish + " more to finish");
+    if (moreNew > 0) after.push(moreNew + " new " + plural(moreNew, "script"));
+    if (after.length) html += '<p class="record-after">After this: ' + esc(after.join(", then ")) + '.</p>';
+    return html;
+  }
+
   /* 1-Dec (QC call), Ziv: "Instead of start two videos ... This should say start a batch",
      and Angel asked "can it already include the unfinished videos, the batch? So it will
      be as priority" - "yes". Videos to finish come first, ticked; then new scripts. A
@@ -566,7 +599,7 @@
     picker.innerHTML = '<summary>Record a batch</summary><fieldset><legend>Choose videos in filming order</legend>'
       + rows.map(function (row, index) {
         return '<label><input type="checkbox" value="' + index + '"' + (index < 2 ? " checked" : "")
-          + '><span>' + (row.continue ? '<b class="batch-finish">Finish: </b>' : "") + esc(row.title) + '</span></label>';
+          + '><span>' + (row.continue ? '<b class="batch-finish">Finish: </b>' : '<b class="batch-new">New: </b>') + esc(row.title) + '</span></label>';
       }).join("") + '</fieldset><button class="creator-primary" type="button">' + batchLabel(Math.min(2, rows.length))
       + '</button><p role="status"></p>';
     slot.appendChild(picker);
@@ -3177,7 +3210,9 @@
         var play = file + (query.length ? "?" + query.join("&") : "");
         // 1-Dec: playing the edit a few seconds is what moves it out of Newly recorded.
         buf += '<button class="btn' + (action.key === "watch_edit" ? " primary" : "")
-             + '" type="button" data-watch="' + play + '"' + (action.key === "watch_edit"
+             + '" type="button" data-watch="' + play + '"'
+             + (action.key === "watch_edit" ? ' data-speed="' + esc(String(item.speed || 1)) + '"' : "")
+             + (action.key === "watch_edit"
                  ? ' data-watched-upload="' + esc(item.upload_id) + '"'
                    + (item.render_ref ? ' data-review-upload="' + esc(item.upload_id) + '" data-review-ref="' + esc(item.render_ref) + '"' : "")
                  : "") + '>' + esc(action.label) + "</button>";
@@ -3650,6 +3685,8 @@
     html += '<div class="page-head"><p class="kicker">Library</p><h1>Jennifer\'s rules</h1>';
     html += '<p class="lede">Each rule came from a note you gave on a video. Jennifer applies them to every '
           + "next video, when she edits it and when she checks it. Delete one and she stops using it.</p></div>";
+    html += styleExamplesHtml(data.style_examples || []);
+    if (rules.length) html += "<h2>Rules from your notes</h2>";
     if (!rules.length) {
       html += '<div class="empty"><strong>No rules yet</strong>'
             + "When a note you give Jennifer on a video is about more than that one video, it shows up here.</div>";
@@ -3689,6 +3726,41 @@
     html += "</div>";
     view.innerHTML = html;
     status(rules.length + " " + plural(rules.length, "rule"));
+  }
+
+  /* 8-Dec (T-28115): the reels he chose for Jennifer to edit like. Each says what she saw,
+     what she takes from it into the look of his next videos, and what her edit cannot make
+     yet, so nothing he sent is silently dropped. Read only: they live in TCE's code. */
+  function styleExamplesHtml(examples) {
+    if (!examples.length) return "";
+    var html = '<section class="style-examples"><h2>Your style examples</h2>';
+    html += '<p class="lede">The ' + examples.length + " " + plural(examples.length, "reel")
+          + " you sent for Jennifer to edit like. She follows them in the text, cards and sounds of every "
+          + "next video edited in the Creatorz style. A Pill video keeps its plain captions.</p>";
+    html += '<div class="card-list">';
+    examples.forEach(function (e) {
+      html += '<article class="card rule-card style-card">';
+      html += "<h3>" + esc(e.title) + "</h3>";
+      if (e.sent) html += '<p class="source">You sent it ' + esc(when(e.sent)) + "</p>";
+      html += '<p class="big-idea">' + esc(e.seen) + "</p>";
+      if ((e.lessons || []).length) {
+        html += '<p class="why">What Jennifer takes from it</p><ul>';
+        e.lessons.forEach(function (l) { html += "<li>" + esc(l) + "</li>"; });
+        html += "</ul>";
+      }
+      if ((e.not_yet || []).length) {
+        html += '<p class="why">Not in her toolbox yet</p><ul>';
+        e.not_yet.forEach(function (l) { html += "<li>" + esc(l) + "</li>"; });
+        html += "</ul>";
+      }
+      if (e.url) {
+        html += '<div class="actions"><a class="btn quiet" href="' + esc(e.url)
+              + '" target="_blank" rel="noopener noreferrer">Watch the reel</a></div>';
+      }
+      html += "</article>";
+    });
+    html += "</div></section>";
+    return html;
   }
 
   async function deleteRule(ruleId) {
@@ -4129,6 +4201,7 @@
                   + '<button class="btn quiet" type="button" data-watch-close>Close</button>';
     box.hidden = false;
     var video = box.querySelector("video");
+    playAtSpeed(video, button.getAttribute("data-speed") || 1);
     video.dataset.reviewRef = button.dataset.reviewRef || "";
     trackWatchedCut(video, button.dataset.reviewUpload);
     markWatched(video, button.dataset.watchedUpload);
@@ -4459,7 +4532,7 @@
     foot.hidden = false;
     foot.innerHTML = '<div class="ns-talk"></div><div class="ns-make-row"></div>';
     sheet.video = body.querySelector(".ns-player");
-    setNotesVideo(sheet, payload.file_url);
+    setNotesVideo(sheet, payload.file_url, payload.speed);
     // 1-Dec: watching the edit here is watching it too (Newly recorded -> the next step).
     if (payload.file_url) markWatched(sheet.video, payload.upload_id);
     // The typed note says the second it will be pinned to, as the player moves.
@@ -4530,9 +4603,32 @@
   }
 
   // The address carries the render's id, so a new render never plays from the old one's cached pieces.
-  function setNotesVideo(sheet, url) {
+  /* T-27469 (Ziv, 3-Dec): an edit plays at its speed, 1.25x unless a note chose another.
+     The file stays on the recording's clock, so the second a note is pinned to is the
+     same second Jennifer reads; only the playing is faster. The voice keeps its pitch. */
+  function playAtSpeed(video, speed) {
+    var rate = Number(speed);
+    if (!video || !(rate >= 0.5 && rate <= 2)) rate = 1;
+    if (!video) return;
+    video.dataset.speed = String(rate);
+    video.defaultPlaybackRate = rate;
+    video.playbackRate = rate;
+    if ("preservesPitch" in video) video.preservesPitch = true;
+    if (!video.dataset.speedHooked) {
+      video.dataset.speedHooked = "1";
+      // A new source resets the rate in some browsers; put it back once it loads.
+      video.addEventListener("loadedmetadata", function () {
+        var r = Number(video.dataset.speed) || 1;
+        video.defaultPlaybackRate = r;
+        video.playbackRate = r;
+      });
+    }
+  }
+
+  function setNotesVideo(sheet, url, speed) {
     var video = sheet.video;
     if (!video) return;
+    playAtSpeed(video, speed);
     if (!url) { notesSay(sheet, "There is no edited file to play yet.", true); return; }
     var src = url.indexOf("/api/") === 0 ? prefix + url : url;
     if (video.getAttribute("src") === src) return;
@@ -4830,7 +4926,7 @@
       var payload = await api("/production/recordings/" + encodeURIComponent(sheet.uploadId) + "/talk", { method: "POST" });
       if (state.notesSheet !== sheet) return;
       sheet.sitting = payload;
-      setNotesVideo(sheet, payload.file_url);
+      setNotesVideo(sheet, payload.file_url, payload.speed);
       root.innerHTML = "";
       startTalking(sheet, payload);
     } catch (error) {

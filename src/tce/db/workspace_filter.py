@@ -125,7 +125,9 @@ def owner_workspace_ids() -> set[uuid.UUID]:
     )
 
 
-SUPPORTED_LANGUAGES = frozenset({"en", "he"})
+# 8-Dec: French (a French client workspace, IH4U), handled like Hebrew: recognised,
+# edited, captioned and written in its own language.
+SUPPORTED_LANGUAGES = frozenset({"en", "he", "fr"})
 
 
 def workspace_languages() -> dict[uuid.UUID, str]:

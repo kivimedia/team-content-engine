@@ -20,6 +20,12 @@ from tce.editorial.news_rules import owner_policy
 # verified public identity of a single exact repository.
 # No repo slug outside this list may become a label by title-casing it.
 PUBLIC_BUILD_SOLUTIONS: dict[str, tuple[str, str | None]] = {
+    "kivimedia/appspotlight": ("AppSpotlight", "https://github.com/kivimedia/appspotlight"),
+    "kivimedia/browser-history-skill": ("Browser History Skill", "https://github.com/kivimedia/browser-history-skill"),
+    "kivimedia/feature-pointer": ("Feature Pointer", "https://github.com/kivimedia/feature-pointer"),
+    "kivimedia/vercel-deploy-watcher": (
+        "Vercel Deploy Watcher", "https://github.com/kivimedia/vercel-deploy-watcher"
+    ),
     "kivimedia/kmhub": ("KM Hub", "https://hub.kivimedia.co"),
     "kivimedia/boards": ("KMboards", "https://kmboards.co"),
     "kivimedia/clara": ("Clara", "https://clara-ebon-ten.vercel.app"),

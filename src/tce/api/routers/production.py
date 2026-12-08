@@ -78,6 +78,7 @@ from tce.production import rules as rule_text
 from tce.production.backdrop import config as backdrop_config
 from tce.production.backdrop import trial as backdrop_trial
 from tce.production.creatorz import reels as creatorz_reels
+from tce.production.creatorz import style_examples
 from tce.production import sessions as recording_sessions
 from tce.production.export import GoogleDocsClient, GwsDocsClient, export_packet_durable
 from tce.production.retakes import (
@@ -409,6 +410,8 @@ def upload_json(u: RecordingUpload) -> dict[str, Any]:
         "video_url": f"/api/v1/production/uploads/{u.id}/video" if u.storage_path else None,
         "edited_url": f"/api/v1/production/uploads/{u.id}/edited" if u.edited_path else None,
         "render_ref": u.render_ref,
+        # T-27469: the speed the edit plays at (1 for an edit made before speeds).
+        "speed": media.speed_value((plan or {}).get("rendered_speed")) if u.edited_path else 1.0,
         # 3-Oct: what Jennifer found on this render (the verdict, one line, the numbers).
         "qc": library_service.qc_json(u),
         # 3-Oct: "agent_talk" for a filmed voice call with an agent, null for a walk.
@@ -759,27 +762,31 @@ async def _run_leased(upload_id: uuid.UUID, ws: uuid.UUID, step: str, attempt: s
 
 
 def _asr_language(ws: uuid.UUID | None) -> str | None:
-    """The language the recogniser is asked for: Hebrew in a Hebrew workspace (4-Oct,
-    never auto-detected, so a Hebrew stretch is never heard as English), else the
-    server setting, exactly as before."""
-    if workspace_language(ws) == "he":
-        return "he"
+    """The language the recogniser is asked for: the workspace's own in a Hebrew or
+    French workspace (4-Oct, 8-Dec: never auto-detected, so a Hebrew or French stretch
+    is never heard as English), else the server setting, exactly as before."""
+    language = workspace_language(ws)
+    if language != "en":
+        return language
     return settings.production_transcribe_language or None
 
 
 def _main_language(ws: uuid.UUID | None, words: list[dict[str, Any]]) -> str:
-    """The second listen's main language. A Hebrew workspace is Hebrew: no stretch of
-    it is tagged as another language, so none is dropped as an aside."""
-    if workspace_language(ws) == "he":
-        return "he"
+    """The second listen's main language. A Hebrew or French workspace is its own
+    language (8-Dec: a French take was "NOT ENGLISH" and went as an aside); a stretch is
+    compared with it, never with English."""
+    language = workspace_language(ws)
+    if language != "en":
+        return language
     latin = sum(1 for w in words if wordbox.usable([{"text": w.get("text")}]))
     return "en" if latin >= 0.8 * len(words) else "other"
 
 
 def _clip_language(ws: uuid.UUID | None) -> dict[str, str]:
-    """Extra arguments for a clip heard again: Hebrew in a Hebrew workspace; none (auto,
-    as before) elsewhere."""
-    return {"language": "he"} if workspace_language(ws) == "he" else {}
+    """Extra arguments for a clip heard again: the workspace's own language in a Hebrew
+    or French workspace; none (auto, as before) elsewhere."""
+    language = workspace_language(ws)
+    return {"language": language} if language != "en" else {}
 
 
 async def _run_transcription(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str) -> None:
@@ -1343,9 +1350,15 @@ async def _render_creatorz(
             if saved.get("opening"):
                 chosen["opening"] = saved["opening"]
         else:
-            await report("Creatorz style: choosing the words that pop, on the subscription")
+            examples = style_examples.for_workspace(ws) if fmt is None else []
+            await report(
+                "Creatorz style: choosing the words that pop, on the subscription"
+                + (f", in the style of your {len(examples)} example reels" if examples else "")
+            )
             try:
-                chosen = await creatorz_reels.get_moments(shots, lang, ask, pictures=pictures, hook=hook, fmt=fmt)
+                chosen = await creatorz_reels.get_moments(
+                    shots, lang, ask, pictures=pictures, hook=hook, fmt=fmt, style=style_examples.directive(ws)
+                )
             except creatorz_reels.CreatorzFailed:
                 if recipe is None:
                     raise
@@ -1607,6 +1620,20 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
         ]
         if late_ms:
             sidecar["sound_delay_ms"] = late_ms
+        # T-27469 (Ziv, 3-Dec): the edit plays at 1.25x unless a note chose another speed.
+        # The file above stays on the recording's clock for every reader; the copy that is
+        # downloaded and posted is made at the speed, and the player plays at it.
+        # Not a cut on the beat (its 120 BPM is the point) nor footage kept as it was shot.
+        speed = (autoedit.speed_of(plan.get("overrides"))
+                 if mode == "cut" and not audio_only and not (silent_montage or plain_footage) else 1.0)
+        try:
+            await media.make_speed_copy(out, speed, report)
+        except (RuntimeError, OSError) as exc:
+            _log.warning("speed copy for %s failed: %s", upload_id, exc)
+            await report(f"Edit ready at normal speed; the {speed:g}x copy failed ({str(exc)[:120]})")
+            media.clear_speed_copies(out)
+            speed = 1.0
+        sidecar["speed"] = speed
         _write_render_sidecar(out, sidecar)
         async with session_factory()() as s:
             row = (await s.execute(select(RecordingUpload).where(
@@ -1615,6 +1642,7 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
                 if studio_revision:
                     for path in (out,srt,out.with_suffix(".vtt"),media.preview_path(out),render_sidecar(out),creatorz_voice_path(out)):
                         path.unlink(missing_ok=True)
+                    media.clear_speed_copies(out)
                 return
             if styled is not None:
                 row.edit_plan = {**dict(row.edit_plan or {}), "creatorz": styled.cache}
@@ -1635,6 +1663,8 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
             # say it is the file he watches.
             row.rendered_keep = frame_keep(keep)
             row.render_ref = delivered_ref
+            # T-27469: the speed this file plays at, for the player and the Library.
+            row.edit_plan = {**dict(row.edit_plan or {}), "rendered_speed": speed}
             actual_opening = montage_opening or (styled.cache.get("studio_receipt") if styled is not None else None) or {}
             revisions = dict((row.edit_plan or {}).get("studio_revisions") or {})
             revisions[delivered_ref] = {
@@ -2411,6 +2441,12 @@ async def edited_file(
         if not edited.is_file() or _read_render_sidecar(edited).get("render_ref") != revision:
             raise HTTPException(404, detail="This opening version is unavailable.")
     light = media.preview_path(edited)
+    if download:
+        # T-27469: what is saved is the edit at its speed (1.25x unless a note chose
+        # another); the player plays the edit itself at that speed.
+        fast = media.speed_path(edited, _read_render_sidecar(edited).get("speed"))
+        if fast != edited and fast.is_file() and fast.stat().st_mtime >= edited.stat().st_mtime:
+            return serve_video(request, fast, "video/mp4", fast.name, download=True)
     if preview and not download and light.exists() and light.stat().st_mtime >= edited.stat().st_mtime:
         edited = light
     return serve_video(request, edited, "video/mp4", edited.name, download=download)
@@ -3033,10 +3069,10 @@ def _review_request(
         **({"persona": persona} if persona is not None else {}),
     )
     if voices is None:
-        return autoedit.review_prompt(words, context), system
+        return autoedit.review_prompt(words, context, language=language), system
     speakers = voices.speaker_names() if voices.known else None
     system += "\n\n" + autoedit.conversation_rules(voices.agent, known=voices.known)
-    return autoedit.review_prompt(words, context, speakers), system
+    return autoedit.review_prompt(words, context, speakers, language=language), system
 
 
 def _review_key(upload_id: uuid.UUID, prompt: str, system: str) -> str:
@@ -3714,8 +3750,8 @@ async def _qc_measure(
         if plan_words and not uncut
         else None
     )
-    checks["captions"] = qc.check_captions(sidecar.get("captions"), expected)
-    playback = qc.caption_playback(sidecar.get("captions"), delivered_words)
+    checks["captions"] = qc.check_captions(sidecar.get("captions"), expected, workspace_language(ws))
+    playback = qc.caption_playback(sidecar.get("captions"), delivered_words, workspace_language(ws))
     checks["captions"]["playback_state"] = playback["state"]
     if playback.get("why"):
         checks["captions"]["playback_why"] = playback["why"]
@@ -4102,7 +4138,7 @@ async def _second_listen(upload_id: uuid.UUID, ws: uuid.UUID) -> None:
             continue
         try:
             res = await media.transcribe_clip(src, win.start, win.end, ws_url=url, **_clip_language(ws))
-            if main_language == "en" and not relisten.english(res):
+            if relisten.checks_language(main_language) and not relisten.heard_in(res, main_language):
                 he = await media.transcribe_clip(src, win.start, win.end, ws_url=url, language="he")
                 res["hebrew"] = said(he)
                 if len(win.utts) > 1:
@@ -4111,12 +4147,12 @@ async def _second_listen(upload_id: uuid.UUID, ws: uuid.UUID) -> None:
                     for k, (a, b) in enumerate(relisten.utterance_clips(words, win), 1):
                         await _note(
                             upload_id, ws, "proofreading",
-                            f"Stretch {n} is not all English: hearing its line {k} of {len(win.utts)} "
-                            "on its own for which language it is",
+                            f"Stretch {n} is not all {relisten.language_name(main_language)}: hearing "
+                            f"its line {k} of {len(win.utts)} on its own for which language it is",
                         )
                         try:
                             part = await media.transcribe_clip(src, a, b, ws_url=url)
-                            if not relisten.english(part):
+                            if not relisten.heard_in(part, main_language):
                                 part["hebrew"] = said(
                                     await media.transcribe_clip(src, a, b, ws_url=url, language="he")
                                 )
@@ -4459,6 +4495,7 @@ async def _request_inputs(request_id: uuid.UUID, ws: uuid.UUID) -> dict[str, Any
             "denoise": ((row.edit_plan or {}).get("overrides") or {}).get("denoise"),
             "top_caption": ((row.edit_plan or {}).get("overrides") or {}).get("top_caption"),
             "caption_gap_s": ((row.edit_plan or {}).get("overrides") or {}).get("caption_gap_s"),
+            "speed": autoedit.speed_of((row.edit_plan or {}).get("overrides")),
             "context": await _script_context(s, ws, row),
             "speakers": await _speakers(row),
             "text": req.request,
@@ -4513,6 +4550,7 @@ async def _apply_request(
             plan["overrides"] = autoedit.merge_overrides(
                 plan.get("overrides"), cut, restore, hold, trim, denoise, top,
                 (result or {}).get("caption_gap_s"), (result or {}).get("caption_anchors"),
+                speed=(result or {}).get("speed"),
             )
             row.edit_plan = plan
             if result is not None and req is not None:
@@ -4630,6 +4668,7 @@ async def run_edit_request(request_id: uuid.UUID, ws: uuid.UUID) -> None:
                 end_s=got["end_s"], kept=got["kept"], marks=marks, history=got["history"],
                 speakers=got.get("speakers"), denoise_now=got.get("denoise"),
                 top_caption_now=got.get("top_caption"), laughs=got.get("laughs"),
+                speed_now=got.get("speed"),
             )
             system = autoedit.edit_request_system(await _persona(ws))
             try:
@@ -4656,6 +4695,7 @@ async def run_edit_request(request_id: uuid.UUID, ws: uuid.UUID) -> None:
             denoise = autoedit.noise_change(got.get("denoise"), out.get("denoise"))
             top = autoedit.top_caption_change(got.get("top_caption"), out.get("top_caption"))
             gap = autoedit.caption_gap_change(got.get("caption_gap_s"), out.get("caption_gap"))
+            speed = autoedit.speed_change(got.get("speed"), out.get("speed"))
             if gap is not None and not is_word_level(words):
                 await settle("needs_you", {"question": autoedit.CAPTION_WORD_TIMES_NEEDED})
                 return
@@ -4663,7 +4703,7 @@ async def run_edit_request(request_id: uuid.UUID, ws: uuid.UUID) -> None:
             if bad_anchors:
                 await settle("needs_you", {"question": ". ".join(bad_anchors)})
                 return
-            looks = top is not None or gap is not None or bool(anchors)
+            looks = top is not None or gap is not None or bool(anchors) or speed is not None
             if not (applied or cut or restore or hold or trim or denoise or looks) and str(out.get("reply") or "").strip():
                 # An answer, not a change (30-Sep: "the phone cut the 's' off 'course'; no
                 # cut can bring it back" is the whole answer, not a question back to him).
@@ -4696,6 +4736,7 @@ async def run_edit_request(request_id: uuid.UUID, ws: uuid.UUID) -> None:
                 "top_caption": top,
                 "caption_gap_s": gap,
                 "caption_anchors": anchors,
+                "speed": speed,
                 "file": f"/api/v1/production/uploads/{upload_id}/edited",
                 "correction_targets": delivery.correction_targets(words, applied),
                 "restore_words": delivery.restored_words(words, restore),
@@ -4961,6 +5002,7 @@ async def _talk_inputs(session_id: uuid.UUID, ws: uuid.UUID) -> dict[str, Any] |
             "laughs": laugh_rules.spans(plan),
             "denoise": (plan.get("overrides") or {}).get("denoise"),
             "top_caption": (plan.get("overrides") or {}).get("top_caption"),
+            "speed": autoedit.speed_of(plan.get("overrides")),
             "plan_moved": bool(watched) and bool(plan_keep) and kept is None,
             "context": await _script_context(s, ws, row),
             "speakers": await _speakers(row),
@@ -5106,6 +5148,7 @@ def _note_outcome(
             "top_caption": o.get("top_caption"),
             "caption_gap_s": o.get("caption_gap_s"),
             "caption_anchors": o.get("caption_anchors") or [],
+            "speed": o.get("speed"),
             **({"backdrop_scene": o["backdrop_scene"]} if o.get("backdrop_scene") else {}),
             "file": file_url,
         }
@@ -5299,6 +5342,7 @@ async def run_talk_session(session_id: uuid.UUID, ws: uuid.UUID) -> None:
                     kept=got["kept"], marks=marks, history=got["history"], plan_moved=got["plan_moved"],
                     speakers=got.get("speakers"), denoise_now=got.get("denoise"),
                     top_caption_now=got.get("top_caption"), laughs=got.get("laughs"),
+                    speed_now=got.get("speed"),
                 )
                 system = autoedit.edit_batch_system(await _persona(ws))
                 key = talk_key(session_id, prompt, system, got["attempt"])
@@ -6081,7 +6125,8 @@ def _social_print(edited: Path) -> dict[str, Any]:
         size = os.fstat(f.fileno()).st_size
         for block in iter(lambda: f.read(1 << 20), b""):
             digest.update(block)
-    encode = " ".join(publishing.social_encode_args(Path("in"), Path("out")))
+    speed = _read_render_sidecar(edited).get("speed")
+    encode = " ".join(publishing.social_encode_args(Path("in"), Path("out"), speed))
     return {"edit_sha256": digest.hexdigest(), "edit_size": size,
             "encode": hashlib.sha256(encode.encode()).hexdigest()[:16]}
 
@@ -6133,7 +6178,7 @@ async def _pre_encode_social(upload_id: uuid.UUID, ws: uuid.UUID) -> None:
                 return  # already made from this very edit
             stamp.unlink(missing_ok=True)  # whatever copy is there is no longer this edit's
             part = ready.with_name(f"{ready.name}.{os.getpid()}-{uuid.uuid4().hex[:8]}.part.mp4")
-            argv = [ff, *publishing.social_encode_args(edited, part)]
+            argv = [ff, *publishing.social_encode_args(edited, part, _read_render_sidecar(edited).get("speed"))]
             nice = shutil.which("nice")
             proc = await asyncio.create_subprocess_exec(
                 *([nice, "-n", "10", *argv] if nice else argv),
@@ -6177,7 +6222,7 @@ async def _social_copy(upload_id: uuid.UUID, ws: uuid.UUID) -> Path:
             raise RuntimeError("ffmpeg is not installed")
         tmp = out.with_name(f".{out.name}.part.mp4")
         proc = await asyncio.create_subprocess_exec(
-            ff, *publishing.social_encode_args(edited, tmp),
+            ff, *publishing.social_encode_args(edited, tmp, _read_render_sidecar(edited).get("speed")),
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
         )
         _o, err = await proc.communicate()
@@ -6443,6 +6488,10 @@ async def get_publishing(
 ):
     await _upload(db, ws, upload_id)
     await reconcile_linkedin(ws, upload_id)
+    async with session_factory()() as s:
+        from tce.editorial.library import settle_due_schedules
+
+        await settle_due_schedules(s, ws)
     await db.rollback()  # the reconcile wrote in its own session; read the rows fresh
     pubs = await _publications(db, ws, upload_id)
     persona = await _persona(ws, db)

@@ -71,6 +71,8 @@ def test_darker_background_makes_the_words_white_and_is_remembered(studio):  # n
         page.reload()
         page.wait_for_selector(".idea-card")
         page.click(".idea-card")
+        # T-27290: every visit asks the opening first; keep the recommended one.
+        page.locator("#hookView .hook-option").first.locator(".hook-use").click()
         page.wait_for_selector("#studioView:not([hidden])")
         assert page.evaluate(read)[0] == "rgb(0, 0, 0)", "the darkness was not remembered"
         context.close()
