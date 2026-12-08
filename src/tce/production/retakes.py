@@ -1455,11 +1455,74 @@ def words_on_edit(
     return out
 
 
+# 8-Dec, a French workspace: the recogniser starts a new word at a lone apostrophe or
+# hyphen, so "d'acheter" came out as "d" + "'acheter" and "étapes-là" as "étapes" + "-là",
+# and the captions read "d 'acheter" with a line break possible between the two parts.
+_APOSTROPHES = ("'", "\u2019")
+_HYPHEN_PART = re.compile(r"^[-\u2010\u2011][^\W\d_]")  # "-là", "-t", never "-5"
+_ELIDED = {
+    "c", "ç", "d", "j", "l", "m", "n", "s", "t", "qu", "jusqu", "lorsqu", "puisqu", "quoiqu",
+    "presqu", "quelqu", "aujourd", "entr", "prud",
+}
+
+
+def _elision(text: str) -> bool:
+    """d, l, qu, jusqu, aujourd: the part before an elided French apostrophe."""
+    return text.casefold() in _ELIDED
+
+
+def join_split_words(
+    words: list[dict[str, Any]], language: str = "en", anchors: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """French caption words as they are written. A part split off at an apostrophe
+    ("d" + "'acheter", "aujourd" + "'hui") or a hyphen ("étapes" + "-là", "a" + "-t" +
+    "-il") goes back onto the word before it, and an elided "d'", "l'", "qu'", "jusqu'"
+    onto the word after it. The joined word starts when its first part starts and ends
+    when its last part ends, so no caption line can break inside it. Any word list:
+    {text, start, end} on either clock, {text, start_s, end_s}, or {text, start} alone.
+
+    English and Hebrew come back exactly as they are: there "students' books" and
+    "tell 'em" are two words, and Hebrew "וכו'" ends its word. A word a caption note
+    starts on stays its own word: one carrying "caption_anchor", or one whose midpoint and
+    text a requested anchor names (`anchors`, as words_on_edit matches them)."""
+    if language != "fr":
+        return list(words)
+    noted = {(a.get("word_s"), str(a.get("text") or "").casefold()) for a in anchors or []}
+
+    def fixed(w: dict[str, Any]) -> bool:
+        if "caption_anchor" in w:
+            return True
+        start, end = w.get("start", w.get("start_s")), w.get("end", w.get("end_s"))
+        if not noted or start is None or end is None:
+            return False
+        return (round((float(start) + float(end)) / 2, 3), str(w.get("text") or "").casefold()) in noted
+
+    out: list[dict[str, Any]] = []
+    for w in words:
+        text = str(w.get("text") or "").strip()
+        before = str(out[-1].get("text") or "").strip() if out else ""
+        glued = bool(text and before) and (
+            (text[:1] in _APOSTROPHES and text[1:2].isalpha() and _elision(before))
+            or bool(_HYPHEN_PART.match(text))
+            or (before[-1:] in _APOSTROPHES and _elision(before[:-1]) and text[:1].isalpha())
+        )
+        if not glued or fixed(out[-1]) or fixed(w):
+            out.append(w)
+            continue
+        joined = {**out[-1], "text": before + text}
+        for key in ("end", "end_s"):
+            if key in w:
+                joined[key] = max(float(w[key]), float(joined.get(key, w[key])))
+        out[-1] = joined
+    return out
+
+
 def _cues_from_words(
     words: list[dict[str, Any]], keep: list[list[float]], gap_s: float, anchors: list[dict[str, Any]],
+    language: str = "en",
 ) -> list[dict[str, Any]]:
     """Subtitle cues from the kept words (fillers and cut words never appear)."""
-    mapped = words_on_edit(words, keep, anchors)
+    mapped = join_split_words(words_on_edit(words, keep, anchors), language)
     explicit_starts = {w["start"] for w in mapped if "caption_anchor" in w}
     timed = [
         (w["start"], w["end"], str(w["text"]))
@@ -1497,11 +1560,13 @@ def _cues_from_words(
     ]
 
 
-def build_cues(plan: dict[str, Any]) -> list[dict[str, Any]]:
+def build_cues(plan: dict[str, Any], language: str = "en") -> list[dict[str, Any]]:
     keep = plan.get("keep") or []
     if plan.get("words"):
         overrides = plan.get("overrides") or {}
-        return _cues_from_words(plan["words"], keep, caption_gap_s(overrides), overrides.get("caption_anchors") or [])
+        return _cues_from_words(
+            plan["words"], keep, caption_gap_s(overrides), overrides.get("caption_anchors") or [], language
+        )
     cues: list[dict[str, Any]] = []
     for unit in plan.get("units") or []:
         if not unit.get("kept"):
