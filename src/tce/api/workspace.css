@@ -962,3 +962,7 @@ input,textarea,select { font-size:max(16px,1rem); }
 
 .send-back-note { display: grid; gap: .35rem; margin-block: .75rem; }
 .send-back-note textarea { width: 100%; box-sizing: border-box; font: inherit; }
+
+/* 8-Dec (T-28067): the Hootsuite card on Settings: his profiles, one per line. */
+.hs-profiles { margin: .25rem 0 .75rem; padding-left: 1.1rem; display: grid; gap: .3rem; color: var(--ink, #13231b); }
+.hs-profiles li { overflow-wrap: anywhere; }

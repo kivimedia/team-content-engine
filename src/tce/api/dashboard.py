@@ -305,6 +305,8 @@ async def _workspace_page(request: Request | None = None) -> HTMLResponse | Redi
 @router.get("/trends", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/library", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/settings", response_class=HTMLResponse, include_in_schema=False)
+# 8-Dec (T-28067): the Connect Hootsuite link in his email; Settings, opened at that card.
+@router.get("/hootsuite", response_class=HTMLResponse, include_in_schema=False)
 async def workspace_shell(request: Request):
     return await _workspace_page(request)
 

@@ -296,6 +296,8 @@
     // 3-Oct: the rules Jennifer learned from his notes, each with its source video.
     { name: "rules",    pattern: /^\/library\/rules\/?$/,      title: "Jennifer's rules" },
     { name: "settings", pattern: /^\/settings\/?$/,            title: "Settings" },
+    // 8-Dec (T-28067): the Connect Hootsuite link; Settings, opened at that card.
+    { name: "settings", pattern: /^\/hootsuite\/?$/,           title: "Settings" },
     { name: "room",     pattern: /^\/topics\/([0-9a-f-]{36})\/?$/, title: "Topic" },
     { name: "workshop", pattern: /^\/scripts\/([0-9a-f-]{36})\/?$/, title: "Script" },
     // 1-Oct: the notes sheet of one video, over its Library.
@@ -2749,14 +2751,113 @@
     state.settings = data;
     try { state.notifyConfig = await api("/editorial/notifications/config"); }
     catch (e) { state.notifyConfig = null; }
+    // 8-Dec (T-28067): only workspaces with Hootsuite switched on get {enabled: true}.
+    if (/\/hootsuite\/?$/.test(window.location.pathname)) {
+      view.innerHTML = '<div class="page">' + working("Reading your Hootsuite connection") + "</div>";
+    }
+    try { state.hootsuite = await api("/hootsuite/status"); }
+    catch (e) { state.hootsuite = null; }
     state.videosDraft = data.videos_per_week;
     paintSettings();
+    hootsuiteArrival();
+  }
+
+  /* 8-Dec (T-28067): "we will share with you a page to connect ... they will feed
+     Hootsuite". The owner of the Hootsuite account signs in once on Hootsuite's own page;
+     the connection serves everyone on this login. Never shows a token (the server has
+     none to give). */
+  var HS_SAID = {
+    connected: ["Hootsuite is connected.", false],
+    cancelled: ["Nothing was connected: Allow was not tapped on Hootsuite's page.", true],
+    expired: ["That sign-in had expired or was already used. Tap Connect Hootsuite again.", true],
+    failed: ["Hootsuite did not finish the connection. Tap Connect Hootsuite again.", true]
+  };
+
+  function hootsuiteCard(h) {
+    var html = '<article class="card" id="hootsuite"><h3>Hootsuite</h3>';
+    if (h.flash) html += '<p class="notice' + (h.flash[1] ? " is-bad" : " is-good") + '" role="status">' + esc(h.flash[0]) + "</p>";
+    if (!h.connected && h.status !== "needs_reconnect") {
+      html += '<p class="big-idea">Connect your Hootsuite once, and TCE can put the videos you approve '
+           + "into it at the time you choose.</p>";
+      html += '<p class="section-hint">The person who owns the Hootsuite account signs in on Hootsuite\'s own '
+           + "page and taps Allow. TCE never sees the Hootsuite password, and Disconnect here ends it at any time.</p>";
+      html += '<div class="actions"><button class="btn primary" type="button" data-hs-connect>Connect Hootsuite</button></div>';
+      return html + "</article>";
+    }
+    var who = h.member || {};
+    var since = h.connected_at ? new Date(h.connected_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
+    if (h.status === "needs_reconnect") {
+      html += '<p class="notice is-bad">' + esc(h.problem || "Hootsuite stopped accepting this connection.")
+           + " Connect again to keep scheduling.</p>";
+      html += '<div class="actions"><button class="btn primary" type="button" data-hs-connect>Connect Hootsuite again</button>'
+           + '<button class="btn quiet" type="button" data-hs-disconnect>Disconnect</button></div>';
+      return html + "</article>";
+    }
+    html += '<p class="big-idea">Connected as <strong>' + esc(who.name || who.email || "your Hootsuite account") + "</strong>"
+         + (who.name && who.email ? " (" + esc(who.email) + ")" : "") + (since ? ", since " + esc(since) : "") + ".</p>";
+    var profiles = h.profiles || [];
+    if (profiles.length) {
+      html += '<p class="section-hint">The social profiles in this Hootsuite:</p><ul class="hs-profiles">';
+      profiles.forEach(function (p) {
+        html += "<li><strong>" + esc(p.network) + "</strong>" + (p.username ? " " + esc(p.username) : "") + "</li>";
+      });
+      html += "</ul>";
+    } else {
+      html += '<p class="section-hint">Hootsuite lists no social profiles on this account yet.</p>';
+    }
+    if (h.note) html += '<p class="source">' + esc(h.note) + "</p>";
+    html += '<p class="section-hint">Scheduling from TCE switches on once we have confirmed which of these profiles '
+         + "each video goes to. Until then, Download and copy on each video work as before.</p>";
+    html += '<div class="actions"><button class="btn quiet" type="button" data-hs-disconnect>Disconnect Hootsuite</button></div>';
+    return html + "</article>";
+  }
+
+  // Back from Hootsuite (/hootsuite?hs=...): say what happened, once, and open the card.
+  function hootsuiteArrival() {
+    if (!/\/hootsuite\/?$/.test(window.location.pathname)) return;
+    var said = new URLSearchParams(window.location.search).get("hs");
+    if (said && HS_SAID[said] && state.hootsuite) {
+      state.hootsuite.flash = HS_SAID[said];
+      window.history.replaceState(history.state, "", window.location.pathname);
+      paintSettings();
+    }
+    var card = document.getElementById("hootsuite");
+    if (card) card.scrollIntoView({ block: "start" });
+  }
+
+  async function hootsuiteConnect(button) {
+    button.disabled = true;
+    button.textContent = "Opening Hootsuite's sign-in page...";
+    try {
+      var got = await api("/hootsuite/connect", { method: "POST" });
+      window.location.href = got.url;
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = "Connect Hootsuite";
+      toast(error.message, true);
+    }
+  }
+
+  async function hootsuiteDisconnect(button) {
+    if (!window.confirm("Disconnect Hootsuite? TCE stops scheduling into it until someone connects it again.")) return;
+    button.disabled = true;
+    button.textContent = "Disconnecting...";
+    try {
+      state.hootsuite = await api("/hootsuite/disconnect", { method: "POST" });
+      state.hootsuite.flash = ["Hootsuite is disconnected. TCE no longer holds its sign-in.", false];
+      paintSettings();
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = "Disconnect Hootsuite";
+      toast(error.message, true);
+    }
   }
 
   function paintSettings() {
     var data = state.settings, n = state.videosDraft;
     var html = '<div class="page">';
     html += '<div class="page-head"><p class="kicker">Editorial workspace</p><h1>Settings</h1></div>';
+    if (state.hootsuite && state.hootsuite.enabled) html += hootsuiteCard(state.hootsuite);
     html += '<article class="card"><h3>Videos a week</h3>';
     html += '<p class="big-idea">How many videos you usually record in a week. Each new week '
          + "starts with this many places, and this week changes too.</p>";
@@ -5585,7 +5686,8 @@
     "check-again", "release-hold", "settle-hold", "note-reply", "rule-delete",
     "rename", "rename-save", "add-anyway", "pubtab", "topic-more", "title-review", "style-pick",
     "pictures-toggle", "picture-add", "picture-remove", "retry-view", "backdrop-pick",
-    "undo-decision", "send-back", "send-back-confirm", "send-back-cancel", "take-back"
+    "undo-decision", "send-back", "send-back-confirm", "send-back-cancel", "take-back",
+    "hs-connect", "hs-disconnect"
   ];
   var CLICK_SELECTOR = CLICK_ACTIONS.map(function (name) {
     return "[data-" + name + "]";
@@ -5611,6 +5713,8 @@
     if (d.pubRevise !== undefined) { publishRevise(d.pubRevise); return; }
     if (d.pubCopy !== undefined) { copyPost(target); return; }
     if (d.saveRules !== undefined) { saveRules(); return; }
+    if (d.hsConnect !== undefined) { hootsuiteConnect(target); return; }
+    if (d.hsDisconnect !== undefined) { hootsuiteDisconnect(target); return; }
     if (d.sendBackConfirm !== undefined) { sendBackConfirm(target); return; }
     if (d.sendBackCancel !== undefined) { var f = target.closest(".send-back-form"); if (f) f.remove(); return; }
     if (d.sendBack !== undefined) { sendBackOpen(target); return; }

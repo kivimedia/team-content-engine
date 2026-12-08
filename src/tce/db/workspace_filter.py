@@ -37,6 +37,11 @@ GLOBAL_TABLES = frozenset({
     "prompt_versions",
     "audit_logs",
     "notifications",
+    # 8-Dec (T-28067): one Hootsuite connection serves a whole person-switch group, so a
+    # row made in Leor's workspace is read from Faye's. tce.production.hootsuite filters
+    # these explicitly by the group's workspaces on every read.
+    "hootsuite_apps",
+    "hootsuite_connections",
 })
 
 

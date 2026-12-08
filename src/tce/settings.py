@@ -198,6 +198,11 @@ class Settings(BaseSettings):
     # key, so every key stays fenced to its one workspace. It is drawn only when the
     # proxy also sends X-TCE-Person-Switch: on. Empty = no switch anywhere, as before.
     person_switch_groups: str = ""
+    # 8-Dec (T-28067, The Integral Approach): client workspaces (comma list of uuids) whose
+    # Settings show "Connect Hootsuite". The owner of the Hootsuite account signs in once;
+    # the connection serves every person in the workspace's person-switch group. A
+    # workspace not listed sees nothing of it, exactly as before.
+    hootsuite_workspaces: str = ""
     # Read by scripts/tce-schedule-tick.sh (comma list); declared so the API accepts the .env line.
     schedule_workspaces: str = ""
     # Per-workspace aside names (comma list of <workspace uuid>:Name|Name), the people or
