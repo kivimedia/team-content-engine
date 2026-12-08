@@ -981,7 +981,12 @@
       "La voix de Jennifer demande sa propre connexion sur ce téléphone. Connectez-vous, puis revenez. Écrire fonctionne toujours.",
     "Or write your own opening": "Ou écrivez votre propre accroche",
     "Use my opening": "Utiliser mon accroche",
-    "The first line you will say on camera": "La première phrase que vous direz face caméra"
+    "The first line you will say on camera": "La première phrase que vous direz face caméra",
+    // The reader's one Aa button (GitHub master, 033bef2): its words are in the Hebrew file
+    // there, so the French file has them before that change reaches the live server.
+    "Text and scroll settings": "Réglages du texte et du défilement",
+    "Background": "Fond",
+    "Auto-scroll": "Défilement auto"
   };
 
   var NBSP = String.fromCharCode(160);   // no-break space
