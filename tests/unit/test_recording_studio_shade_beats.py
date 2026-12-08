@@ -14,6 +14,12 @@ from tests.unit.test_recording_studio_mobile import PHONE, studio  # noqa: F401 
 
 pytest.importorskip("playwright.sync_api")
 
+
+def _settings(page):
+    """8-Dec: text size, background and auto-scroll open from the Aa button."""
+    if page.locator("#readerSettings").is_hidden():
+        page.click("#readerSettingsButton")
+
 TAPPABLE = """(el) => { const r = el.getBoundingClientRect();
   const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
   return !!hit && (hit === el || el.contains(hit)); }"""
@@ -50,16 +56,16 @@ def test_darker_background_makes_the_words_white_and_is_remembered(studio):  # n
                " return [r.backgroundColor, r.color]; }"
         assert page.locator("#shadeLighter").is_disabled(), "already at the lightest step"
         for _ in range(4):
+            _settings(page)
             page.click("#shadeDarker")
         bg, fg = page.evaluate(read)
         assert bg == "rgb(0, 0, 0)" and fg == "rgb(255, 255, 255)", (bg, fg)
         assert page.locator("#shadeDarker").is_disabled(), "the darkest step is the last"
-        # Both new buttons sit under A-, inside the rail, and can be tapped.
-        order = page.evaluate(
-            "() => ['textBigger','textSmaller','shadeDarker','shadeLighter']"
-            ".map((id) => document.getElementById(id).getBoundingClientRect().top)"
+        # 8-Dec: both sit in the Aa panel, on one labelled row, and can be tapped.
+        assert page.evaluate(
+            "() => ['shadeDarker','shadeLighter'].every((id) =>"
+            " document.getElementById('readerSettings').contains(document.getElementById(id)))"
         )
-        assert order == sorted(order), f"not stacked under A+ and A-: {order}"
         for bid in ("#shadeDarker", "#shadeLighter"):
             assert page.eval_on_selector(bid, TAPPABLE)
         page.reload()
