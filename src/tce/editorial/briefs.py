@@ -136,7 +136,10 @@ def _why_this_is_yours(candidate: TopicCandidate) -> str:
     # his cards carried an English sentence beside his Hebrew reason.
     from tce.db.workspace_filter import workspace_language
 
-    he = workspace_language(getattr(candidate, "workspace_id", None)) == "he"
+    language = workspace_language(getattr(candidate, "workspace_id", None))
+    he = language == "he"
+    # 8-Dec: a French workspace (IH4U) reads it in French, "vous" as in its other text.
+    fr = language == "fr"
     from tce.editorial import lane_profile
 
     profile = lane_profile.profile_for(getattr(candidate, "workspace_id", None))
@@ -144,11 +147,16 @@ def _why_this_is_yours(candidate: TopicCandidate) -> str:
     if calls:
         if he:
             parts.append(f"{calls} מהשיחות שלך" if calls > 1 else "שיחה שלך")
+        elif fr:
+            parts.append(f"{calls} de vos conversations" if calls > 1 else "un de vos appels")
         else:
             parts.append(f"{calls} of your own conversations" if calls > 1 else "one of your calls")
     if commits:
         if he:
             parts.append(f"{commits} דברים שבנית" if commits > 1 else "משהו שבנית")
+        elif fr:
+            parts.append(f"{commits} choses que vous avez construites" if commits > 1
+                         else "quelque chose que vous avez construit")
         else:
             parts.append(
                 f"{commits} pieces of your code" if commits > 1 else "something you built"
@@ -159,6 +167,8 @@ def _why_this_is_yours(candidate: TopicCandidate) -> str:
         elif profile is not None and profile.standing_why:
             # 28-Oct: Brant's record news read "touches the work you run for clients".
             parts.append(profile.standing_why)
+        elif fr:
+            parts.append("votre travail")
         else:
             parts.append(
                 "the work you run for clients" if standing == 1 else "work you run for clients"
@@ -166,6 +176,9 @@ def _why_this_is_yours(candidate: TopicCandidate) -> str:
     if spoken:
         if he:
             parts.append("רעיון שאמרת בעצמך" if spoken == 1 else "רעיונות שאמרת בעצמך")
+        elif fr:
+            parts.append("une idée que vous avez dite vous-même" if spoken == 1
+                         else "des idées que vous avez dites vous-même")
         else:
             parts.append("an idea you said yourself" if spoken == 1 else "ideas you said yourself")
     # 23-Oct: a lane workspace's own evidence (Connie's teaching pages and practice
@@ -183,6 +196,10 @@ def _why_this_is_yours(candidate: TopicCandidate) -> str:
         # never inside a Hebrew sentence.
         tail = f" {reasons[0].strip()}" if reasons and news is None else ""
         return f"הקשר אליך: {', '.join(parts)}.{tail}".strip()
+    if fr:
+        # As in Hebrew: the news title stays on the card's source line.
+        tail = f" {reasons[0].strip()}" if reasons and news is None else ""
+        return f"Le lien avec vous : {', '.join(parts)}.{tail}".strip()
 
     if news is not None:
         # The news is the trigger, never the reason: the sentence still leads with

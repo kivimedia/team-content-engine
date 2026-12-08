@@ -479,6 +479,37 @@ _HE_REVIEW_SWAPS = (
 )
 
 
+# 8-Dec: a French workspace. Its second listen compares each stretch with French, so a
+# line marked NOT FRENCH is another language (said to someone near her, or to herself).
+_FR_REVIEW_SWAPS = (
+    ("You edit Ziv Raviv's walking videos.", "You edit these walking videos."),
+    ("speaks English with an Israeli accent.", "speaks everyday spoken French."),
+    (
+        "He calls the dogs in Hebrew too (for example בואו, 'come'), "
+        "which the recogniser writes as 'boy', 'bo' or 'bow', or translates into English "
+        "('from here', 'we're here'). ",
+        "He speaks French to the viewer, so French is never an aside because it is French; "
+        "only what is said to the dogs, to people around him or to himself is. ",
+    ),
+    (
+        "A line marked NOT ENGLISH was heard as another language when listened to again on its "
+        "own: that is Hebrew he says to the dogs or to himself, and the English words on it are "
+        "the recogniser's guess. Remove it as an aside unless the English on it plainly belongs to "
+        "his point. ",
+        "The transcript is French. A line marked NOT FRENCH was heard as another language when "
+        "listened to again on its own: that is said to someone near him or to himself. Remove it "
+        "as an aside unless it plainly belongs to his point. ",
+    ),
+    (
+        "Every correction quotes the exact words it replaces by index; replacement '' deletes.",
+        "Every correction quotes the exact words it replaces by index; replacement '' deletes. "
+        "A replacement is written in French, exactly as he says it.",
+    ),
+)
+# What the second listen marks in a workspace of each language (review_transcript).
+_NOT_MAIN = {"en": "NOT ENGLISH", "fr": "NOT FRENCH"}
+
+
 def _to_hebrew(text: str, swaps: tuple[tuple[str, str], ...]) -> str:
     """The Hebrew-workspace version of an instruction written for an English speaker.
     A swap that no longer finds its sentence fails loudly (a test pins each one)."""
@@ -503,11 +534,13 @@ def review_system(
     text = _review_system_en(dog_names, rules, skill=editor_skill(persona) if persona is not None else None)
     if language == "he":
         text = _to_hebrew(text, _HE_REVIEW_SWAPS)
+    elif language == "fr":
+        text = _to_hebrew(text, _FR_REVIEW_SWAPS)
     if persona is None:
         return text
     from tce.editorial.persona import swap
 
-    intro = "You edit these walking videos." if language == "he" else "You edit Ziv Raviv's walking videos."
+    intro = "You edit these walking videos." if language in ("he", "fr") else "You edit Ziv Raviv's walking videos."
     names = list(dog_names)
     company = f"sometimes with {' and '.join(names)}, " if names else ""
     asides_named = f"anything said to {' and '.join(names)}, " if names else ""
@@ -528,6 +561,14 @@ def review_system(
                 "only what is said to the dogs, to people around him or to himself is (for example "
                 "בואו, 'come', said to the dogs). ",
                 "only what is said to people around him or to himself is. ",
+            )
+        )
+    elif language == "fr":
+        swaps.append(
+            (
+                "only what is said to the dogs, to people around him or to himself is. ",
+                (f"only what is said to {' and '.join(names)}, " if names else "only what is said ")
+                + "to people around him or to himself is. ",
             )
         )
     else:
@@ -621,16 +662,20 @@ REVIEW_SCHEMA = {
 }
 
 
-def review_transcript(words: list[dict[str, Any]], speakers: dict[int, str] | None = None) -> str:
+def review_transcript(
+    words: list[dict[str, Any]], speakers: dict[int, str] | None = None, *, language: str = "en"
+) -> str:
     """One utterance a line with its clock, and the pauses between them: a retake shows
     as the same words again after a pause, an aside as a short line among long ones.
 
     A stretch the second listen heard as another language gets its own line saying so,
     with what it sounds like in Hebrew; "[sound]" is speech it could not make into words.
+    In a French workspace (8-Dec) that line says NOT FRENCH: French is its own talk.
 
     `speakers` (an agent talk, 3-Oct) names who says each word: a line never holds two
     voices, and each line starts with its speaker ("HOST:", "ATLAS:").
     """
+    not_main = _NOT_MAIN.get(language, "NOT ENGLISH")
     lines: list[str] = []
     cur: list[str] = []
     stamp = ""
@@ -653,7 +698,7 @@ def review_transcript(words: list[dict[str, Any]], speakers: dict[int, str] | No
                 stamp += f"{who}: "
             if lang:
                 heard = f'; in Hebrew it sounds like "{w["heard_as"]}"' if w.get("heard_as") else ""
-                stamp += f"(NOT ENGLISH - heard as '{lang}'{heard}) "
+                stamp += f"({not_main} - heard as '{lang}'{heard}) "
         prev_lang = lang
         prev_who = who
         cur.append(f"{i}:{w['text']}")
@@ -667,10 +712,11 @@ def review_transcript(words: list[dict[str, Any]], speakers: dict[int, str] | No
 
 
 def review_prompt(
-    words: list[dict[str, Any]], context: str, speakers: dict[int, str] | None = None
+    words: list[dict[str, Any]], context: str, speakers: dict[int, str] | None = None,
+    *, language: str = "en",
 ) -> str:
     return (
-        f"{context}\n\nTranscript (index:word):\n{review_transcript(words, speakers)}\n\n"
+        f"{context}\n\nTranscript (index:word):\n{review_transcript(words, speakers, language=language)}\n\n"
         "Return the removals (retakes, asides, junk) and the clearly misheard words to fix. "
         f"At most {MAX_CORRECTIONS} corrections. Empty lists are a normal answer."
     )

@@ -761,27 +761,31 @@ async def _run_leased(upload_id: uuid.UUID, ws: uuid.UUID, step: str, attempt: s
 
 
 def _asr_language(ws: uuid.UUID | None) -> str | None:
-    """The language the recogniser is asked for: Hebrew in a Hebrew workspace (4-Oct,
-    never auto-detected, so a Hebrew stretch is never heard as English), else the
-    server setting, exactly as before."""
-    if workspace_language(ws) == "he":
-        return "he"
+    """The language the recogniser is asked for: the workspace's own in a Hebrew or
+    French workspace (4-Oct, 8-Dec: never auto-detected, so a Hebrew or French stretch
+    is never heard as English), else the server setting, exactly as before."""
+    language = workspace_language(ws)
+    if language != "en":
+        return language
     return settings.production_transcribe_language or None
 
 
 def _main_language(ws: uuid.UUID | None, words: list[dict[str, Any]]) -> str:
-    """The second listen's main language. A Hebrew workspace is Hebrew: no stretch of
-    it is tagged as another language, so none is dropped as an aside."""
-    if workspace_language(ws) == "he":
-        return "he"
+    """The second listen's main language. A Hebrew or French workspace is its own
+    language (8-Dec: a French take was "NOT ENGLISH" and went as an aside); a stretch is
+    compared with it, never with English."""
+    language = workspace_language(ws)
+    if language != "en":
+        return language
     latin = sum(1 for w in words if wordbox.usable([{"text": w.get("text")}]))
     return "en" if latin >= 0.8 * len(words) else "other"
 
 
 def _clip_language(ws: uuid.UUID | None) -> dict[str, str]:
-    """Extra arguments for a clip heard again: Hebrew in a Hebrew workspace; none (auto,
-    as before) elsewhere."""
-    return {"language": "he"} if workspace_language(ws) == "he" else {}
+    """Extra arguments for a clip heard again: the workspace's own language in a Hebrew
+    or French workspace; none (auto, as before) elsewhere."""
+    language = workspace_language(ws)
+    return {"language": language} if language != "en" else {}
 
 
 async def _run_transcription(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str) -> None:
@@ -3058,10 +3062,10 @@ def _review_request(
         **({"persona": persona} if persona is not None else {}),
     )
     if voices is None:
-        return autoedit.review_prompt(words, context), system
+        return autoedit.review_prompt(words, context, language=language), system
     speakers = voices.speaker_names() if voices.known else None
     system += "\n\n" + autoedit.conversation_rules(voices.agent, known=voices.known)
-    return autoedit.review_prompt(words, context, speakers), system
+    return autoedit.review_prompt(words, context, speakers, language=language), system
 
 
 def _review_key(upload_id: uuid.UUID, prompt: str, system: str) -> str:
@@ -3739,8 +3743,8 @@ async def _qc_measure(
         if plan_words and not uncut
         else None
     )
-    checks["captions"] = qc.check_captions(sidecar.get("captions"), expected)
-    playback = qc.caption_playback(sidecar.get("captions"), delivered_words)
+    checks["captions"] = qc.check_captions(sidecar.get("captions"), expected, workspace_language(ws))
+    playback = qc.caption_playback(sidecar.get("captions"), delivered_words, workspace_language(ws))
     checks["captions"]["playback_state"] = playback["state"]
     if playback.get("why"):
         checks["captions"]["playback_why"] = playback["why"]
@@ -4127,7 +4131,7 @@ async def _second_listen(upload_id: uuid.UUID, ws: uuid.UUID) -> None:
             continue
         try:
             res = await media.transcribe_clip(src, win.start, win.end, ws_url=url, **_clip_language(ws))
-            if main_language == "en" and not relisten.english(res):
+            if relisten.checks_language(main_language) and not relisten.heard_in(res, main_language):
                 he = await media.transcribe_clip(src, win.start, win.end, ws_url=url, language="he")
                 res["hebrew"] = said(he)
                 if len(win.utts) > 1:
@@ -4136,12 +4140,12 @@ async def _second_listen(upload_id: uuid.UUID, ws: uuid.UUID) -> None:
                     for k, (a, b) in enumerate(relisten.utterance_clips(words, win), 1):
                         await _note(
                             upload_id, ws, "proofreading",
-                            f"Stretch {n} is not all English: hearing its line {k} of {len(win.utts)} "
-                            "on its own for which language it is",
+                            f"Stretch {n} is not all {relisten.language_name(main_language)}: hearing "
+                            f"its line {k} of {len(win.utts)} on its own for which language it is",
                         )
                         try:
                             part = await media.transcribe_clip(src, a, b, ws_url=url)
-                            if not relisten.english(part):
+                            if not relisten.heard_in(part, main_language):
                                 part["hebrew"] = said(
                                     await media.transcribe_clip(src, a, b, ws_url=url, language="he")
                                 )

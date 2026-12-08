@@ -293,13 +293,13 @@ def copy_system(persona: Any = None) -> str:
     """COPY_SYSTEM for an owner workspace; his own rules for a client workspace."""
     if persona is None:
         return COPY_SYSTEM
-    he = getattr(persona, "language", "en") == "he"
-    lang = (
-        "Write in natural spoken Israeli Hebrew, the way he talks to a friend - never "
-        "translated, never formal. Hashtags may be Hebrew or English. "
-        if he
-        else ""
-    )
+    language = getattr(persona, "language", "en")
+    lang = {
+        "he": "Write in natural spoken Israeli Hebrew, the way he talks to a friend - never "
+        "translated, never formal. Hashtags may be Hebrew or English. ",
+        "fr": "Write in natural spoken French, the way he talks to a friend - never "
+        "translated, never formal. Hashtags may be French or English. ",
+    }.get(language, "")
     return (
         f"You write the social posts for {persona.name}'s walk-and-talk videos. Write from what "
         "he SAYS in the video - never add examples, events, audiences, numbers or claims he did "

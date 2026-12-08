@@ -3755,7 +3755,7 @@ def test_connies_seat_has_the_shared_tools_in_her_words():
 
 
 CLIENT_SEATS = {"tce-connie": "Connie", "tce-matan": "Matan", "tce-brant": "Brant", "tce-tim": "Tim",
-                "tce-chris": "Chris"}
+                "tce-chris": "Chris", "tce-malki": "Malki", "tce-joanne": "Joanne"}
 
 
 @pytest.mark.parametrize(("seat_id", "person"), sorted(CLIENT_SEATS.items()))

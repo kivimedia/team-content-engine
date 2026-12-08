@@ -146,8 +146,13 @@ def kept_on_edit(plan_words: list[dict[str, Any]], keep: list[list[float]]) -> l
     return out
 
 
-def spoken(words: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The words that get a caption: everything but fillers (the captions leave them out)."""
+def spoken(words: list[dict[str, Any]], language: str = "en") -> list[dict[str, Any]]:
+    """The words that get a caption: everything but fillers (the captions leave them out).
+    A French workspace (8-Dec) leaves out exactly the words its captions do."""
+    if language == "fr":
+        said = [w for w in words if str(w.get("text") or "").strip()]
+        marks = wordbox.filler_marks([str(w["text"]).strip() for w in said], language)
+        return [w for w, filler in zip(said, marks, strict=True) if not filler]
     return [w for w in words if str(w.get("text") or "").strip() and _token(w["text"]) not in wordbox.FILLERS]
 
 
@@ -610,11 +615,17 @@ def _minor_speech_variant(shown, heard):
             and shorter not in {"not", "never", "none", "without"})
 
 
-def caption_playback(data: dict[str, Any] | None, heard: list[dict[str, Any]] | None) -> dict[str, Any]:
-    """Require independent, time-local word agreement. Preserve uncertainty when ASR differs."""
+def caption_playback(
+    data: dict[str, Any] | None, heard: list[dict[str, Any]] | None, language: str = "en"
+) -> dict[str, Any]:
+    """Require independent, time-local word agreement. Preserve uncertainty when ASR differs.
+    French word boxes (8-Dec) leave out "du coup", "ben", "hein": so does what was heard."""
     if not data or not heard:
         return skipped("no independently timed audio and caption pair")
     boxes = data.get("boxes") if data.get("mode") == "wordbox" else None
+    if boxes and language == "fr":
+        marks = wordbox.filler_marks([str(w.get("text") or "").strip() for w in heard], language)
+        heard = [w for w, filler in zip(heard, marks, strict=True) if not filler]
     shown = _timed_tokens(boxes or data.get("cues") or [])
     sound = _timed_tokens(heard)
     if not shown or not sound:
@@ -682,7 +693,7 @@ def caption_playback(data: dict[str, Any] | None, heard: list[dict[str, Any]] | 
 
 
 def check_captions(
-    data: dict[str, Any] | None, expected: list[dict[str, Any]] | None = None
+    data: dict[str, Any] | None, expected: list[dict[str, Any]] | None = None, language: str = "en"
 ) -> dict[str, Any]:
     """Every kept spoken word has a caption, and the caption says that word.
 
@@ -698,7 +709,9 @@ def check_captions(
     """
     if not data or not isinstance(data.get("words"), list):
         return skipped("this render has no caption data to check")
-    words = spoken(expected if expected is not None else data["words"])
+    # French word boxes leave out "du coup", "ben", "hein" (8-Dec); plain cue lines keep them.
+    boxed = language if data.get("mode") == "wordbox" else "en"
+    words = spoken(expected if expected is not None else data["words"], boxed)
     if not words:
         return skipped("there are no spoken words to caption", words=0, captioned=0)
     want = [wordbox.shown(str(w["text"])) for w in words]
@@ -957,6 +970,15 @@ _HE_ASIDES_SWAPS = (
         "(בואו, 'come', said to the dogs is).",
     ),
 )
+# 8-Dec: a French workspace.
+_FR_ASIDES_SWAPS = (
+    ("speaks English with an Israeli accent.", "speaks everyday spoken French."),
+    (
+        "He calls them in Hebrew too, which the recogniser "
+        "writes as 'boy', 'bo' or 'bow', or as English that makes no sense where it stands.",
+        "He speaks French to the viewer, so French is never an aside because it is French.",
+    ),
+)
 
 
 def asides_system(
@@ -976,10 +998,10 @@ def asides_system(
     if persona is not None:
         dog_names = list(getattr(persona, "aside_names", ()) or ())
     text = _asides_system_en(dog_names, skill=skill, rules=rules, talk=talk)
-    if language == "he":
+    if language in ("he", "fr"):
         from tce.production.autoedit import _to_hebrew
 
-        text = _to_hebrew(text, _HE_ASIDES_SWAPS)
+        text = _to_hebrew(text, _HE_ASIDES_SWAPS if language == "he" else _FR_ASIDES_SWAPS)
     if persona is None:
         return text
     from tce.editorial.persona import swap
@@ -996,6 +1018,9 @@ def asides_system(
             "(בואו, 'come', said to the dogs is).\n"
         )
         note = " He speaks Hebrew to the viewer, so Hebrew is never an aside because it is Hebrew."
+    elif language == "fr":
+        first += "He speaks French to the viewer, so French is never an aside because it is French.\n"
+        note = " He speaks French to the viewer, so French is never an aside because it is French."
     else:
         first += (
             "He calls them in Hebrew too, which the recogniser "

@@ -352,8 +352,31 @@ def utterance_clips(words: list[dict[str, Any]], win: Window) -> list[tuple[floa
     return [_clip_bounds(words, i, j) for i, j in win.utts]
 
 
+# 8-Dec: the main languages whose stretches heard again are checked for being that
+# language. Hebrew never was (4-Oct, its clips are heard as Hebrew), and stays so.
+LANGUAGE_CHECKED = frozenset({"en", "fr"})
+LANGUAGE_NAMES = {"en": "English", "fr": "French", "he": "Hebrew"}
+
+
+def language_name(code: str) -> str:
+    return LANGUAGE_NAMES.get(code, code)
+
+
+def checks_language(main_language: str) -> bool:
+    """Whether a stretch heard again is compared with the main language at all."""
+    return main_language in LANGUAGE_CHECKED
+
+
+def heard_in(heard: dict[str, Any], language: str) -> bool:
+    """The stretch was heard as `language`, confidently enough to call it that."""
+    return (
+        str(heard.get("language") or "") == language
+        and float(heard.get("language_probability") or 0.0) >= ENGLISH_MIN
+    )
+
+
 def english(heard: dict[str, Any]) -> bool:
-    return str(heard.get("language") or "") == "en" and float(heard.get("language_probability") or 0.0) >= ENGLISH_MIN
+    return heard_in(heard, "en")
 
 
 def _overlap(s: float, e: float, a: float, b: float) -> float:
@@ -385,11 +408,11 @@ def _spoken(ws: list[dict[str, Any]], regions: list[tuple[float, float]] | None)
     ]
 
 
-def _tag(ws: list[dict[str, Any]], res: dict[str, Any]) -> None:
+def _tag(ws: list[dict[str, Any]], res: dict[str, Any], main_language: str = "en") -> None:
     # Over his Hebrew the top guess can still be "en", at 0.23: say "other".
     code = str(res.get("language") or "")
     for w in ws:
-        w["lang"] = code if code and code != "en" else "other"
+        w["lang"] = code if code and code != main_language else "other"
     if res.get("hebrew") and ws:
         ws[0]["heard_as"] = str(res["hebrew"])[:200]
 
@@ -414,7 +437,8 @@ def merge(
     covers (`regions`, the speech regions of the level envelope). A non-English one
     keeps its words and is marked, utterance by utterance when it holds more than one:
     a Hebrew aside 1.5 s from an English line never takes the English line with it.
-    Never across stretches, never touching others.
+    Never across stretches, never touching others. "Non-English" is measured against
+    `main_language` (8-Dec): in a French workspace a French stretch is its own talk.
     """
     out = [dict(w) for w in words]
     report: list[dict[str, Any]] = []
@@ -423,15 +447,19 @@ def merge(
         if not res:
             continue
         span = out[win.first : win.last + 1]
-        if main_language == "en" and not english(res):
+        if checks_language(main_language) and not heard_in(res, main_language):
             parts = res.get("parts")
             if parts is None or len(win.utts) <= 1:
                 tagged = [(win.first, win.last, res)]
             else:
-                tagged = [(i, j, p) for (i, j), p in zip(win.utts, parts, strict=True) if p and not english(p)]
+                tagged = [(i, j, p) for (i, j), p in zip(win.utts, parts, strict=True)
+                          if p and not heard_in(p, main_language)]
             for i, j, p in tagged:
-                _tag(out[i : j + 1], {**p, "hebrew": p.get("hebrew") or (res.get("hebrew") if len(tagged) == 1 else None)})
-            report.append({**win.as_dict(), "result": "not English" if tagged else "same",
+                _tag(out[i : j + 1],
+                     {**p, "hebrew": p.get("hebrew") or (res.get("hebrew") if len(tagged) == 1 else None)},
+                     main_language)
+            report.append({**win.as_dict(),
+                           "result": f"not {language_name(main_language)}" if tagged else "same",
                            "english": res.get("language_probability"), "language": res.get("language"),
                            "text": " / ".join(" ".join(str(w["text"]) for w in out[i : j + 1]) for i, j, _ in tagged),
                            "hebrew": res.get("hebrew")})
