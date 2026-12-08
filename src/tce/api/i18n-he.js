@@ -177,6 +177,9 @@
     "Faster scrolling": "גלילה מהירה יותר",
     "Slower scrolling": "גלילה איטית יותר",
     "Words a minute": "מילים בדקה",
+    "Text and scroll settings": "הגדרות טקסט וגלילה",
+    "Background": "רקע",
+    "Auto-scroll": "גלילה אוטומטית",
     "Auto-scroll on: the words move by themselves once you press Record.":
       "גלילה אוטומטית פועלת: הטקסט יזוז לבד כשלוחצים הקלטה.",
     "Auto-scroll off: the words move only when you scroll them.":
