@@ -2787,8 +2787,8 @@
     var who = h.member || {};
     var since = h.connected_at ? new Date(h.connected_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
     if (h.status === "needs_reconnect") {
-      html += '<p class="notice is-bad">' + esc(h.problem || "Hootsuite stopped accepting this connection.")
-           + " Connect again to keep scheduling.</p>";
+      var problem = (h.problem || "Hootsuite stopped accepting this connection").replace(/[.\s]+$/, "");
+      html += '<p class="notice is-bad">' + esc(problem) + ". Connect again to keep scheduling.</p>";
       html += '<div class="actions"><button class="btn primary" type="button" data-hs-connect>Connect Hootsuite again</button>'
            + '<button class="btn quiet" type="button" data-hs-disconnect>Disconnect</button></div>';
       return html + "</article>";
@@ -2812,7 +2812,8 @@
     return html + "</article>";
   }
 
-  // Back from Hootsuite (/hootsuite?hs=...): say what happened, once, and open the card.
+  // Back from Hootsuite (/hootsuite?hs=...): say what happened, once. The card is the
+  // first on the page, so no scrolling (a jump hid its notice under the sticky header).
   function hootsuiteArrival() {
     if (!/\/hootsuite\/?$/.test(window.location.pathname)) return;
     var said = new URLSearchParams(window.location.search).get("hs");
@@ -2821,8 +2822,6 @@
       window.history.replaceState(history.state, "", window.location.pathname);
       paintSettings();
     }
-    var card = document.getElementById("hootsuite");
-    if (card) card.scrollIntoView({ block: "start" });
   }
 
   async function hootsuiteConnect(button) {
