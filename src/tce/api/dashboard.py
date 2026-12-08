@@ -37,6 +37,7 @@ _TALK_VOICE_JS_PATH = Path(__file__).parent / "talk-voice.js"
 _TALK_VOICE_CSS_PATH = Path(__file__).parent / "talk-voice.css"
 _I18N_HE_JS_PATH = Path(__file__).parent / "i18n-he.js"
 _I18N_HE_CSS_PATH = Path(__file__).parent / "i18n-he.css"
+_I18N_FR_JS_PATH = Path(__file__).parent / "i18n-fr.js"
 _CACHE: str | None = None
 # These files previously had Last-Modified without a freshness policy. The new
 # URLs in workspace.html leave those still-fresh browser entries behind.
@@ -54,6 +55,11 @@ HE_HEAD = (
     '<script src="i18n-he.js"></script>'
     "</head>"
 )
+
+# 8-Dec-2026 (IH4U, T-14573): a French workspace's own login gets its screens in French,
+# left to right, the French UI layer loaded before the page's scripts. Latin letters need
+# no other face, so there is no stylesheet. Hebrew and English pages are not touched.
+FR_HEAD = '<script src="i18n-fr.js"></script></head>'
 
 
 def _scoped_workspace(request: Request):
@@ -184,7 +190,11 @@ def _localize(html: str, request: Request) -> str:
             "</head>", "<script>window.TCE_STUDIO_PILOT = true;</script></head>"
         )
     html = html.replace("</head>", _lane_tabs_head(ws) + _person_switch_head(ws, request) + scoped_head, 1)
-    if _page_language(request) != "he":
+    language = _page_language(request)
+    if language == "fr":
+        html = html.replace('<html lang="en">', '<html lang="fr">', 1)
+        return html.replace("</head>", FR_HEAD, 1)
+    if language != "he":
         return html
     html = html.replace('<html lang="en">', '<html lang="he" dir="rtl">', 1)
     return html.replace("</head>", HE_HEAD, 1)
@@ -511,3 +521,10 @@ async def i18n_he_css():
     from fastapi.responses import Response
 
     return Response(_I18N_HE_CSS_PATH.read_text(encoding="utf-8"), media_type="text/css")
+
+
+@router.get("/i18n-fr.js", include_in_schema=False)
+async def i18n_fr_js():
+    from fastapi.responses import Response
+
+    return Response(_I18N_FR_JS_PATH.read_text(encoding="utf-8"), media_type="application/javascript")

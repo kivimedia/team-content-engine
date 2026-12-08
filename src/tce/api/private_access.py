@@ -181,7 +181,7 @@ SCOPED_PAGE_PATHS = frozenset({
     "/workspace.css", "/workspace.js", "/creator-studio.js", "/creator-studio.css", "/creator-research.js", "/workspace-sw.js", "/workspace.webmanifest",
     "/workspace-icon-192.png", "/workspace-icon-512.png",
     "/talk-voice.js", "/talk-voice.css", "/recording.css", "/recording.js", "/recording-resume.js",
-    "/i18n-he.js", "/i18n-he.css", "/take-reward.js",
+    "/i18n-he.js", "/i18n-he.css", "/i18n-fr.js", "/take-reward.js",
     "/person-switch.js", "/person-switch.css",
 })
 SCOPED_PAGE_PREFIXES = ("/topics/", "/scripts/", "/library/")
