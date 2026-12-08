@@ -3685,6 +3685,8 @@
     html += '<div class="page-head"><p class="kicker">Library</p><h1>Jennifer\'s rules</h1>';
     html += '<p class="lede">Each rule came from a note you gave on a video. Jennifer applies them to every '
           + "next video, when she edits it and when she checks it. Delete one and she stops using it.</p></div>";
+    html += styleExamplesHtml(data.style_examples || []);
+    if (rules.length) html += "<h2>Rules from your notes</h2>";
     if (!rules.length) {
       html += '<div class="empty"><strong>No rules yet</strong>'
             + "When a note you give Jennifer on a video is about more than that one video, it shows up here.</div>";
@@ -3724,6 +3726,41 @@
     html += "</div>";
     view.innerHTML = html;
     status(rules.length + " " + plural(rules.length, "rule"));
+  }
+
+  /* 8-Dec (T-28115): the reels he chose for Jennifer to edit like. Each says what she saw,
+     what she takes from it into the look of his next videos, and what her edit cannot make
+     yet, so nothing he sent is silently dropped. Read only: they live in TCE's code. */
+  function styleExamplesHtml(examples) {
+    if (!examples.length) return "";
+    var html = '<section class="style-examples"><h2>Your style examples</h2>';
+    html += '<p class="lede">The ' + examples.length + " " + plural(examples.length, "reel")
+          + " you sent for Jennifer to edit like. She follows them in the text, cards and sounds of every "
+          + "next video edited in the Creatorz style. A Pill video keeps its plain captions.</p>";
+    html += '<div class="card-list">';
+    examples.forEach(function (e) {
+      html += '<article class="card rule-card style-card">';
+      html += "<h3>" + esc(e.title) + "</h3>";
+      if (e.sent) html += '<p class="source">You sent it ' + esc(when(e.sent)) + "</p>";
+      html += '<p class="big-idea">' + esc(e.seen) + "</p>";
+      if ((e.lessons || []).length) {
+        html += '<p class="why">What Jennifer takes from it</p><ul>';
+        e.lessons.forEach(function (l) { html += "<li>" + esc(l) + "</li>"; });
+        html += "</ul>";
+      }
+      if ((e.not_yet || []).length) {
+        html += '<p class="why">Not in her toolbox yet</p><ul>';
+        e.not_yet.forEach(function (l) { html += "<li>" + esc(l) + "</li>"; });
+        html += "</ul>";
+      }
+      if (e.url) {
+        html += '<div class="actions"><a class="btn quiet" href="' + esc(e.url)
+              + '" target="_blank" rel="noopener noreferrer">Watch the reel</a></div>';
+      }
+      html += "</article>";
+    });
+    html += "</div></section>";
+    return html;
   }
 
   async function deleteRule(ruleId) {

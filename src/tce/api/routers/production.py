@@ -78,6 +78,7 @@ from tce.production import rules as rule_text
 from tce.production.backdrop import config as backdrop_config
 from tce.production.backdrop import trial as backdrop_trial
 from tce.production.creatorz import reels as creatorz_reels
+from tce.production.creatorz import style_examples
 from tce.production import sessions as recording_sessions
 from tce.production.export import GoogleDocsClient, GwsDocsClient, export_packet_durable
 from tce.production.retakes import (
@@ -1349,9 +1350,15 @@ async def _render_creatorz(
             if saved.get("opening"):
                 chosen["opening"] = saved["opening"]
         else:
-            await report("Creatorz style: choosing the words that pop, on the subscription")
+            examples = style_examples.for_workspace(ws) if fmt is None else []
+            await report(
+                "Creatorz style: choosing the words that pop, on the subscription"
+                + (f", in the style of your {len(examples)} example reels" if examples else "")
+            )
             try:
-                chosen = await creatorz_reels.get_moments(shots, lang, ask, pictures=pictures, hook=hook, fmt=fmt)
+                chosen = await creatorz_reels.get_moments(
+                    shots, lang, ask, pictures=pictures, hook=hook, fmt=fmt, style=style_examples.directive(ws)
+                )
             except creatorz_reels.CreatorzFailed:
                 if recipe is None:
                     raise

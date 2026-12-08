@@ -157,6 +157,9 @@ main { width: min(100%, 860px); margin: 0 auto; }
 .card .big-idea { margin: 8px 0 0; color: var(--body); line-height: 1.45; }
 .card .why { margin: 10px 0 0; color: var(--moss); font-weight: 700; line-height: 1.4; font-size: .92rem; }
 .card .source { display: block; margin-top: 8px; color: var(--helper); font-size: .84rem; }
+.style-card ul { margin: 6px 0 0; padding-inline-start: 1.2em; color: var(--body); line-height: 1.45; }
+.style-card li + li { margin-top: 4px; }
+.style-examples + h2, .style-examples { margin-top: 18px; }
 .solution-line, .title-suggestion {
   margin: 8px 0 0; color: var(--ink); font-size: .9rem; line-height: 1.4;
   overflow-wrap: anywhere;
