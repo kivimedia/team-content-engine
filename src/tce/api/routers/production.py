@@ -1177,7 +1177,7 @@ def _caption_text(row: RecordingUpload, fmt: str) -> str:
             pass  # older recordings might only have the plan
     if not row.edit_plan:
         raise HTTPException(status_code=409, detail="No edit plan yet")
-    cues = build_cues(row.edit_plan)
+    cues = build_cues(row.edit_plan, workspace_language(getattr(row, "workspace_id", None)))
     return to_srt(cues) if fmt == "srt" else to_vtt(cues)
 
 
@@ -1303,7 +1303,9 @@ async def _render_creatorz(
 
     if size[1] < size[0]:
         return None, "it needs an upright recording"
-    words = creatorz_reels.engine_words(plan.get("words") or [])
+    words = creatorz_reels.engine_words(
+        plan.get("words") or [], lang, (plan.get("overrides") or {}).get("caption_anchors")
+    )
     if not words:
         return None, "this video has no word-by-word transcript"
     levels = await _levels(src)
@@ -1472,11 +1474,11 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
             ] if is_word_level(words) else []
         else:
             spoken = list(plan.get("words") or [])
-        cues = build_cues({**plan, "words": spoken} if spoken else plan)
-        srt_text = to_srt(cues)
-        on_edit = wordbox.on_edit_timeline(spoken, keep, (plan.get("overrides") or {}).get("caption_anchors"))
-        pages = None
         lang = workspace_language(ws)
+        cues = build_cues({**plan, "words": spoken} if spoken else plan, lang)
+        srt_text = to_srt(cues)
+        on_edit = wordbox.on_edit_timeline(spoken, keep, (plan.get("overrides") or {}).get("caption_anchors"), lang)
+        pages = None
         # 10-Nov: Creatorz style, when he chose it for this video. It never decides what
         # stays, only how the edit looks; if it cannot run he gets the Pill version and why.
         styled: _Styled | None = None
@@ -1537,7 +1539,9 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
             plan = {**plan, "keep": keep}
             cues = [{"start": a, "end": b, "lines": [text]} for a, b, text in styled.captions]
             srt_text = to_srt(cues)
-            on_edit = wordbox.on_edit_timeline(spoken, keep, (plan.get("overrides") or {}).get("caption_anchors"))
+            on_edit = wordbox.on_edit_timeline(
+                spoken, keep, (plan.get("overrides") or {}).get("caption_anchors"), lang
+            )
         top = None
         made: dict[str, Any] = {}
         if styled is None and not (silent_montage or plain_footage):

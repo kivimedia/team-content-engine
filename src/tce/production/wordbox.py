@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from tce.production.retakes import CAPTION_GAP_S
+from tce.production.retakes import CAPTION_GAP_S, join_split_words
 
 FONT_PATH = Path(__file__).resolve().parent / "fonts" / "Roboto-Bold.ttf"
 # A Hebrew workspace (4-Oct): Heebo (OFL, variable; drawn at its Bold instance) has
@@ -159,7 +159,9 @@ def _ends_sentence(text: str) -> bool:
 
 
 def pages(words: list[dict[str, Any]], language: str = "en", *, gap_s: float = CAPTION_GAP_S) -> list[Page]:
-    """Group words already on the EDITED timeline ({text, start, end}) into pages."""
+    """Group words already on the EDITED timeline ({text, start, end}) into pages. A French
+    word the recogniser split ("d" + "'acheter") is one caption word, never two (8-Dec)."""
+    words = join_split_words(words, language)
     fillers = _fillers(language)
     # French reads a filler with its neighbours (filler_marks); the others word by word.
     french = (
@@ -456,8 +458,10 @@ def render_top_caption(
 
 def on_edit_timeline(
     words: list[dict[str, Any]], keep: list[list[float]], anchors: list[dict[str, Any]] | None = None,
+    language: str = "en",
 ) -> list[dict[str, Any]]:
-    """Kept words moved onto the edited clock (shared with the subtitles)."""
+    """Kept words moved onto the edited clock (shared with the subtitles), as the captions
+    show them: in a French workspace "d" + "'acheter" is the one word "d'acheter"."""
     from tce.production.retakes import words_on_edit
 
-    return words_on_edit(words, keep, anchors)
+    return join_split_words(words_on_edit(words, keep, anchors), language)
