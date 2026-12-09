@@ -208,6 +208,12 @@ class Settings(BaseSettings):
     # the connection serves every person in the workspace's person-switch group. A
     # workspace not listed sees nothing of it, exactly as before.
     hootsuite_workspaces: str = ""
+    # 9-Dec (T-28067, design review point 7): one line per post that did not go into a
+    # client's Hootsuite, and once when Hootsuite stops accepting the connection, goes to
+    # the account's KM BOT agent through the fleet's own send command (never a QA tester).
+    # A command that is empty or not on this machine sends nothing.
+    hootsuite_alert_command: str = "/opt/kmbot/bin/kmbot-send.sh"
+    hootsuite_alert_agent: str = "dev"
     # Read by scripts/tce-schedule-tick.sh (comma list); declared so the API accepts the .env line.
     schedule_workspaces: str = ""
     # Per-workspace aside names (comma list of <workspace uuid>:Name|Name), the people or

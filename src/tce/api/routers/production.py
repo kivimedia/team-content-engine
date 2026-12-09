@@ -73,6 +73,7 @@ from tce.production import (
     wordbox,
 )
 from tce.production import delivery
+from tce.production import hootsuite
 from tce.production import laughs as laugh_rules
 from tce.production import rules as rule_text
 from tce.production.backdrop import config as backdrop_config
@@ -5824,7 +5825,16 @@ async def resume_auto_work() -> None:
             # "If the leads are cheap..." on all four at once, a day before he chose.
             resume: dict[tuple[uuid.UUID, uuid.UUID, datetime | None], list[str]] = {}
             for pub in stuck:
-                if (pub.detail or "").endswith(" now"):
+                if hootsuite.message_id(pub.external_id):
+                    # 9-Dec (T-28067): Hootsuite gave it a message id: it is booked there.
+                    pub.status, pub.detail = "scheduled", "Scheduled in Hootsuite"
+                elif pub.detail == HOOTSUITE_BOOKING:
+                    pub.status = "failed"
+                    pub.detail = (
+                        "A restart stopped this while it was being booked in Hootsuite. Look in Hootsuite's "
+                        "planner before scheduling it again; it may be there already."
+                    )
+                elif (pub.detail or "").endswith(" now"):
                     pub.status = "failed"
                     pub.detail = (
                         "A restart stopped this while it was uploading. Check the platform before "
@@ -5865,6 +5875,29 @@ def _posts_from_tce(ws: uuid.UUID, persona: Any = None) -> bool:
     """False for a client workspace (publishing.is_client_workspace): the schedule-*
     skills post to the owner's accounts."""
     return not publishing.is_client_workspace(ws, persona)
+
+
+async def _hootsuite_routes(ws: uuid.UUID, db: AsyncSession | None = None) -> dict[str, dict[str, str]]:
+    """9-Dec (T-28067): a client's posts that go into ITS OWN Hootsuite (confirmed profile,
+    switched on), {platform: {profile_id, label}}. {} for everyone else, and whenever it
+    cannot be read: then the card stays on Download and Copy, exactly as before."""
+    if not hootsuite.enabled(ws):
+        return {}
+    try:
+        if db is not None:
+            return await hootsuite.routes(db, ws)
+        async with session_factory()() as s:
+            return await hootsuite.routes(s, ws)
+    except Exception:  # noqa: BLE001 - not read is not routed
+        _log.warning("hootsuite routes for %s could not be read", ws, exc_info=True)
+        return {}
+
+
+def _hootsuite_off(ws: uuid.UUID, off: list[str]) -> str:
+    names = " and ".join(publishing.LABELS.get(p, p) for p in off)
+    one = len(off) == 1
+    return (f"{names} {'is' if one else 'are'} not set up to go through your Hootsuite. Download the video and "
+            f"copy {'its' if one else 'their'} post instead.")
 
 
 def _no_owner_writer(ws: uuid.UUID, persona: Any) -> str | None:
@@ -6179,8 +6212,10 @@ async def _pre_encode_social(upload_id: uuid.UUID, ws: uuid.UUID) -> None:
     """The upload copy, made while he is still looking at the edit. Never a stop and never a
     claim: whatever goes wrong here, his tap makes the copy the old way."""
     try:
-        if not settings.production_social_preencode or not _posts_from_tce(ws, await _persona(ws)):
-            return  # a client posts by hand: no copy is needed
+        if not settings.production_social_preencode:
+            return
+        if not _posts_from_tce(ws, await _persona(ws)) and not await _hootsuite_routes(ws):
+            return  # a client posts by hand: no copy is needed (one with Hootsuite does)
         ff = media.ffmpeg_path()
         async with session_factory()() as s:
             row = await _load(s, upload_id, ws)
@@ -6330,10 +6365,22 @@ async def publish_video(
 
     # Review 5-Oct: the schedule-* skills post to the owner's accounts. A client's post
     # left on "posting" (the restart resume path) never goes out through them.
+    # 9-Dec (T-28067): a client's post goes into ITS OWN Hootsuite only on a confirmed,
+    # switched-on profile; every other one stays as before. A row already scheduled in
+    # Hootsuite is never marked failed by this.
+    routed: dict[str, dict[str, str]] = {}
     if not _posts_from_tce(ws, await _persona(ws)):
-        for platform in platforms:
-            await mark(platform, status="failed", detail=client_posting_detail(ws))
-        return
+        routed = await _hootsuite_routes(ws)
+        for platform in [p for p in platforms if p not in routed]:
+            async with rows:
+                async with session_factory()() as s:
+                    pub = (await _publications(s, ws, upload_id)).get(platform)
+                    if pub is not None and pub.status == "posting":
+                        pub.status, pub.detail = "failed", client_posting_detail(ws)
+                        await s.commit()
+        platforms = [p for p in platforms if p in routed]
+        if not platforms:
+            return
 
     # Each platform once. One this process is posting already is waited for, then its row
     # is read again like every other: only what is still "posting" goes out.
@@ -6356,7 +6403,9 @@ async def publish_video(
         for platform in wanted:
             if platform not in live:
                 let_go(platform)  # out already, or stopped: nothing to post
-        if live:
+        if live and routed:
+            await _publish_hootsuite(upload_id, ws, live, at, mark, rows, routed)
+        elif live:
             await _publish_side_by_side(upload_id, ws, live, at, mark, rows, let_go)
     finally:
         for platform in wanted:
@@ -6450,6 +6499,87 @@ async def _publish_side_by_side(
     await asyncio.gather(*(one(p) for p in platforms))
 
 
+HOOTSUITE_BOOKING = "Booking it in Hootsuite now"  # ends in " now": the restart rule reads it
+
+
+async def _publish_hootsuite(
+    upload_id: uuid.UUID, ws: uuid.UUID, platforms: list[str], at: datetime | None,
+    mark: Any, rows: asyncio.Lock, routed: dict[str, dict[str, str]],
+) -> None:
+    """9-Dec (T-28067): a client with its own Hootsuite connected. Each ticked post is
+    booked in HIS Hootsuite at the time he picked, on the profile confirmed for this person
+    and platform, and Hootsuite posts it then. One platform failing never touches another.
+
+    Never twice (design review point 6): a row holding a Hootsuite message id is booked
+    already and is never sent again; the id is written before the row says scheduled."""
+    if at is None:
+        for platform in platforms:
+            await mark(platform, status="failed", detail=(
+                "Hootsuite posts go out at a time you pick, and this one had none (or its time passed during "
+                "a restart). Pick a time and schedule it again."))
+        return
+    async with rows:
+        async with session_factory()() as s:
+            found = await _publications(s, ws, upload_id)
+            held = {p: hootsuite.message_id(found[p].external_id) for p in platforms if p in found}
+    todo = []
+    for platform in platforms:
+        if held.get(platform):
+            await mark(platform, status="scheduled", scheduled_for=at,
+                       detail=f"Scheduled in Hootsuite on {routed[platform]['label']}")
+        else:
+            todo.append(platform)
+    if not todo:
+        return
+    try:
+        for platform in todo:
+            await mark(platform, detail="Making the upload copy of the video")
+        social = await _social_copy(upload_id, ws)
+    except Exception as exc:  # noqa: BLE001
+        for platform in todo:
+            await mark(platform, status="failed", detail=str(exc)[:500])
+        return
+
+    async def book(platform: str) -> None:
+        async with rows:
+            async with session_factory()() as s:
+                pub = (await _publications(s, ws, upload_id))[platform]
+                if pub.status != "posting" or hootsuite.message_id(pub.external_id):
+                    return  # out already, booked already, or stopped meanwhile
+                copy = dict(pub.copy or {})
+        route = routed[platform]
+        await mark(platform, detail=f"Uploading the video to Hootsuite for {publishing.LABELS[platform]}")
+
+        async def booking() -> None:
+            await mark(platform, detail=HOOTSUITE_BOOKING)
+
+        try:
+            async with session_factory()() as s:
+                message = await hootsuite.schedule_video(
+                    s, ws, video=social, text=hootsuite.message_text(platform, copy),
+                    profile_id=route["profile_id"], at=at, before_booking=booking,
+                )
+        except hootsuite.HootsuiteError as exc:
+            await mark(platform, status="failed", detail=f"Did not go into Hootsuite: {exc}"[:1000])
+            hootsuite.tell_agent(
+                f"{hootsuite.person_name(ws)}'s {publishing.LABELS[platform]} post did not go into Hootsuite: {exc}. "
+                "It shows as Did not go out on the video card in TCE."
+            )
+            return
+        # The id first: from here on this row is never booked again, whatever happens next.
+        await mark(platform, external_id=hootsuite.MESSAGE_PREFIX + message)
+        await mark(platform, status="scheduled", scheduled_for=at,
+                   detail=f"Scheduled in Hootsuite on {route['label']}")
+
+    async def one(platform: str) -> None:
+        try:
+            await book(platform)
+        except Exception:  # noqa: BLE001 - its row keeps its last line; the restart rule reads it
+            _log.warning("booking %s on %s in Hootsuite stopped", upload_id, platform, exc_info=True)
+
+    await asyncio.gather(*(one(p) for p in todo))
+
+
 class PublishBody(BaseModel):
     platforms: list[str] = Field(min_length=1)
     at: datetime | None = None
@@ -6523,6 +6653,9 @@ async def get_publishing(
     }
     if not _posts_from_tce(ws, persona):
         out["post_by_hand"] = client_posting_detail(ws)
+        routed = await _hootsuite_routes(ws, db)
+        if routed:
+            out["hootsuite"] = {p: r["label"] for p, r in routed.items()}
     return out
 
 
@@ -6606,8 +6739,20 @@ async def publish_route(
     # workspace (a persona or its own language) right after its video is found.
     refuse_lane_workspace(ws, "Posting", "פרסום")
     row = await _upload(db, ws, upload_id)
+    # 9-Dec (T-28067): a client posts through TCE only into its own Hootsuite, only on a
+    # confirmed, switched-on profile, and only at a time it picks; anything else is refused
+    # exactly as before.
+    routed: dict[str, dict[str, str]] = {}
     if not _posts_from_tce(ws, await _persona(ws, db)):
-        raise HTTPException(status_code=409, detail=client_posting_detail(ws))
+        routed = await _hootsuite_routes(ws, db)
+        if not routed:
+            raise HTTPException(status_code=409, detail=client_posting_detail(ws))
+        off = [p for p in dict.fromkeys(body.platforms) if p not in routed]
+        if off:
+            raise HTTPException(status_code=409, detail=_hootsuite_off(ws, off))
+        if body.at is None:
+            raise HTTPException(status_code=409, detail=(
+                "Hootsuite posts go out at the time you pick. Choose a time at least 20 minutes ahead."))
     if not row.edited_path:
         raise HTTPException(status_code=409, detail="There is no edited video to post")
     # 28-Sep review: a post tapped while the video is being edited again would upload
@@ -6630,6 +6775,10 @@ async def publish_route(
         raise HTTPException(status_code=400, detail=f"Unknown platform: {', '.join(unknown)}")
     if body.at is not None:
         at = body.at.astimezone(UTC).replace(tzinfo=None) if body.at.tzinfo else body.at
+        if routed and at < _utcnow() + hootsuite.TAP_LEAD:
+            raise HTTPException(status_code=400, detail=(
+                "Schedule at least 20 minutes ahead: Hootsuite needs 15 minutes for a video, and it takes a few "
+                "minutes to upload."))
         if at < _utcnow() + timedelta(minutes=15):
             raise HTTPException(status_code=400, detail="Schedule at least 15 minutes ahead")
     else:

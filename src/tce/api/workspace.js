@@ -3550,12 +3550,20 @@
      platform's post to copy (as it reads on screen, so his own edits go with it). No
      Post, no Schedule: TCE never posts for a client (the server refuses it too). */
   var HAND_STATUS = { draft: "Ready to copy", failed: "Ready to copy", revising: "Being changed" };
+  /* 9-Dec (T-28067): a client whose own Hootsuite is connected, with a profile confirmed
+     for this person and platform (state.library.hootsuite = {platform: "profile (network)"}).
+     Those posts get a tick and "Schedule in Hootsuite" at a time he picks; Hootsuite posts
+     them then. Every other post stays Download and Copy. */
+  var HS_STATUS = { draft: "Ready to schedule", failed: "Did not go out", posting: "Booking in Hootsuite",
+                    scheduled: "Scheduled in Hootsuite", posted: "Posted", revising: "Being changed" };
 
   function handPostSection(item) {
     var pubs = item.publishing || [];
     var id = esc(item.upload_id);
     var file = apiV1 + "/production/uploads/" + id + "/edited";
-    var html = '<section class="publish" data-pub-upload="' + id + '"><h4>Your video and posts</h4>';
+    var hs = (state.library && state.library.hootsuite) || {};
+    var html = '<section class="publish" data-pub-upload="' + id + '"' + (Object.keys(hs).length ? " data-hootsuite" : "")
+             + '><h4>Your video and posts</h4>';
     html += '<p class="section-hint">' + esc(state.library.post_by_hand) + "</p>";
     html += '<div class="actions"><a class="btn primary" href="' + file + '?download=1" download>Download</a></div>';
     if (!pubs.length) {
@@ -3569,10 +3577,25 @@
       return html + "</section>";
     }
     pubs.forEach(function (p) {
-      var busy = p.status === "revising";
+      var booked = hs[p.platform];
+      var open = p.status === "draft" || p.status === "failed";
+      var busy = p.status === "revising" || (booked && !open);
       html += '<div class="pub-platform" data-platform="' + esc(p.platform) + '">';
-      html += '<div class="pub-head"><strong>' + esc(p.label) + "</strong>"
-           + '<span class="tag">' + esc(HAND_STATUS[p.status] || PUB_STATUS[p.status] || p.status) + "</span></div>";
+      html += '<div class="pub-head">'
+           + (booked && open
+              ? '<label class="pub-pick"><input type="checkbox" data-pub-pick="' + esc(p.platform) + '" checked> <strong>'
+                + esc(p.label) + "</strong></label>"
+              : "<strong>" + esc(p.label) + "</strong>")
+           + '<span class="tag' + (p.status === "posted" ? " is-ready" : booked && p.status === "failed" ? " is-timely" : "") + '">'
+           + esc((booked ? HS_STATUS[p.status] : HAND_STATUS[p.status]) || PUB_STATUS[p.status] || p.status) + "</span></div>";
+      if (booked && open) html += '<p class="source">Goes to your Hootsuite: ' + esc(booked) + "</p>";
+      if (p.status === "scheduled" && p.scheduled_for) {
+        html += '<p class="source">Goes out ' + esc(new Date(p.scheduled_for + "Z").toLocaleString()) + "</p>";
+      }
+      if (p.status === "posted" && p.url) {
+        html += '<p><a class="btn quiet" href="' + esc(p.url) + '" target="_blank" rel="noopener">See it on '
+             + esc(p.label.split(" ")[0]) + " &#8599;</a></p>";
+      }
       if (p.detail) html += '<p class="source">' + esc(p.detail) + "</p>";
       (PUB_FIELDS[p.platform] || []).forEach(function (f) {
         var value = p.copy[f[0]];
@@ -3591,6 +3614,12 @@
            + '<textarea rows="2" class="pub-change" placeholder="For example: shorter, and open with the question"></textarea></label>'
            + '<div class="actions"><button class="btn" type="button" data-pub-revise="' + id + '">Change the posts</button>'
            + '<button class="btn quiet" type="button" data-pub-draft="' + id + '">Write them again</button></div>';
+    }
+    if (pubs.some(function (p) { return hs[p.platform] && (p.status === "draft" || p.status === "failed"); })) {
+      html += '<label class="pub-field"><span>When Hootsuite posts it (at least 20 minutes from now)</span>'
+           + '<input type="datetime-local" class="pub-when" aria-label="When Hootsuite posts it"></label>'
+           + '<div class="actions pub-actions"><button class="btn primary" type="button" data-pub-schedule="' + id
+           + '">Schedule in Hootsuite</button></div>';
     }
     return html + "</section>";
   }
@@ -3655,7 +3684,8 @@
       at = new Date(when).toISOString();
     }
     var names = picked.map(function (p) { return p.charAt(0).toUpperCase() + p.slice(1); }).join(", ");
-    if (!window.confirm((schedule ? "Schedule this video on " : "Post this video now on ") + names + "?")) return;
+    var into = section.hasAttribute("data-hootsuite") ? "Schedule this video in your Hootsuite for " : "Schedule this video on ";
+    if (!window.confirm((schedule ? into : "Post this video now on ") + names + "?")) return;
     // The words as they read on screen now, before the card is locked.
     var fields = picked.map(function (p) { return publishFields(section, p); });
     // 23-Nov (B8): the button says it is posting at once. Each post says it went out only
