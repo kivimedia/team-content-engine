@@ -204,7 +204,8 @@
         inner += '<p role="status"><b>'+esc(label)+'.</b> '+esc(trend.detail)+'</p>';
       }
       if(receipt?.state==='applied') inner += '<p>Opening applied: '+esc(ctx.library.hooks.find(h=>h.id===receipt.hook_id)?.name||receipt.hook_id)+'</p>';
-      inner += '<video controls playsinline preload="metadata" src="' + esc(url) + '"></video><div class="actions">'+
+      // T-27469: the cut plays at its speed (1.25x unless a note chose another).
+      inner += '<video controls playsinline preload="metadata" data-speed="' + esc(String(row.speed || 1)) + '" onloadedmetadata="this.defaultPlaybackRate=this.playbackRate=Number(this.dataset.speed)||1" src="' + esc(url) + '"></video><div class="actions">'+
         (missing ? '' : kept ? '<strong>Kept in my cuts</strong>' : button('keep','Keep this cut',true))+'<a class="btn" href="' +
         esc(url) + '&amp;download=1">Download this cut</a><a class="btn" href="' + ctx.env.prefix + '/library/' + enc(row.id) + '/talk">Review and request a change</a></div>';
     }

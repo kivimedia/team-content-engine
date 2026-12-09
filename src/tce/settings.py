@@ -124,6 +124,9 @@ class Settings(BaseSettings):
     service_key: str = ""  # Shared secret for km-worker -> TCE calls
 
     # Repo-based content (Start From Repo feature)
+    # Unconfigured portfolio workers use metadata-only proof for private repositories.
+    github_metadata_only_repo_ids: str | None = None
+    portfolio_enabled: bool = True  # also read by the installed cron wrapper
     github_pat: str = ""  # Personal access token for private repos + higher rate limits
     repo_cache_dir: str = str(_TMPDIR / "tce-repo-cache")
     repo_brief_ttl_hours: int = 6  # How long a cached RepoBrief survives before re-fetch
@@ -178,6 +181,11 @@ class Settings(BaseSettings):
     # TCE_WORKSPACE_LANGUAGES=40c0f179-7d5e-4397-b4de-b0b2f3e96fc2:he. A workspace not
     # listed is "en" and behaves exactly as before. Only "he" changes anything today.
     workspace_languages: str = ""
+    # 9-Dec (IH4U, T-14573): names and brand words the recogniser listens for, per
+    # workspace (<workspace uuid>:<words>;<workspace uuid>:<words>), e.g.
+    # TCE_ASR_HINT_WORDS=9e22bd8d-...:Malki Joanne IH4U. Sent as faster-whisper hotwords
+    # with every recording of that workspace. A workspace not listed is asked as before.
+    asr_hint_words: str = ""
     # Per-workspace idea lanes (comma list of <workspace uuid>:<profile>), e.g.
     # TCE_WORKSPACE_LANE_PROFILES=40c0f179-7d5e-4397-b4de-b0b2f3e96fc2:performer.
     # A workspace not listed keeps the owner selector exactly as before.
@@ -187,6 +195,25 @@ class Settings(BaseSettings):
     # Talk button and open that seat, which reads only that workspace (its MCP signs in
     # as the client). A workspace not listed keeps no mic, exactly as before.
     client_voice_seats: str = ""
+    # 7-Dec (T-28066, The Integral Approach): one login for two people. Groups of
+    # client workspaces whose pages show a person switch at the top, separated by ";",
+    # each a comma list of <slug>:<Label>:<workspace uuid>, e.g.
+    # TCE_PERSON_SWITCH_GROUPS=leor:Leor:<uuid>,faye:Faye:<uuid>. The switch only sets a
+    # cookie (tce_person=<slug>); the proxy maps that cookie to the person's own scoped
+    # key, so every key stays fenced to its one workspace. It is drawn only when the
+    # proxy also sends X-TCE-Person-Switch: on. Empty = no switch anywhere, as before.
+    person_switch_groups: str = ""
+    # 8-Dec (T-28067, The Integral Approach): client workspaces (comma list of uuids) whose
+    # Settings show "Connect Hootsuite". The owner of the Hootsuite account signs in once;
+    # the connection serves every person in the workspace's person-switch group. A
+    # workspace not listed sees nothing of it, exactly as before.
+    hootsuite_workspaces: str = ""
+    # 9-Dec (T-28067, design review point 7): one line per post that did not go into a
+    # client's Hootsuite, and once when Hootsuite stops accepting the connection, goes to
+    # the account's KM BOT agent through the fleet's own send command (never a QA tester).
+    # A command that is empty or not on this machine sends nothing.
+    hootsuite_alert_command: str = "/opt/kmbot/bin/kmbot-send.sh"
+    hootsuite_alert_agent: str = "dev"
     # Read by scripts/tce-schedule-tick.sh (comma list); declared so the API accepts the .env line.
     schedule_workspaces: str = ""
     # Per-workspace aside names (comma list of <workspace uuid>:Name|Name), the people or

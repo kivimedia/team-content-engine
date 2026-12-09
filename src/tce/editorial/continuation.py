@@ -334,6 +334,10 @@ async def waiting_list(db: AsyncSession, ws: uuid.UUID) -> list[dict[str, Any]]:
         cont = upload.continuation or {}
         session_id = cont.get("session_id")
         session = await db.get(RecordingSession, uuid.UUID(str(session_id))) if session_id else None
+        # 2-Dec (T-27126): the rest is already recorded and saved as its own video (a
+        # take built alone before that marked the first part done). Not offered again.
+        if session is not None and session.status == "uploaded" and session.canonical_upload_id:
+            continue
         active = session if session is not None and session.status not in ("uploaded", "failed") else None
         items.append(
             {
@@ -356,12 +360,35 @@ async def waiting_list(db: AsyncSession, ws: uuid.UUID) -> list[dict[str, Any]]:
                 "continuity_note": cont.get("continuity_note") or "",
                 "full_retake": bool(cont.get("full_retake")),
                 "sent_at": cont.get("sent_at"),
-                "recorded_s": upload.duration_s,
+                "recorded_s": _recorded_length(upload.duration_s),
+                # 2-Dec (T-27128): Today says when the first part was filmed.
+                "first_recorded_at": _iso_utc(upload.created_at),
                 "active_session_id": str(active.id) if active else None,
                 "active_session_status": active.status if active else None,
             }
         )
     return items
+
+
+# A first part is a few minutes of one video. A browser recording can stamp its
+# sound track with hours (2-Dec: 14,234 s on a part whose picture runs 29 s), and
+# Today then said "the first 237:15". Past half an hour the length is not shown.
+_MAX_FIRST_PART_S = 30 * 60
+
+
+def _recorded_length(seconds):
+    if not seconds or seconds <= 0 or seconds > _MAX_FIRST_PART_S:
+        return None
+    return seconds
+
+
+def _iso_utc(value: datetime | None) -> str | None:
+    """A stored time as ISO with its zone, so the phone shows the right day."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value.isoformat()
 
 
 def jennifer_context(upload: RecordingUpload) -> str:

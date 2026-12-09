@@ -82,6 +82,7 @@ it.
 | `tce_decide` | this_week (approve) / discuss / later / away |
 | `tce_put_away` / `tce_restore_idea` | Put an idea away, bring it back |
 | `tce_choose_hook` | Use opening option N |
+| `tce_openings` / `tce_set_openings` | Read or set a video's visual openings, up to three in order |
 | `tce_reorder_week` | first / up / down / last / reserve / remove / position N |
 | `tce_undo` | The last change in this call, or one by id |
 | `tce_write_script` / `tce_more_hooks` / `tce_research` | Start a background job |
