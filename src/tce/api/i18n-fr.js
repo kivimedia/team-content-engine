@@ -738,6 +738,8 @@
     "Edited and ready.": "Montée et prête.",
     "Something went wrong. The original recording is safe.":
       "Un problème est survenu. L'enregistrement original est intact.",
+    "Something went wrong, and the original recording is not where TCE keeps it. Nothing more is done to it until it is found.":
+      "Un problème est survenu, et l'enregistrement original n'est pas là où TCE le conserve. Rien de plus n'y est fait tant qu'il n'est pas retrouvé.",
     "Archived without an edit. Nothing is done to it until you tap Edit this now.":
       "Archivé sans montage. Rien n'est fait tant que vous ne touchez pas Monter maintenant.",
     "Edit this now": "Monter maintenant",
