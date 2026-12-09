@@ -3323,6 +3323,30 @@
     return tapped && Date.now() - tapped < 10 * 60000 ? { state: "writing", detail: null } : null;
   }
 
+  // 9-Dec: the owner's library (Ziv) schedules on his clock, Israel, whoever's computer
+  // picks the time. The server names the zone only for his workspace; every other one
+  // keeps the browser's clock, as before.
+  function pubZone() { return (state.library && state.library.schedule_timezone) || null; }
+  function zoneOffsetMs(date, zone) {
+    var parts = {};
+    new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit",
+      day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+      .formatToParts(date).forEach(function (x) { parts[x.type] = x.value; });
+    var asUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour % 24, +parts.minute, +parts.second);
+    return asUtc - Math.floor(date.getTime() / 1000) * 1000;
+  }
+  // "2026-12-10T10:00" read as that wall time in `zone` -> the real instant.
+  function zoneWallToUtc(wall, zone) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(wall);
+    var guess = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+    var first = guess - zoneOffsetMs(new Date(guess), zone);
+    return new Date(guess - zoneOffsetMs(new Date(first), zone));  // right across a clock change
+  }
+  function pubWhenText(iso) {
+    var d = new Date(iso + "Z");
+    return pubZone() ? d.toLocaleString(undefined, { timeZone: pubZone() }) + " Israel time" : d.toLocaleString();
+  }
+
   function publishSection(item) {
     if (state.library && state.library.post_by_hand) return handPostSection(item);
     var pubs = item.publishing || [];
@@ -3360,7 +3384,7 @@
              + esc(p.label.split(" ")[0]) + " &#8599;</a></p>";
       }
       if (p.status === "scheduled" && p.scheduled_for) {
-        html += '<p class="source">Goes out ' + esc(new Date(p.scheduled_for + "Z").toLocaleString()) + "</p>";
+        html += '<p class="source">Goes out ' + esc(pubWhenText(p.scheduled_for)) + "</p>";
       }
       if (p.detail && p.status !== "posted") html += '<p class="source">' + esc(p.detail) + "</p>";
       var first = (PUB_FIELDS[p.platform] || [])[0];
@@ -3392,7 +3416,8 @@
            + '<a class="btn quiet" href="settings" data-go="/settings">How your posts read</a></div>';
       html += '<div class="actions pub-actions">'
            + '<button class="btn primary" type="button" data-pub-post="' + id + '">Post the ticked ones now</button>'
-           + '<input type="datetime-local" class="pub-when" aria-label="When to post">'
+           + '<input type="datetime-local" class="pub-when" aria-label="When to post' + (pubZone() ? " (Israel time)" : "") + '">'
+           + (pubZone() ? '<span class="source">Israel time</span>' : "")
            + '<button class="btn" type="button" data-pub-schedule="' + id + '">Schedule the ticked ones</button>'
            + '<button class="btn quiet" type="button" data-pub-draft="' + id + '">Write them again</button></div>';
     }
@@ -3517,7 +3542,7 @@
     if (schedule) {
       var when = section.querySelector(".pub-when").value;
       if (!when) { toast("Choose when to post first.", true); return; }
-      at = new Date(when).toISOString();
+      at = pubZone() ? zoneWallToUtc(when, pubZone()).toISOString() : new Date(when).toISOString();
     }
     var names = picked.map(function (p) { return p.charAt(0).toUpperCase() + p.slice(1); }).join(", ");
     if (!window.confirm((schedule ? "Schedule this video on " : "Post this video now on ") + names + "?")) return;
