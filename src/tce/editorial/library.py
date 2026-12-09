@@ -1087,6 +1087,9 @@ async def mark_watched(db: AsyncSession, ws: uuid.UUID, upload_id: uuid.UUID) ->
     return upload
 
 
+OWNER_SCHEDULE_TIMEZONE = "Asia/Jerusalem"
+
+
 async def _post_by_hand(db: AsyncSession, ws: uuid.UUID) -> dict[str, Any]:
     """5-Oct: a client workspace downloads its finished video and copies its posts; TCE
     never posts for it. {"post_by_hand": what he reads} for a client, {} for the owner,
@@ -1096,7 +1099,9 @@ async def _post_by_hand(db: AsyncSession, ws: uuid.UUID) -> dict[str, Any]:
     from tce.production import publishing
 
     if ws in owner_workspace_ids():
-        return {}
+        # 9-Dec: the owner's schedule box is on his clock (Israel), whoever's browser
+        # schedules it; every other workspace keeps the browser's own clock.
+        return {"schedule_timezone": OWNER_SCHEDULE_TIMEZONE}
     if not publishing.is_client_workspace(ws, await load_persona(db, ws)):
         return {}
     return {"post_by_hand": publishing.client_posting_detail(workspace_language(ws))}
