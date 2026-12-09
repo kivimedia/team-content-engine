@@ -181,6 +181,11 @@ class Settings(BaseSettings):
     # TCE_WORKSPACE_LANGUAGES=40c0f179-7d5e-4397-b4de-b0b2f3e96fc2:he. A workspace not
     # listed is "en" and behaves exactly as before. Only "he" changes anything today.
     workspace_languages: str = ""
+    # 9-Dec (IH4U, T-14573): names and brand words the recogniser listens for, per
+    # workspace (<workspace uuid>:<words>;<workspace uuid>:<words>), e.g.
+    # TCE_ASR_HINT_WORDS=9e22bd8d-...:Malki Joanne IH4U. Sent as faster-whisper hotwords
+    # with every recording of that workspace. A workspace not listed is asked as before.
+    asr_hint_words: str = ""
     # Per-workspace idea lanes (comma list of <workspace uuid>:<profile>), e.g.
     # TCE_WORKSPACE_LANE_PROFILES=40c0f179-7d5e-4397-b4de-b0b2f3e96fc2:performer.
     # A workspace not listed keeps the owner selector exactly as before.
