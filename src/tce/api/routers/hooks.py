@@ -17,6 +17,8 @@ GET    /hooks/trending?again=1     the trending video studio: this week's most w
 POST   /hooks/trending/{id}/consider  put one on the list of new hooks to prove
 GET    /hooks/for/{candidate_id}   the hooks picked onto that video this week, with what
                                    to do on camera (the recording screen, T-25711)
+GET    /hooks/openings/{candidate_id}  his ordered openings for that video, up to three (T-28289)
+PUT    /hooks/openings/{candidate_id}  {"openings": [id or name or {"id", "note"}], "by", "expect"}
 
 Trend formats (T-25834), a whole video shape beside the hooks:
 POST   /hooks/formats/{id}/pick    {"candidate_id": optional} put it on a video this week;
@@ -418,6 +420,52 @@ async def format_drawing(format_id: str, step_id: str, ws: uuid.UUID = Depends(r
     if svg is None:
         raise HTTPException(status_code=404, detail="No drawing for that step")
     return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "private, max-age=86400"})
+
+
+class OpeningListRequest(BaseModel):
+    openings: list[Any]
+    by: str = "owner"
+    expect: list[str] | None = None
+
+
+async def _opening_video(sm: Any, ws: uuid.UUID, candidate_id: str) -> dict[str, Any]:
+    """The video on this week's list (filmed ones too), or a 404."""
+    lineup = await _lineup(sm, ws)
+    video = next((v for v in list(lineup.get("primary") or []) + list(lineup.get("reserve") or [])
+                  if v.get("candidate_id") == candidate_id), None)
+    if video is None:
+        raise HTTPException(404, detail={"code": "not_this_week",
+                                         "message": "That video is not on this week's list."})
+    return video
+
+
+@router.get("/openings/{candidate_id}")
+async def get_opening_list(
+    candidate_id: str, ws: uuid.UUID = Depends(require_owner), sm: Any = Depends(get_editorial_sessionmaker),
+) -> dict[str, Any]:
+    """T-28289: his ordered openings for one video (up to three), what is on it now,
+    and every opening he can name."""
+    video = await _opening_video(sm, ws, candidate_id)
+    out = library.opening_list(ws, candidate_id)
+    return {**out, "title": video.get("title") or "", "filmed": bool(video.get("filmed")),
+            "choices": library.all_opening_choices()}
+
+
+@router.put("/openings/{candidate_id}")
+async def put_opening_list(
+    candidate_id: str, body: OpeningListRequest, ws: uuid.UUID = Depends(require_owner),
+    sm: Any = Depends(get_editorial_sessionmaker),
+) -> dict[str, Any]:
+    """Save the list, first choice first. It does not move what is on the video: the
+    first opening goes on through the pick (POST /hooks/{id}/pick or formats/{id}/pick)."""
+    video = await _opening_video(sm, ws, candidate_id)
+    try:
+        previous = await library.set_opening_list(ws, candidate_id, body.openings, by=body.by, expect=body.expect)
+    except library.HookError as error:
+        raise _http(error) from None
+    out = library.opening_list(ws, candidate_id)
+    return {**out, "title": video.get("title") or "", "filmed": bool(video.get("filmed")),
+            "previous": previous}
 
 
 @router.get("/for/{candidate_id}")

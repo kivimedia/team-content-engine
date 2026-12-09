@@ -967,6 +967,120 @@ export function register(server, call, { reply, failure, shortId }) {
     },
   );
 
+  /*
+   * T-28289 (9-Dec): his visual openings for a video, up to three, first choice
+   * first. The first is put on the video through the same pick the Hooks page
+   * uses; the second and third wait in his order, for when the one before cannot
+   * be used. Different from tce_choose_hook, which picks the written opening LINE.
+   */
+  const openingNames = (list) => list.map((o) => `${o.place} ${o.name}${o.note ? ` (${o.note})` : ''}`).join(', ');
+  const onVideoWords = (d) => ((d.on_video || []).length
+    ? `On the video now: ${d.on_video.map((o) => o.name).join(' and ')}.`
+    : 'No visual opening is on the video now.');
+
+  async function putOnVideo(candidateId, opening) {
+    const path = opening.kind === 'format'
+      ? `/hooks/formats/${encodeURIComponent(opening.id)}/pick`
+      : `/hooks/${encodeURIComponent(opening.id)}/pick`;
+    return call('POST', path, { candidate_id: candidateId });
+  }
+
+  server.tool(
+    'tce_openings',
+    'Read the visual openings on one video: his ordered list (up to three, first choice first, '
+      + 'with his note on each) and which opening is on the video now. Read only. Also returns every '
+      + `opening he can name (choices), for tce_set_openings. ${FIND_FIRST}`,
+    {
+      type: 'object',
+      properties: { topic: TOPIC_ID },
+      required: ['topic'],
+    },
+    async ({ topic }) => {
+      const found = await byId(topic);
+      if (found.stop) return found.stop;
+      const t = found.topic;
+      const result = await call('GET', `/hooks/openings/${t.candidate_id}`);
+      if (!result.ok) return spokenError(result, 'read the openings');
+      const d = result.data;
+      const list = d.openings || [];
+      const said = list.length
+        ? `Openings for "${t.title}": ${openingNames(list)}. ${onVideoWords(d)}`
+        : `"${t.title}" has no list of openings yet. ${onVideoWords(d)}`;
+      const filmed = d.filmed ? ' It is already filmed, so a new opening can only be added in the edit.' : '';
+      return reply(`${said}${filmed}`, d);
+    },
+  );
+
+  server.tool(
+    'tce_set_openings',
+    'Set the visual openings for one video, up to three, first choice first. Each opening is its id '
+      + 'or its name from tce_openings choices; notes (optional, same order) keep what he said about '
+      + 'each one ("only if the script has a real number"). The first one is put on the video; the '
+      + 'second and third wait in his order. Read the whole list back to him and get a yes before '
+      + 'calling this. An empty list clears it. If the list changed since you read it, nothing is '
+      + `written and the list as it is now comes back. Undoable. ${FIND_FIRST}`,
+    {
+      type: 'object',
+      properties: {
+        topic: TOPIC_ID,
+        openings: {
+          type: 'array', maxItems: 3, items: { type: 'string' },
+          description: 'Up to three opening ids or names, his first choice first.',
+        },
+        notes: {
+          type: 'array', maxItems: 3, items: { type: 'string' },
+          description: 'Optional. His note on each opening, in the same order ("" for none).',
+        },
+      },
+      required: ['topic', 'openings'],
+    },
+    async ({ topic, openings, notes }) => {
+      const found = await byId(topic);
+      if (found.stop) return found.stop;
+      const t = found.topic;
+      const before = await call('GET', `/hooks/openings/${t.candidate_id}`);
+      if (!before.ok) return spokenError(before, 'read the openings');
+      const items = (openings || []).map((id, i) => ({ id: String(id), note: String((notes || [])[i] || '') }));
+      const result = await call('PUT', `/hooks/openings/${t.candidate_id}`, {
+        openings: items,
+        by: 'voice',
+        expect: (before.data.openings || []).map((o) => o.id),
+      });
+      if (!result.ok) return spokenError(result, 'set the openings');
+      const d = result.data;
+      const list = d.openings || [];
+      let moved = null;
+      let after = d;
+      if (list.length && !d.first_is_on && !d.filmed) {
+        const picked = await putOnVideo(t.candidate_id, list[0]);
+        if (picked.ok) {
+          moved = (before.data.on_video || []).find((o) => o.kind === list[0].kind) || null;
+          const again = await call('GET', `/hooks/openings/${t.candidate_id}`);
+          if (again.ok) after = again.data;
+        } else {
+          remember({
+            kind: 'openings', candidate_id: t.candidate_id, title: t.title,
+            previous: d.previous || [], set: list.map((o) => o.id), was_on: null,
+            summary: `the openings of "${t.title}"`,
+          });
+          return spokenError(picked, `put ${list[0].name} on the video`,
+            `The list is saved: ${openingNames(list)}. ${onVideoWords(d)}`);
+        }
+      }
+      remember({
+        kind: 'openings', candidate_id: t.candidate_id, title: t.title,
+        previous: d.previous || [], set: list.map((o) => o.id),
+        was_on: moved ? { id: moved.id, kind: moved.kind } : null,
+        summary: `the openings of "${t.title}"`,
+      });
+      if (!list.length) return reply(`The openings list of "${t.title}" is cleared. ${onVideoWords(after)}`, after);
+      const filmed = d.filmed && !d.first_is_on
+        ? ' It is already filmed, so the first one was not put on the video here; it goes on in the edit.'
+        : '';
+      return reply(`Done. Openings for "${t.title}": ${openingNames(list)}. ${onVideoWords(after)}${filmed}`, after);
+    },
+  );
+
   server.tool(
     'tce_reorder_week',
     'Move a topic in this week\'s list: first, up, down, last, reserve, primary, remove, or a '
@@ -1152,6 +1266,28 @@ export function register(server, call, { reply, failure, shortId }) {
         const d = result.data || {};
         if (d.already) return done(result, d.said);
         return done(result, d.said ? `Undone. ${d.said}` : `Undone. "${entry.title}" is back where it was.`);
+      }
+
+      if (entry.kind === 'openings') {
+        // His list goes back to what it was, only if nobody changed it since; an
+        // opening this change put on the video is swapped back for the one before.
+        const result = await call('PUT', `/hooks/openings/${entry.candidate_id}`, {
+          openings: entry.previous || [], by: 'voice', expect: entry.set || [],
+        });
+        if (!result.ok) return refusedWith(result, 'put the openings back');
+        let back = result.data;
+        if (entry.was_on) {
+          const picked = await putOnVideo(entry.candidate_id, entry.was_on);
+          if (!picked.ok) {
+            return refusedWith(picked, 'put the earlier opening back on the video');
+          }
+          const again = await call('GET', `/hooks/openings/${entry.candidate_id}`);
+          if (again.ok) back = again.data;
+        }
+        const list = back.openings || [];
+        return done({ ...result, data: back }, `Undone. ${list.length
+          ? `Openings for "${entry.title}": ${openingNames(list)}.`
+          : `"${entry.title}" has no openings list again.`} ${onVideoWords(back)}`);
       }
 
       if (entry.kind === 'script') {

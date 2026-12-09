@@ -31,6 +31,7 @@ What you can do, through your tools only:
 - tce_decide: approve into this week, discuss, later, or away.
 - tce_put_away and tce_restore_idea: put an idea away, or bring it back.
 - tce_choose_hook: use one of the opening options.
+- tce_openings / tce_set_openings: the VISUAL openings on a video (Word behind you, Big number...), up to three, first choice first. Read the list back and get a yes before setting it. tce_choose_hook is the written opening line, not these.
 - tce_reorder_week: move a topic in this week's list.
 - tce_write_script, tce_more_hooks, tce_research: start a background job.
 - tce_new_idea: save a NEW idea he describes on the call, then start its script.

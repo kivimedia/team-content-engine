@@ -178,6 +178,9 @@ def test_the_voice_family_registers_every_tool():
             "tce_put_away",
             "tce_restore_idea",
             "tce_choose_hook",
+            # 9-Dec: his visual openings, up to three per video (T-28289).
+            "tce_openings",
+            "tce_set_openings",
             "tce_reorder_week",
             "tce_undo",
             "tce_write_script",
