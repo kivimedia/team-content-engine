@@ -641,6 +641,90 @@ async def test_a_due_post_hootsuite_cannot_be_asked_about_is_never_guessed(leor,
 # ---------------------------------------------------------------------------- what the card reads
 
 
+# ---------------------------------------------------------------------------- a login with no profile yet
+# 9-Dec, found on live after the release: Leor's and Faye's workspaces have their own
+# logins but no persona, no idea lanes and English, so TCE took them for owner
+# workspaces: their Library offered "Post the ticked ones now" through the owner's own
+# accounts, and the Hootsuite route was never reached. The fixture above gives Leor a
+# persona; these run the way live is.
+
+
+def _logins(monkeypatch):
+    from pydantic import SecretStr
+
+    monkeypatch.setattr(settings, "editor_workspace_keys",
+                        SecretStr(f"{'l' * 24}:{LEOR_WS},{'f' * 24}:{FAYE_WS}"))
+
+
+async def _no_profile_yet(ws, db=None):
+    return None
+
+
+def test_a_workspace_with_its_own_login_is_a_client_before_its_profile_exists(monkeypatch):
+    _logins(monkeypatch)
+    assert publishing.is_client_workspace(LEOR_WS, None)
+    assert publishing.is_client_workspace(FAYE_WS, None)
+    assert publishing.is_client_workspace(str(LEOR_WS), None), "a workspace id given as text"
+    assert not publishing.is_client_workspace(uuid.uuid4(), None), "no login, no profile: as before"
+
+
+async def test_a_login_with_no_profile_never_posts_through_the_owners_accounts(leor, monkeypatch, fake):
+    client, sm = leor
+    _logins(monkeypatch)
+    monkeypatch.setattr(prod, "_persona", _no_profile_yet)
+    async with sm() as s:
+        conn = (await s.execute(HootsuiteConnection.__table__.select())).first()
+        await s.execute(HootsuiteConnection.__table__.update().values(profile_map={}).where(
+            HootsuiteConnection.__table__.c.id == conn.id))
+        await s.commit()
+    uid = await _video(sm)
+    r, spawned = await _tap(client, monkeypatch, uid, ["facebook"], _now() + timedelta(hours=2))
+    if spawned is not None:
+        spawned.close()  # the owner's posting path: never run it, only show that it was taken
+    assert r.status_code == 409 and r.json()["detail"] == prod.client_posting_detail(LEOR_WS), r.json()
+    assert spawned is None
+    assert fake.calls == []
+
+
+async def test_a_login_with_no_profile_reaches_its_switched_on_hootsuite(leor, monkeypatch, fake, told):
+    client, sm = leor
+    _logins(monkeypatch)
+    monkeypatch.setattr(prod, "_persona", _no_profile_yet)
+    owner_path: list = []
+
+    async def owners_accounts(*args, **kwargs):
+        owner_path.append(args[:2])  # never posts: only shows the owner's path was taken
+
+    monkeypatch.setattr(prod, "_publish_side_by_side", owners_accounts)
+    uid = await _video(sm)
+    at = _now().replace(second=0) + timedelta(hours=3)
+    r, posting = await _tap(client, monkeypatch, uid, ["facebook"], at)
+    assert r.status_code == 202, r.json()
+    await posting
+    assert owner_path == [], "his post took the owner's path to the owner's accounts"
+    pub = (await _rows(sm, uid))["facebook"]
+    assert pub.status == "scheduled", (pub.status, pub.detail)
+    assert len(fake.posts) == 1 and fake.posts[0]["socialProfileIds"] == [FB]
+    one_message_per_post(fake)
+
+
+async def test_the_library_of_a_login_with_no_profile_is_a_clients(leor, monkeypatch):
+    client, sm = leor
+    _logins(monkeypatch)
+    from tce.editorial import persona as persona_service
+
+    async def none(db, ws):
+        return None
+
+    monkeypatch.setattr(persona_service, "load_persona", none)
+    async with sm() as s:
+        his = await library._post_by_hand(s, LEOR_WS)
+        faye = await library._post_by_hand(s, FAYE_WS)
+    assert his["hootsuite"] == {"facebook": "The Integral Approach (Facebook page)"}
+    assert his["post_by_hand"].startswith("Facebook goes into your Hootsuite at the time you pick")
+    assert faye == {"post_by_hand": publishing.client_posting_detail("en")}
+
+
 async def test_the_library_names_his_hootsuite_posts_and_keeps_the_rest_on_copy(leor, monkeypatch):
     client, sm = leor
     from tce.editorial import persona as persona_service

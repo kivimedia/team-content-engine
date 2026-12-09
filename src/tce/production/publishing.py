@@ -274,14 +274,21 @@ def client_posting_detail(language: str) -> str:
 
 
 def is_client_workspace(ws: Any, persona: Any = None) -> bool:
-    """A client workspace: not an owner workspace, and with a persona, idea lanes or its
-    own language (config, so it holds even when its profile cannot be read). TCE never
-    posts for one: the schedule-* skills post to the owner's accounts."""
+    """A client workspace: not an owner workspace, and with its own client login, a
+    persona, idea lanes or its own language (config, so it holds even when its profile
+    cannot be read). TCE never posts for one: the schedule-* skills post to the owner's
+    accounts."""
+    from tce.api.private_access import scoped_editor_keys
     from tce.db.workspace_filter import owner_workspace_ids, workspace_language
     from tce.editorial.lane_profile import profile_for
 
     if ws is None or ws in owner_workspace_ids():
         return False
+    # 9-Dec (T-28067): a workspace with its own client login is a client's from the day
+    # the login exists, before its profile is written. The Integral Approach had a login
+    # and no profile, so its Library offered posting through the owner's own accounts.
+    if any(str(login_ws) == str(ws) for _key, login_ws in scoped_editor_keys()):
+        return True
     return persona is not None or profile_for(ws) is not None or workspace_language(ws) != "en"
 
 
