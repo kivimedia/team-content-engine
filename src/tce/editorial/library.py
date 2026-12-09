@@ -390,6 +390,20 @@ def _post_check() -> PostCheck:
     return post_status.check_scheduled_post
 
 
+def _hootsuite_row(pub: VideoPublication) -> bool:
+    return str(pub.external_id or "").startswith("hootsuite:")
+
+
+async def _hootsuite_check(ws: uuid.UUID, external_id: str) -> dict[str, Any]:
+    """What Hootsuite says about one booked post, in a session of its own (a token refresh
+    commits the connection, never the rows being settled)."""
+    from tce.db.session import async_session
+    from tce.production import hootsuite
+
+    async with async_session() as s:
+        return await hootsuite.message_outcome(s, ws, external_id)
+
+
 def _fail(pub: VideoPublication, answer: dict[str, Any]) -> None:
     label = PUBLISH_LABELS.get(pub.platform, pub.platform)
     pub.status = "failed"
@@ -458,6 +472,13 @@ async def settle_due_schedules(
         _rechecked.add(pub.id)
 
     async def _ask(pub: VideoPublication) -> dict[str, Any] | None:
+        # 9-Dec (T-28067): a post booked in the client's own Hootsuite is asked of Hootsuite,
+        # and never guessed: an answer that does not come leaves it Scheduled, waiting.
+        if _hootsuite_row(pub):
+            try:
+                return await _hootsuite_check(ws, str(pub.external_id))
+            except Exception:  # noqa: BLE001
+                return {"state": "waiting", "post_id": None, "url": None, "reason": "Hootsuite could not be asked just now"}
         try:
             return await check(pub.platform, str(pub.external_id))
         except Exception:  # noqa: BLE001 - a check that broke is a check that did not answer
@@ -1104,7 +1125,29 @@ async def _post_by_hand(db: AsyncSession, ws: uuid.UUID) -> dict[str, Any]:
         return {"schedule_timezone": OWNER_SCHEDULE_TIMEZONE}
     if not publishing.is_client_workspace(ws, await load_persona(db, ws)):
         return {}
-    return {"post_by_hand": publishing.client_posting_detail(workspace_language(ws))}
+    out: dict[str, Any] = {"post_by_hand": publishing.client_posting_detail(workspace_language(ws))}
+    # 9-Dec (T-28067): the posts that go into its own Hootsuite, {platform: "profile (network)"}.
+    routed = await _hootsuite_routes(db, ws)
+    if routed:
+        out["hootsuite"] = {p: r["label"] for p, r in routed.items()}
+        names = " and ".join(PUBLISH_LABELS[p].split(" ")[0] for p in PUBLISH_ORDER if p in routed)
+        out["post_by_hand"] = (
+            f"{names} {'goes' if len(routed) == 1 else 'go'} into your Hootsuite at the time you pick, and "
+            "Hootsuite posts it then. For the others, download the video and copy the post."
+        )
+    return out
+
+
+async def _hootsuite_routes(db: AsyncSession, ws: uuid.UUID) -> dict[str, dict[str, str]]:
+    """The client's posts that go through its own Hootsuite; {} when none or unreadable."""
+    from tce.production import hootsuite
+
+    if not hootsuite.enabled(ws):
+        return {}
+    try:
+        return await hootsuite.routes(db, ws)
+    except Exception:  # noqa: BLE001 - not read is not routed: Download and Copy, as before
+        return {}
 
 
 # ---------------------------------------------------------------------------
