@@ -34,7 +34,7 @@ from sqlalchemy import or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tce import llm as _llm
-from tce.editorial import lane_profile, lineup, news_rules, solution_names
+from tce.editorial import filmed_repeats, lane_profile, lineup, news_rules, solution_names
 from tce.editorial.common import (
     ORIGIN_AGENT_TALK,
     ORIGIN_OWNER_OVERRIDE,
@@ -1929,6 +1929,104 @@ async def _global_rank(
     return True, final, rejected
 
 
+async def _filmed_check(
+    session: AsyncSession,
+    ws: uuid.UUID,
+    run_id: uuid.UUID,
+    final: list[dict[str, Any]],
+    result: SelectionResult,
+    coverage: dict[str, Any],
+    activity: Any,
+) -> tuple[bool, list[dict[str, Any]], list[dict[str, Any]]]:
+    """Hold back every idea that would make a video he already filmed again
+    (T-27672). Returns (ok, kept, rejected); not ok means the result and coverage
+    already say why and nothing may be saved, exactly like the ranking."""
+    row: dict[str, Any] = {"stage": "filmed", "status": "skipped", "job_id": None}
+    coverage["filmed"] = row
+    if not final:
+        row["detail"] = "no ideas to check"
+        return True, final, []
+    filmed = await filmed_repeats.filmed_videos(session, ws)
+    row["filmed"] = len(filmed)
+    if not filmed:
+        row["detail"] = "nothing filmed yet"
+        return True, final, []
+
+    req = filmed_repeats.build_request(ws, run_id, filmed, final)
+    activity(f"Checking {len(final)} idea(s) against {len(filmed)} filmed video(s)")
+    try:
+        llm = await _llm.complete(req, requeue_failed=True)
+    except LLMUnavailable as exc:
+        if exc.job_id:
+            result.job_ids.append(exc.job_id)
+        row.update(
+            job_id=str(exc.job_id) if exc.job_id else None,
+            status=exc.status,
+            detail=exc.detail,
+            retry_at=exc.retry_at.isoformat() if exc.retry_at else None,
+        )
+        result.retry_at = exc.retry_at or result.retry_at
+        result.status = exc.status
+        result.detail = (
+            f"the filmed-video check {exc.status}: {exc.detail}. Nothing was saved and "
+            "earlier candidates are untouched; retrying resumes the same check."
+        )
+        return False, [], []
+
+    result.job_ids.append(llm.job_id)
+    row["job_id"] = str(llm.job_id)
+    data = llm.structured if isinstance(llm.structured, dict) else None
+    if data is None:
+        try:
+            data = json.loads(llm.text)
+        except (TypeError, ValueError):
+            data = None
+    if not filmed_repeats.valid_output(data):
+        row.update(status="invalid_output", detail="the filmed-video check returned no verdicts")
+        result.status = "failed"
+        result.detail = (
+            "the filmed-video check returned no usable answer; nothing was saved and "
+            "earlier candidates are untouched. Start a new selection to check again."
+        )
+        return False, [], []
+
+    verdicts = filmed_repeats.read_verdicts(data, filmed, len(final))
+    kept: list[dict[str, Any]] = []
+    rejected: list[dict[str, Any]] = []
+    for i, cand in enumerate(final, start=1):
+        video = verdicts.repeats.get(filmed_repeats.idea_key(i))
+        if video is None:
+            kept.append(cand)
+            continue
+        dup = _reject(
+            cand,
+            cand["moment_ids"],
+            "unspecified",
+            "duplicate_filmed",
+            filmed_repeats.reason_for(video),
+        )
+        dup["job_id"] = cand.get("job_id")
+        dup["filmed_id"] = str(video.id)
+        rejected.append(dup)
+    row.update(
+        status="succeeded",
+        checked=len(final),
+        repeats=len(rejected),
+        repeated=[
+            {"title": r["title"], "filmed_id": r["filmed_id"], "reason": r["reason"]}
+            for r in rejected
+        ],
+        unknown_keys=verdicts.unknown_keys,
+        unanswered=verdicts.unanswered,
+    )
+    if rejected:
+        activity(
+            f"{len(rejected)} of {len(final)} ideas would repeat a video already filmed; "
+            f"proposing {len(kept)}"
+        )
+    return True, kept, rejected
+
+
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
@@ -2620,6 +2718,16 @@ async def select_candidates(
                 f"proposing {len(kept)}"
             )
         final = kept
+
+        # The word check cannot see a rewording (T-27672: the 18 Oct lead video came
+        # back on 30 Nov in new words). One model question against everything he
+        # has filmed, before anything is saved.
+        filmed_ok, final, filmed_rejected = await _filmed_check(
+            session, ws, run_id, final, result, coverage, activity
+        )
+        if not filmed_ok:
+            return result
+        rejected.extend(filmed_rejected)
 
         # Third lane: the floor, the margin and the ceiling, applied to the week's
         # set as a whole because they are about the week, not about one idea. With

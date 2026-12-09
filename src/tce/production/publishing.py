@@ -487,7 +487,9 @@ _PATTERNS = {
     "youtube": re.compile(r"video id=(\S+)"),
     "linkedin": re.compile(r"linkedin_post_id=(\S+)"),
 }
-_ROW = re.compile(r"(?:Row created: id=|db_id=|post_id=|Scheduled[^\n]*?id=)([0-9a-f-]{8,})")
+# 3-Dec (T-27266): the YouTube skill names its row on "Queued: id=" before the upload;
+# without it a scheduled Short kept no row id, and its outcome could not be asked.
+_ROW = re.compile(r"(?:Row created: id=|Queued: id=|db_id=|post_id=|Scheduled[^\n]*?id=)([0-9a-f-]{8,})")
 
 
 def read_result(platform: str, stdout: str) -> dict[str, Any]:
@@ -508,11 +510,14 @@ def read_result(platform: str, stdout: str) -> dict[str, Any]:
     return {"post_id": post_id, "url": url, "row_id": row.group(1) if row else None}
 
 
-def social_encode_args(src: Path, out: Path) -> list[str]:
+def social_encode_args(src: Path, out: Path, speed: Any = None) -> list[str]:
     """One upload-sized copy for every platform: Instagram Reels refuse files over
-    100 MB, and the edit of a 3-minute walk is ~190 MB (ig-skill-video-flow recipe)."""
+    100 MB, and the edit of a 3-minute walk is ~190 MB (ig-skill-video-flow recipe).
+    `speed` (T-27469): the render's speed, so what is posted plays at it (1.25x by default)."""
+    from tce.production.media import speed_args
+
     return [
-        "-y", "-i", str(src),
+        "-y", "-i", str(src), *speed_args(speed),
         "-c:v", "libx264", "-preset", "medium", "-b:v", "2800k", "-maxrate", "3500k",
         "-bufsize", "5000k", "-profile:v", "high", "-level", "4.0", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-map", "0:v:0", "-map", "0:a:0",

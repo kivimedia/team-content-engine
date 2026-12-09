@@ -87,6 +87,12 @@ def _continuing_rows(continuing: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "repeat_line": item.get("repeat_line"),
             "continuity_note": item.get("continuity_note") or "",
             "full_retake": bool(item.get("full_retake")),
+            # 2-Dec (T-27128), Ziv: "am I recording something from scratch or am I
+            # continuing something". What he already did, for the Record card to say.
+            "recorded_s": item.get("recorded_s"),
+            "first_recorded_at": item.get("first_recorded_at"),
+            "resume_index": int(item.get("resume_index") or 0),
+            "lines_total": len(item.get("script_phrases") or []),
             # Being joined to its first part: it cannot be opened until that is done.
             "building": item.get("active_session_status") == "finalizing",
         }
@@ -114,7 +120,7 @@ def _next_action(
         return {
             "key": "continue_recording",
             "label": "Finish recording",
-            "detail": f"{first['title']} is waiting for the rest."
+            "detail": f"\"{first['title']}\" is waiting for the rest."
             + (f" {more} more {'is' if more == 1 else 'are'} waiting too." if more else ""),
             "href": f"/record?continue={first['continue_upload_id']}",
         }
