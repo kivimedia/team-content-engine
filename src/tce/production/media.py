@@ -179,7 +179,10 @@ async def transcribe_local(
     duration_s: float | None,
     on_status: StatusCallback,
     timeout_s: float = 3600.0,
+    hotwords: str | None = None,
 ) -> list[dict[str, Any]]:
+    """`hotwords`: the workspace's names to listen for (9-Dec); none = the request
+    exactly as before."""
     if not ws_url:
         raise StepUnavailableError(
             "Transcription unavailable: no local transcription worker is configured "
@@ -194,17 +197,16 @@ async def transcribe_local(
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout_s)) as session:
             async with session.ws_connect(ws_url, max_msg_size=0) as ws:
-                await ws.send_str(
-                    json.dumps(
-                        {
-                            "lesson_id": p.stem,
-                            "title": "",
-                            "filename": p.name,
-                            "video_seconds": duration_s or 0,
-                            "language": language or None,
-                        }
-                    )
-                )
+                meta: dict[str, Any] = {
+                    "lesson_id": p.stem,
+                    "title": "",
+                    "filename": p.name,
+                    "video_seconds": duration_s or 0,
+                    "language": language or None,
+                }
+                if hotwords:
+                    meta["hotwords"] = hotwords
+                await ws.send_str(json.dumps(meta))
                 await on_status(
                     f"Sending {p.stat().st_size // 1_000_000} MB to local faster-whisper worker"
                 )
@@ -241,6 +243,7 @@ async def transcribe_clip(
     ws_url: str,
     language: str | None = None,
     timeout_s: float = 240.0,
+    hotwords: str | None = None,
 ) -> dict[str, Any]:
     """One short stretch of a recording heard again on its own (29-Sep, the second
     listen). Returns the worker's answer: words with times from the stretch's start,
@@ -251,11 +254,14 @@ async def transcribe_clip(
     TimeoutError instead of holding the automatic edit forever."""
     if end <= start:
         raise ValueError(f"an empty stretch: {start:.2f} to {end:.2f} s")
-    return await asyncio.wait_for(_transcribe_clip(path, start, end, ws_url, language), timeout_s)
+    return await asyncio.wait_for(
+        _transcribe_clip(path, start, end, ws_url, language, hotwords), timeout_s
+    )
 
 
 async def _transcribe_clip(
-    path: str | Path, start: float, end: float, ws_url: str, language: str | None
+    path: str | Path, start: float, end: float, ws_url: str, language: str | None,
+    hotwords: str | None = None,
 ) -> dict[str, Any]:
     ff = ffmpeg_path()
     if not ws_url or not ff:
@@ -272,10 +278,13 @@ async def _transcribe_clip(
         raise RuntimeError(f"could not cut the stretch at {start:.1f} s: {err.decode(errors='replace')[-160:]}")
     async with aiohttp.ClientSession() as session:
         async with session.ws_connect(ws_url, max_msg_size=0) as ws:
-            await ws.send_str(json.dumps({
+            meta: dict[str, Any] = {
                 "lesson_id": f"clip-{start:.2f}", "title": "", "filename": "clip.wav",
                 "video_seconds": end - start, "language": language, "clip": True,
-            }))
+            }
+            if hotwords:
+                meta["hotwords"] = hotwords
+            await ws.send_str(json.dumps(meta))
             await ws.send_bytes(audio)
             async for msg in ws:
                 if msg.type != aiohttp.WSMsgType.TEXT:

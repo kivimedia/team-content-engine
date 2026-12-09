@@ -44,7 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tce.api.private_access import refuse_lane_workspace, require_private_workspace, scoped_editor_workspace
 from tce.db.session import get_db
-from tce.db.workspace_filter import workspace_language
+from tce.db.workspace_filter import workspace_asr_hints, workspace_language
 from tce.editorial import editor_rules
 from tce.editorial import library as library_service
 from tce.editorial.common import ORIGIN_TECHNICAL_VALIDATION
@@ -789,6 +789,14 @@ def _clip_language(ws: uuid.UUID | None) -> dict[str, str]:
     return {"language": language} if language != "en" else {}
 
 
+def _asr_hints(ws: uuid.UUID | None) -> dict[str, str]:
+    """Extra arguments for any listen in the workspace's own language (9-Dec, IH4U): the
+    names its speakers use, so "Malki" is not written "Maliki". None listed: nothing, the
+    recogniser is asked exactly as before."""
+    words = workspace_asr_hints(ws)
+    return {"hotwords": words} if words else {}
+
+
 async def _run_transcription(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str) -> None:
     async def report(text: str) -> None:
         await _set_status(upload_id, ws, "transcribing", text, attempt)
@@ -803,6 +811,7 @@ async def _run_transcription(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str) 
             language=_asr_language(ws),
             duration_s=duration,
             on_status=report,
+            **_asr_hints(ws),
         )
         async with session_factory()() as s:
             row = await _load(s, upload_id, ws)
@@ -3527,6 +3536,7 @@ async def _qc_listen(
             edited, 0.0, duration_s, ws_url=url,
             language=_asr_language(ws),
             timeout_s=QC_LISTEN_TIMEOUT_S,
+            **_asr_hints(ws),
         )
     except Exception as exc:  # noqa: BLE001 - the check goes on without the second listen
         return None, f"the recogniser did not answer ({exc.__class__.__name__})"
@@ -4141,7 +4151,9 @@ async def _second_listen(upload_id: uuid.UUID, ws: uuid.UUID) -> None:
             heard.append(None)  # the worker is not answering: leave the rest as heard
             continue
         try:
-            res = await media.transcribe_clip(src, win.start, win.end, ws_url=url, **_clip_language(ws))
+            res = await media.transcribe_clip(
+                src, win.start, win.end, ws_url=url, **_clip_language(ws), **_asr_hints(ws)
+            )
             if relisten.checks_language(main_language) and not relisten.heard_in(res, main_language):
                 he = await media.transcribe_clip(src, win.start, win.end, ws_url=url, language="he")
                 res["hebrew"] = said(he)
@@ -4297,7 +4309,9 @@ async def _hear_to_the_end_once(upload_id: uuid.UUID, ws: uuid.UUID) -> int:
             f"Listening to the rest of the original recording ({n} of {len(stretches)})",
         )
         try:
-            heard.append((a, b, await media.transcribe_clip(src, a, b, ws_url=url, **_clip_language(ws))))
+            heard.append((a, b, await media.transcribe_clip(
+                src, a, b, ws_url=url, **_clip_language(ws), **_asr_hints(ws)
+            )))
         except Exception:  # noqa: BLE001 - an unheard stretch leaves the words as they were
             failures += 1
     added = tail.place(words, heard)
