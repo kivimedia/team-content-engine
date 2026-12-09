@@ -674,6 +674,7 @@
     "The cut would change what you said. It needs your eyes.": "החיתוך היה משנה את מה שאמרת. צריך שתסתכל.",
     "Edited and ready.": "ערוך ומוכן.",
     "Something went wrong. The original recording is safe.": "משהו השתבש. ההקלטה המקורית שמורה.",
+    "Something went wrong, and the original recording is not where TCE keeps it. Nothing more is done to it until it is found.": "משהו השתבש, וההקלטה המקורית לא נמצאת במקום ש-TCE שומר אותה. לא נעשה בה דבר נוסף עד שהיא תימצא.",
     "Archived without an edit. Nothing is done to it until you tap Edit this now.":
       "בארכיון בלי עריכה. שום דבר לא ייעשה איתו עד שתלחץ 'לערוך עכשיו'.",
     "Edit this now": "לערוך עכשיו",
