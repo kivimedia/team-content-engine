@@ -133,7 +133,11 @@ _BUSINESS_CAPABILITIES = (
     ("lead handling", r"\b(lead|enquiry|inquiry)\b.{0,40}\b(qualif|sort|rout|follow)\w*"),
     ("creative production", r"\b(image|video)\b.{0,50}\b(editing|generation|ads)\b"),
 )
-_CAPABILITY_PATTERNS = tuple((name, re.compile(pattern)) for name, pattern in _BUSINESS_CAPABILITIES)
+_BUILDER_WORKFLOWS = (
+    ("AI usage by model", r"\bper model\b.{0,40}\btoken\w*\b.{0,65}\b(ai|copilot) usage\b"),
+    ("coding agent connectors", r"\bconnect\b.{0,75}\bto (github )?copilot\b|\b(copilot|coding agent)\b.{0,40}\bconnectors?\b"),
+)
+_CAPABILITY_PATTERNS = tuple((name, re.compile(pattern)) for name, pattern in (*_BUSINESS_CAPABILITIES, *_BUILDER_WORKFLOWS))
 _RELEASE_SIGNAL = re.compile(r"\b(now|launch\w*|introduc\w*|releases?|available|rolling|rollout|adds?|new|create|publish|can)\b")
 _MODEL_RELEASE_TITLE = re.compile(r"\b(claude|gpt|gemini)\b.{0,35}\b\d")
 
@@ -344,6 +348,11 @@ def match_item(
     capability = business_capability(title, summary) if business_relevance else None
     if capability:
         return MatchResult(matched=True, reason=f"business capability: {capability}", matches=matches)
+    if business_relevance and (
+        (publisher == "openai" and re.fullmatch(r"Codex CLI [\d.]+", title))
+        or (publisher == "microsoft" and re.fullmatch(r"Visual Studio Code [\d.]+", title))
+    ):
+        return MatchResult(matched=True, reason="stable coding tool release for appraisal", matches=matches)
     if (
         business_relevance and publisher in {"anthropic", "openai", "google", "google deepmind"}
         and (_RELEASE_SIGNAL.search(normalize(title))

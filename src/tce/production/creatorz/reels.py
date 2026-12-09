@@ -524,13 +524,16 @@ MOMENTS_SCHEMA: dict[str, Any] = {
 }
 
 
+_LANGUAGE_NAMES = {"he": "Hebrew", "fr": "French"}  # 8-Dec: a French workspace's lines are French
+
+
 def moments_prompt(shots: list[dict[str, Any]], lang: str, pictures: list[dict[str, Any]] = ()) -> str:
     lines = [
         f"[{s['pick']}] ({s['out_out'] - s['out_in']:.1f}s) {s['text']}" for s in shots if s.get("text")
     ]
     length = shots[-1]["out_out"] if shots else 0.0
     text = (
-        f"Language: {'Hebrew' if lang == 'he' else 'English'}. The video is {length:.0f} seconds long, so about "
+        f"Language: {_LANGUAGE_NAMES.get(lang, 'English')}. The video is {length:.0f} seconds long, so about "
         f"{max(1, round(length / 3.5))} moments.\n\nLines:\n" + "\n".join(lines)
     )
     if pictures:

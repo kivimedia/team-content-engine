@@ -39,6 +39,36 @@ def finalists_in(prompt: str) -> list[dict]:
     return json.loads(prompt.split("FINALISTS (JSON):\n", 1)[1])
 
 
+# T-27672: every selection asks, before it saves, which new ideas would make a video
+# he already filmed again. The stand-in says "new" for every idea unless a test names
+# the pair in state["filmed_same"] (new idea title -> filmed title, or a raw key).
+FILMED_CHECK = "FILMED VIDEO CHECK"
+
+
+def _json_after(prompt: str, marker: str) -> list[dict]:
+    at = prompt.index(marker) + len(marker)
+    return json.JSONDecoder().raw_decode(prompt[at:])[0]
+
+
+def filmed_answer(prompt: str, same: dict[str, str]) -> dict:
+    filmed = {v["title"]: v["key"] for v in _json_after(prompt, "FILMED VIDEOS (JSON):\n")}
+    verdicts = []
+    for idea in _json_after(prompt, "NEW IDEAS (JSON):\n"):
+        repeats = same.get(idea["title"], "")
+        verdicts.append(
+            {
+                "key": idea["key"],
+                "repeats": filmed.get(repeats, repeats),
+                "reason": "the same advice" if repeats else "a new video",
+            }
+        )
+    return {"verdicts": verdicts}
+
+
+def filmed_check_calls(state) -> list:
+    return [r for r in state["calls"] if r.messages[0]["content"].startswith(FILMED_CHECK)]
+
+
 def cand(moment_id, title, lesson, score) -> dict:
     return {
         "moment_ids": [str(moment_id)],
@@ -91,11 +121,26 @@ def dedupe_editor(prompt: str) -> dict:
 
 @pytest.fixture
 def editor(monkeypatch):
-    state: dict = {"proposals": {}, "rank": dedupe_editor, "calls": [], "rank_raise": None}
+    state: dict = {
+        "proposals": {},
+        "rank": dedupe_editor,
+        "calls": [],
+        "rank_raise": None,
+        "filmed_same": {},
+        "filmed_answer": None,
+        "filmed_raise": None,
+    }
 
     async def fake_complete(req, *, wait_timeout_s=None, **kw):
         state["calls"].append(req)
         prompt = req.messages[0]["content"]
+        if prompt.startswith(FILMED_CHECK):
+            if state["filmed_raise"]:
+                raise state["filmed_raise"]
+            answer = state["filmed_answer"] or (lambda p: filmed_answer(p, state["filmed_same"]))
+            return LLMResult(
+                job_id=uuid.uuid4(), text="", structured=answer(prompt), model="claude-opus-5"
+            )
         if "SELECTION STAGE: rank" in prompt:
             if state["rank_raise"]:
                 raise state["rank_raise"]

@@ -274,6 +274,53 @@ function isAway(t) {
   return Boolean(t.put_away) && !(t.in_this_week && t.decision === 'this_week');
 }
 
+/** An uncommitted recording draft. The same topic can be offered under one subject only. */
+function recordingDraft(workshop, mix, count) {
+  const subjects = ['build', 'copy', 'news'];
+  const target = Number.isInteger(count) && count >= 1 && count <= 15 ? count : 12;
+  const news = Math.round(target / 4);
+  const copy = Math.round(target / 3);
+  const wanted = mix ?? { build: target - news - copy, copy, news };
+  const counts = subjects.map((subject) => wanted[subject]);
+  if (!counts.every((n) => Number.isInteger(n) && n >= 0) ||
+      counts.reduce((a, b) => a + b, 0) < 1 || counts.reduce((a, b) => a + b, 0) > 15) {
+    return { error: 'The three recording counts must add up to between one and fifteen.' };
+  }
+  const saved = (topics) => (topics || []).map((t) => ({
+    id: t.candidate_id, title: t.title, evidence: t.big_idea, state: 'topic',
+    ...t.news_source,
+  }));
+  const demos = (workshop.studio?.build_demos || []).map((d) => ({
+    id: d.moment_id, title: d.product + ': ' + d.behavior.split(/(?<=[.!?])\s/)[0],
+    evidence: d.behavior, url: d.public_url, state: 'proposed demo',
+  }));
+  const announcements = (workshop.studio?.primary_announcements || []).map((a) => ({
+    id: a.url, title: /^v?\d[\d.]+$/.test(a.title) ? a.publisher + ' ' + a.title : a.title,
+    date: a.date, publisher: a.publisher, url: a.url, evidence: a.summary, state: 'proposed experiment',
+  }));
+  const copies = saved(workshop.copy);
+  const reservedCopy = new Set(copies.slice(0, wanted.copy).map((t) => t.id));
+  const pools = {
+    build: [...demos, ...saved((workshop.builds || []).filter((t) => t.about_software && !reservedCopy.has(t.candidate_id)))],
+    copy: copies, news: [...saved(workshop.news), ...announcements],
+  };
+  const ideas = [], missing = {}, ids = new Set(), titles = new Set();
+  for (const subject of subjects) {
+    let remaining = wanted[subject];
+    for (const row of pools[subject]) {
+      if (!remaining) break;
+      const key = String(row.title || '').trim().toLowerCase();
+      if (!key || !row.id || ids.has(row.id) || titles.has(key)) continue;
+      ids.add(row.id);
+      titles.add(key);
+      ideas.push({ number: ideas.length + 1, subject, ...row });
+      remaining--;
+    }
+    missing[subject] = remaining;
+  }
+  return { ideas, missing, requested: wanted };
+}
+
 export function register(server, call, { reply, failure, shortId }) {
   const { ledger, save } = callLedger();
 
@@ -474,23 +521,79 @@ export function register(server, call, { reply, failure, shortId }) {
     }
   );
 
+
+  async function readCodeReview(limit, fill = false) {
+    const result = await call('GET', '/editorial/topics?filter=software&limit=' + limit);
+    const page = result.ok && result.data?.filter === 'software' && Array.isArray(result.data.topics)
+      ? result.data : null;
+    const topics = (page?.topics || []).filter((t) => t.candidate_id && t.title && !t.decision
+      && !t.filmed && !t.in_this_week && !t.set_aside_by_engine).slice(0, limit).map((t) => ({
+      candidate_id: t.candidate_id, title: t.title, big_idea: t.big_idea,
+      source_category_label: t.source_category_label, solution_label: t.solution_label,
+    }));
+    const review = { saved_total: page ? page.total : null, topics, proposals: [] };
+    const lines = [page ? `Saved software topics awaiting a decision: ${review.saved_total}.`
+      : 'The saved software topic list is unavailable.'];
+    for (const t of topics) {
+      lines.push(`Saved topic (id ${shortId(t.candidate_id)}): ${t.title}. ${t.big_idea || ''} ${t.source_category_label || ''}`.trim());
+    }
+    if (!topics.length || (fill && topics.length < limit)) {
+      const studio = await call('GET', '/hooks/workshop');
+      if (studio.ok && Array.isArray(studio.data?.build_demos)) {
+        const savedProducts = new Set(topics.map((t) => t.solution_label).filter(Boolean));
+        review.proposals = studio.data.build_demos
+          .filter((d) => d.moment_id && d.product && d.behavior && !savedProducts.has(d.product))
+          .slice(0, limit - topics.length)
+          .map(({ moment_id, product, behavior, public_url }) => ({ moment_id, product, behavior, public_url }));
+        for (const d of review.proposals) lines.push(`Proposed demo from a build: ${d.product}. ${d.behavior}`);
+        if (!review.proposals.length) lines.push('No additional demonstrated build was returned.');
+      } else {
+        lines.push('The build demo list is unavailable.');
+      }
+    }
+    lines.push('For review, discuss one at a time. Open each saved topic by its candidate id. '
+      + 'For an unsaved demo, say it is a proposal and explain what the viewer would see. '
+      + 'Only a saved topic has an id for an editorial decision.');
+    return { review, text: lines.join('\n') };
+  }
+
   server.tool(
     'tce_week',
     'This week at a glance: the recording list in order with each script\'s state (or that he '
       + 'filmed it already: never offer to record a filmed one again), and the ideas '
       + 'still waiting for a decision, each with its id (and, for a client with pillars, each one\'s '
       + 'pillar and how many wait in each pillar), and the trends he said yes to with TCE\'s idea for each. '
+      + 'For unapproved topics related to code, use subject=code even when no number or project is named. '
       + 'Read-only. Start here when he says "the week"; '
-      + 'a change to one of them takes the id listed here.',
-    { type: 'object', properties: {} },
-    async () => {
+      + 'a change to one of them takes the id listed here. For weekly planning or brainstorming '
+      + 'openings and trends, set workshop=true to see build, copywriting and news pitches, visual formats and dated observations.',
+    { type: 'object', properties: {
+      subject: { type: 'string', enum: ['code'], description: 'Review software topics awaiting a decision and evidenced build demos.' },
+      workshop: { type: 'boolean', description: 'Discuss ideas, hooks, trends or the weekly mix.' },
+      count: { type: 'integer', description: 'How many distinct titles the creator asked for, up to 15.' },
+      mix: { type: 'object', description: 'The requested numbers of builds, copywriting lessons and AI news stories.',
+        properties: { build: { type: 'integer' }, copy: { type: 'integer' }, news: { type: 'integer' } },
+        required: ['build', 'copy', 'news'] },
+    } },
+    async ({ subject, workshop = false, mix, count: requestedCount } = {}) => {
+      if (subject === 'code') {
+        const limit = Number.isInteger(requestedCount) ? Math.min(15, Math.max(1, requestedCount)) : 15;
+        const { review, text } = await readCodeReview(limit, requestedCount !== undefined);
+        return reply(text, { code_review: review });
+      }
+      workshop = workshop || Boolean(mix) || requestedCount !== undefined;
       const today = await call('GET', '/editorial/today');
-      if (!today.ok) return failure(today, 'read this week');
+      if (!today.ok && !workshop) return failure(today, 'read this week');
       // 3-Nov: 60, not 8, so the count per pillar covers the waiting list, not its top.
-      const waiting = await call('GET', '/editorial/topics?filter=best&limit=60');
-      const week = today.data.week || {};
+      const week = today.data?.week || {};
+      const owner = Boolean(week.source_counts);
+      const [waiting, trendRead, codePreview] = await Promise.all([
+        call('GET', '/editorial/topics?filter=best&limit=60'),
+        call('GET', '/hooks/trend-ideas'),
+        owner && !workshop ? readCodeReview(1) : null,
+      ]);
       const primary = week.primary || [];
-      const lines = [];
+      const lines = codePreview ? [codePreview.text, 'Read the rest of this code queue with subject=code.'] : [];
       // 28-Sep review: a topic he filmed stays in its week, and Today counts it out
       // of "scripts ready". Said as filmed here too, or the call counts one more
       // script to film than the screen in his hand.
@@ -502,7 +605,7 @@ export function register(server, call, { reply, failure, shortId }) {
           lines.push(`${n + 1}. ${t.title} - ${state} (id ${shortId(t.candidate_id)})`);
         });
       } else {
-        lines.push('Nothing is in this week yet.');
+        lines.push(today.ok ? 'Nothing is in this week yet.' : 'The weekly lineup could not be read.');
       }
       const reserve = week.reserve || [];
       if (reserve.length) {
@@ -511,13 +614,13 @@ export function register(server, call, { reply, failure, shortId }) {
       }
       const topics = (waiting.ok ? waiting.data.topics : []) || [];
       const undecided = topics.filter((t) => !t.decision);
-      const count = today.data.attention?.waiting ?? undecided.length;
+      const count = today.data?.attention?.waiting ?? undecided.length;
       // A lane client's ideas carry their pillar (Tim 3-Nov: the call could not split
       // "how many in each lane"). The owner's ideas have none and read as before.
-      const pillar = (t) => (t.lane_label ? ` [${t.lane_label}]` : '');
+      const pillar = (t) => (!owner && t.lane_label ? ` [${t.lane_label}]` : '');
       const perPillar = new Map();
       undecided.forEach((t) => {
-        if (t.lane_label) perPillar.set(t.lane_label, (perPillar.get(t.lane_label) || 0) + 1);
+        if (!owner && t.lane_label) perPillar.set(t.lane_label, (perPillar.get(t.lane_label) || 0) + 1);
       });
       if (count) {
         lines.push(`${count} idea${count === 1 ? '' : 's'} need${count === 1 ? 's' : ''} a decision, best first:`);
@@ -527,15 +630,14 @@ export function register(server, call, { reply, failure, shortId }) {
           lines.push(`By pillar${partial}: ${[...perPillar].map(([label, n]) => `${n} ${label}`).join(', ')}.`);
         }
       } else {
-        lines.push('No ideas are waiting for a decision.');
+        lines.push(waiting.ok ? 'No ideas are waiting for a decision.' : 'The waiting list could not be read.');
       }
-      const reviews = today.data.attention?.pending_reviews || 0;
+      const reviews = today.data?.attention?.pending_reviews || 0;
       if (reviews) lines.push(`${reviews} proposed change${reviews === 1 ? ' is' : 's are'} waiting for a yes or no.`);
-      if (today.data.next_action?.label) lines.push(`Next: ${today.data.next_action.label}. ${today.data.next_action.detail || ''}`.trim());
+      if (today.data?.next_action?.label) lines.push(`Next: ${today.data.next_action.label}. ${today.data.next_action.detail || ''}`.trim());
       // T-26074 (Ziv, 27-Nov): a trend he said yes to on the Trends page comes back on his
       // next talk with TCE's idea for it. Owner only: a client's key is refused, and the
       // week reads exactly as before.
-      const trendRead = await call('GET', '/hooks/trend-ideas');
       const trends = (trendRead.ok ? trendRead.data.trends : []) || [];
       if (trends.length) {
         lines.push('Trends he said yes to on the Trends page (bring a ready idea up early in the call):');
@@ -551,12 +653,56 @@ export function register(server, call, { reply, failure, shortId }) {
             + `Why it fits: ${idea.why} Steps: ${steps}.${confirm} Trend ID: ${t.trend_id}. Ready plan: ${idea.at}.`);
         });
       }
+      let workshopData;
+      if (workshop) {
+        const [studio, builds, news, copy] = await Promise.all([
+          call('GET', '/hooks/workshop'),
+          call('GET', '/editorial/topics?filter=software&limit=15'),
+          call('GET', '/editorial/topics?filter=news&limit=60'),
+          call('GET', '/editorial/topics?filter=copy&limit=60'),
+        ]);
+        const onList = new Set([...primary, ...reserve].map((t) => t.candidate_id));
+        const shortlist = (result, eligible = () => true) => result.ok
+          ? (result.data.topics || []).filter((t) => !t.decision && !t.filmed && !onList.has(t.candidate_id) && eligible(t))
+            .slice(0, 15).map(({ candidate_id, title, big_idea, source_category_label, about_software, news_source }) =>
+              ({ candidate_id, title, big_idea, source_category_label, about_software,
+                ...(news_source && { news_source: {
+                  publisher: news_source.publisher, date: news_source.date, url: news_source.url,
+                } }) }))
+          : null;
+        workshopData = {
+          weekly_target: week.primary_slots ?? null, source_counts: week.source_counts ?? null,
+          builds: shortlist(builds), copy: shortlist(copy),
+          news: shortlist(news, (t) => t.news_kind === 'ai' && !t.news_story_parked
+            && !t.freshness_note?.startsWith('Went stale')),
+          studio: studio.ok ? studio.data : null,
+        };
+        workshopData.draft = recordingDraft(workshopData, mix, requestedCount ?? workshopData.weekly_target);
+        const draft = workshopData.draft;
+        if (draft.ideas && (mix || requestedCount !== undefined)) {
+          lines.push('Requested draft. Speak each numbered title, in order, once. These are suggestions.');
+          draft.ideas.forEach((d) => {
+            const source = d.subject === 'news' && d.publisher && d.date ? ` (${d.publisher}, ${d.date})` : '';
+            lines.push(d.number + '. ' + d.subject + ': ' + d.title + source);
+          });
+          if (Object.values(draft.missing).some(Boolean)) lines.push('Unfilled slots: ' + JSON.stringify(draft.missing));
+        }
+        lines.push('Use the workshop data to compare two options for his audience. Open a topic by id for its evidence. '
+          + 'A format is a way to film. Only call something a current trend when a dated observation supports it. '
+          + 'For a proposed demo, explain the behavior attached to that row. Its evidence moment ID is not a saved topic ID. '
+          + 'For a proposed experiment, cite its dated announcement and describe a test conditionally. '
+          + 'If saved news pitches run short, studio.primary_announcements provides dated publisher sources for proposed tests. '
+          + 'Use what the source actually says, distinguish vendor evidence from an owner demo, and never reuse a parked subject. '
+          + 'A null list is unavailable; an empty list means there were no matching candidates.');
+      }
       return reply(lines.join('\n'), {
+        ...(codePreview ? { code_review: codePreview.review } : {}),
+        ...(workshop ? { workshop: workshopData } : {}),
         trend_ideas: trends,
         week: primary.map((t) => ({ candidate_id: t.candidate_id, title: t.title, rank: t.rank, script_state: t.script_state, packet_id: t.packet_id, filmed: Boolean(t.filmed) })),
         reserve: reserve.map((t) => ({ candidate_id: t.candidate_id, title: t.title, filmed: Boolean(t.filmed) })),
-        needs_decision: undecided.map((t) => ({ candidate_id: t.candidate_id, title: t.title, ...(t.lane ? { lane: t.lane, pillar: t.lane_label } : {}) })),
-        attention: today.data.attention,
+        needs_decision: undecided.map((t) => ({ candidate_id: t.candidate_id, title: t.title, ...(!owner && t.lane ? { lane: t.lane, pillar: t.lane_label } : {}) })),
+        attention: today.data?.attention,
       });
     },
   );
@@ -586,6 +732,10 @@ export function register(server, call, { reply, failure, shortId }) {
       lines.push(state);
       const b = t.brief.values || {};
       if (b.big_idea) lines.push(`Big idea: ${b.big_idea}`);
+      if (t.news_source) {
+        const { publisher, date, url } = t.news_source;
+        lines.push(`Primary news source: ${publisher}, ${date}. ${url}`);
+      }
       // 18 Nov call: 6 of 11 ideas could not be decided on the big idea alone.
       // The decision pack says why now, what the source said, his angle, a
       // takeaway and the points, and names what is still missing.
@@ -1213,7 +1363,8 @@ export function register(server, call, { reply, failure, shortId }) {
 
   server.tool(
     'tce_find_ideas',
-    'Go and find NEW video topics in the background, when he asks for new topics or ideas. He can say '
+    'Start background research when the creator asks to generate new topics. To go over unapproved code ideas '
+      + 'already available, use tce_week with subject=code first. He can say '
       + 'HOW MANY (count, 1-10; 3 if he does not say) and WHAT TYPE: "news" (things happening in AI and '
       + 'tools, found on the web), "coaching" (from his own recent calls), "build" (from his own recent '
       + 'commits), or "any". A performer\'s workspace has its own types instead: "trend_reaction" (event '
@@ -1240,7 +1391,7 @@ export function register(server, call, { reply, failure, shortId }) {
         topic: { type: 'string', description: 'The topic or angle he named. Leave out for "surprise me".' },
         count: { type: 'integer', minimum: 1, maximum: 10, description: 'How many new topics he wants. Default 3.' },
         type: { type: 'string', enum: FIND_TYPES, description: 'The type of video he asked for. Default any.' },
-        days: { type: 'integer', minimum: 1, maximum: 60, description: 'How far back in his calls or commits, in days ("last two weeks" = 14). Default 21.' },
+        days: { type: 'integer', minimum: 1, description: 'How far back in his calls or commits, in days ("last two weeks" = 14, "last three months" = 90). Up to 300 days for builds or 180 for calls. Longer windows are clipped and reported. Default 21.' },
       },
     },
     async ({ topic, count, type, days }) => {
@@ -1255,7 +1406,12 @@ export function register(server, call, { reply, failure, shortId }) {
         parent_artist: 'parent and artist', creative_life: 'creative life', typewriter_poetry: 'typewriter poetry',
         dance_floor_stories: 'dance floor', wedding_news: 'wedding news', party_craft: 'party craft',
       };
-      const back = Number.isInteger(days) ? Math.max(1, Math.min(60, days)) : 21;
+      // T-27536 (Ziv, 5-Dec): "I need it to be 180 days." Past that, say so out loud.
+      const MAX_DAYS = kind === 'build' ? 300 : 180;
+      const asked = Number.isInteger(days) ? Math.max(1, days) : 21;
+      const back = Math.min(MAX_DAYS, asked);
+      const cut = asked > MAX_DAYS && (kind === 'coaching' || kind === 'build')
+        ? ` (${MAX_DAYS} days is the furthest I look back, not the ${asked} you asked for)` : '';
       const rehearsal = rehearsing();
       const result = await call('POST', '/editorial/idea-research', {
         topic: about || null, by: 'voice', count: n, type: kind, days: back,
@@ -1263,11 +1419,11 @@ export function register(server, call, { reply, failure, shortId }) {
       });
       if (!result.ok) return spokenError(result, 'start the research');
       const title = about || 'what you have been working on';
-      track({ kind: 'idea_research', title, run_id: result.data.run_id });
+      track({ kind: 'idea_research', idea_type: kind, title, run_id: result.data.run_id });
       const word = LANE_WORD[kind] || kind;
       const what = `${n} new ${kind === 'any' ? '' : `${word} `}topic${n === 1 ? '' : 's'}`;
-      const where = kind === 'coaching' ? ` from your calls of the last ${back} days`
-        : kind === 'build' ? ` from your commits of the last ${back} days`
+      const where = kind === 'coaching' ? ` from your calls of the last ${back} days${cut}`
+        : kind === 'build' ? ` from your commits of the last ${back} days${cut}`
         : kind === 'magic_clip' ? ' from your clips'
         : kind === 'behind_scenes' ? ' from your story seeds'
         : kind === 'from_teaching' ? ' from your teaching'
@@ -1351,7 +1507,14 @@ export function register(server, call, { reply, failure, shortId }) {
         job.script_tracked = true;
         track({ kind: 'script', title: res.title || job.title, candidate_id: res.candidate_id, replaces_version: null });
       }
-      return { state: 'done', said: d.said || 'is done', candidate_id: res.candidate_id ?? null };
+      if (job.kind === 'idea_research' && Array.isArray(res.ideas) && res.ideas.length) {
+        const ideas = res.ideas.filter((t) => t.candidate_id && t.title)
+          .map(({ candidate_id, title }) => ({ candidate_id, title }));
+        if (ideas.length) return { state: 'done', ideas, idea_type: res.kind,
+          said: (d.said || 'is done') + ' Open the first saved topic by id ' + shortId(ideas[0].candidate_id)
+            + ' and discuss it before moving on.' };
+      }
+      return { state: 'done', said: d.said || 'is done', candidate_id: res.candidate_id ?? null, idea_type: res.kind };
     }
     const r = await call('GET', `/editorial/research/${job.research_id}`);
     if (!r.ok) return { state: 'unknown', said: 'could not be checked' };
@@ -1365,25 +1528,34 @@ export function register(server, call, { reply, failure, shortId }) {
     'What happened to the scripts, openings and research started in this call, and to a new version '
       + 'of a video made from his notes (or going back from one). Finished ones come first, so you can '
       + 'tell him "the new script for X is ready". Set new_only to hear only what finished since you '
-      + 'last asked.',
+      + 'last asked. For one-by-one code review use idea_type=build to stay with that search.',
     {
       type: 'object',
-      properties: { new_only: { type: 'boolean', description: 'Only jobs that finished since the last check.' } },
+      properties: {
+        new_only: { type: 'boolean', description: 'Only jobs that finished since the last check.' },
+        idea_type: { type: 'string', enum: FIND_TYPES, description: 'Check only the requested idea research lane.' },
+      },
     },
-    async ({ new_only }) => {
+    async ({ new_only, idea_type }) => {
       if (!ledger.jobs.length) return reply('Nothing was started in this call.', { jobs: [] });
       const rows = [];
       for (const job of ledger.jobs) {
+        if (idea_type && (job.kind !== 'idea_research' || (job.idea_type && job.idea_type !== idea_type))) continue;
         const s = await jobState(job);
+        if (idea_type && (job.idea_type || s.idea_type) !== idea_type) continue;
         rows.push({ job, ...s });
       }
+      if (idea_type && !rows.length) return reply(`No matching ${idea_type} search is tracked in this call.`, { jobs: [] });
       const finished = rows.filter((r) => FINISHED.has(r.state));
       const running = rows.filter((r) => !FINISHED.has(r.state));
       const fresh = finished.filter((r) => !r.job.announced);
       const shown = new_only ? fresh : [...finished, ...running];
       fresh.forEach((r) => { r.job.announced = true; });
       if (fresh.length) save();
-      const jobs = rows.map((r) => ({ kind: r.job.kind, title: r.job.title, candidate_id: r.job.candidate_id, state: r.state }));
+      const jobs = rows.map((r) => ({
+        kind: r.job.kind, title: r.job.title, candidate_id: r.job.candidate_id, state: r.state,
+        ...(r.ideas ? { ideas: r.ideas } : {}),
+      }));
       if (!shown.length) return reply('Nothing new has finished yet.', { jobs });
       const lines = shown.map((r) => {
         const head = `${JOB_WORDS[r.job.kind]} for "${r.job.title}" ${r.said}`;

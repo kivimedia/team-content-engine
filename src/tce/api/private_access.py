@@ -182,6 +182,7 @@ SCOPED_PAGE_PATHS = frozenset({
     "/workspace-icon-192.png", "/workspace-icon-512.png",
     "/talk-voice.js", "/talk-voice.css", "/recording.css", "/recording.js", "/recording-resume.js",
     "/i18n-he.js", "/i18n-he.css", "/take-reward.js",
+    "/person-switch.js", "/person-switch.css",
 })
 SCOPED_PAGE_PREFIXES = ("/topics/", "/scripts/", "/library/")
 # Every route under these is workspace scoped (tests/unit/test_scoped_editor_access.py

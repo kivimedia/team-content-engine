@@ -23,6 +23,7 @@ or polled, and this one is polled.
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -48,7 +49,7 @@ from tce.editorial.lineup import (
     taken_candidate_ids,
 )
 from tce.models.editorial import RecordingPacket, TopicCandidate
-from tce.models.editorial_workspace import TOPIC_DECISIONS, TopicDecision
+from tce.models.editorial_workspace import TOPIC_DECISIONS, TopicDecision, WeeklyLineupItem
 
 # Filter keys the inbox offers, in the order the chips are shown.
 #
@@ -58,8 +59,19 @@ FILTERS = ("best", "calls", "code", "news", "evergreen", "later", "away")
 # The owner's last three tabs are his sorting since 18-Nov-2026 (T-22744): Needs
 # AI work, Needs my thinking, Bad. Good is the week itself. "later" stays a filter
 # a saved link can still ask for, but it is no longer a tab he is offered.
-OWNER_FILTERS = ("all", "best", "calls", "builds", "news", "evergreen", "improve", "discuss", "away")
-OWNER_HIDDEN_FILTERS = ("later",)
+OWNER_FILTERS = ("all", "best", "calls", "builds", "software", "news", "evergreen", "improve", "discuss", "away")
+OWNER_HIDDEN_FILTERS = ("later", "copy")
+
+# A subject for the owner's recording workshop. Provenance is still calls, builds or news.
+_COPY_SUBJECT = re.compile(
+    r"\b(?:copywrit(?:er|ing)|(?:sales|marketing|landing page|email|website|ad) copy|"
+    r"(?:shorten(?:ing)?|tighten(?:ing)?|rewrit(?:e|ing)|edit(?:ing)?) (?:the |your )?copy|"
+    r"sales page|subject lines?|headlines?|calls? to action|wording|brand voice|"
+    r"(?:write|writing) to (?:your |past |returning |former |potential )*(?:clients?|customers?|buyers?|subscribers?)|"
+    r"(?:before you write a word|test (?:your|the|an) offer|(?:follow[- ]up|sales) emails?)|"
+    r"(?:write|rewrite|reword|phrase) (?:a |an |your |the )?(?:offer|promise|guarantee))\b",
+    re.I,
+)
 
 # Legacy client labels and source filtering remain unchanged. Owner labels
 # describe where an idea began, while its decision remains a separate field.
@@ -76,12 +88,14 @@ FILTER_LABELS = {
 }
 OWNER_FILTER_LABELS = {
     **FILTER_LABELS,
+    "copy": "Copywriting ideas",
     "all": "All ideas",
     "improve": "Needs AI work",
     "discuss": "Needs my thinking",
     "away": "Bad",
     "calls": "From my calls",
     "builds": "From my builds",
+    "software": "Code ideas",
     "code": "From my builds",  # alias for saved links
     "news": "From the news",
 }
@@ -283,6 +297,13 @@ def _matches(
         # Needs my thinking has its own tab for him now, so it leaves Best too.
         if decided in (*FILED_AWAY, "this_week", "discuss"):
             return False
+        if filter_key == "software":
+            return decided is None and candidate.status == "proposed" and is_code_topic(candidate)
+        if filter_key == "copy":
+            tagged = (candidate.gates or {}).get("_copywriting_lesson")
+            if isinstance(tagged, bool):
+                return tagged
+            return bool(_COPY_SUBJECT.search(f"{candidate.title or ''} {candidate.lesson or ''}"))
         if filter_key == "evergreen":
             return source_category(candidate) != "news"
         return True
@@ -401,19 +422,21 @@ async def list_topics(
     if filter_key not in (tab_keys + ("code", *OWNER_HIDDEN_FILTERS) if owner else tab_keys):
         raise InboxError("bad_filter", f"unknown filter {filter_key}", status=400)
 
-    result = await db.execute(
-        select(TopicCandidate)
-        .where(
-            TopicCandidate.workspace_id == ws,
-            TopicCandidate.status.notin_(("rejected", "published")),
-            TopicCandidate.origin.notin_(HIDDEN_ORIGINS),
-        )
-        .order_by(
-            TopicCandidate.rank.is_(None).asc(),
-            TopicCandidate.rank.asc(),
-            TopicCandidate.created_at.desc(),
-        )
+    query = select(TopicCandidate).where(
+        TopicCandidate.workspace_id == ws,
+        TopicCandidate.status.notin_(("rejected", "published")),
+        TopicCandidate.origin.notin_(HIDDEN_ORIGINS),
     )
+    if filter_key == "software":
+        on_lineup = select(WeeklyLineupItem.id).where(
+            WeeklyLineupItem.workspace_id == ws,
+            WeeklyLineupItem.candidate_id == TopicCandidate.id,
+            WeeklyLineupItem.status != "dropped",
+        ).exists()
+        query = query.where(TopicCandidate.status == "proposed", ~on_lineup)
+    result = await db.execute(query.order_by(
+        TopicCandidate.rank.is_(None).asc(), TopicCandidate.rank.asc(), TopicCandidate.created_at.desc()
+    ))
     candidates = list(result.scalars().all())
     # What he has filmed is done and lives in the Library. Asked the way the week
     # asks it (28-Sep review): any upload marks a topic "recorded", even a take
@@ -462,6 +485,13 @@ async def list_topics(
 
     total = len(rows)
     page = rows[offset : offset + limit]
+    if owner and filter_key == "news" and page:
+        from tce.editorial.news_workflow import saved_news_fields
+
+        page_ids = {uuid.UUID(row["candidate_id"]) for row in page}
+        sources = await saved_news_fields(db, ws, [c for c in candidates if c.id in page_ids], include_parks=True)
+        for row in page:
+            row.update(sources.get(uuid.UUID(row["candidate_id"]), {}))
     return {
         "filter": filter_key,
         "filter_label": tab_labels[filter_key],
