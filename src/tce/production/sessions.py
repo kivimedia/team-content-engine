@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import struct
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -273,6 +274,92 @@ async def store_chunk(
     return chunk
 
 
+def _mp4_piece(path: Path) -> tuple[bool, list[int]] | None:
+    """Whether one stored MP4 piece opens a recording (its header), and the numbers of the
+    fragments it holds. None when the piece is not whole MP4 boxes: it is then joined as is.
+
+    Reads box headers and the small fragment headers only, never the video itself."""
+    total = path.stat().st_size
+    header = False
+    numbers: list[int] = []
+    with path.open("rb") as fh:
+        at = 0
+        while at < total:
+            head = fh.read(8)
+            if len(head) < 8:
+                return None
+            size, kind = struct.unpack(">I4s", head)
+            if size < 8 or at + size > total:
+                return None
+            if kind == b"ftyp":
+                header = True
+            elif kind == b"moof":
+                body = fh.read(size - 8)
+                number = None
+                inner = 0
+                while inner + 8 <= len(body):
+                    inner_size, inner_kind = struct.unpack(">I4s", body[inner : inner + 8])
+                    if inner_size < 8:
+                        break
+                    if inner_kind == b"mfhd" and inner + 16 <= len(body):
+                        number = struct.unpack(">I", body[inner + 12 : inner + 16])[0]
+                        break
+                    inner += inner_size
+                if number is None:
+                    return None
+                numbers.append(number)
+            at += size
+            fh.seek(at)
+    return header, numbers
+
+
+def _one_recording(paths: list[Path]) -> dict[str, Any] | None:
+    """The pieces of ONE recording, when a clip's pieces came from two recorders at once.
+
+    10-Dec (T-28457): his 9-Dec walk was recorded by two recorders at the same time, both
+    writing into one clip and counting pieces together: even pieces were one recording,
+    odd pieces the other, so the joined file could not be read and the phone was told
+    "no" every seven seconds. Each recorder numbers its own fragments 1, 2, 3, so every
+    piece is followed to the recording whose last fragment comes just before its first.
+    Kept: the recording with its own header and the most pieces. The other one's pieces
+    stay on disk. None (join every piece, as always) for a normal clip, or whenever a
+    piece cannot be placed with certainty."""
+    shapes = [shape for shape in (_mp4_piece(path) for path in paths) if shape is not None]
+    if len(shapes) != len(paths):
+        return None
+    recordings: list[dict[str, Any]] = []
+    for index, (header, numbers) in enumerate(shapes):
+        if numbers and numbers != list(range(numbers[0], numbers[0] + len(numbers))):
+            return None
+        if header:
+            if numbers and numbers[0] != 1:
+                return None
+            recordings.append({"header": True, "pieces": [index], "last": numbers[-1] if numbers else 0})
+            continue
+        if not numbers:
+            return None
+        homes = [rec for rec in recordings if rec["last"] + 1 == numbers[0]]
+        if len(homes) > 1:
+            return None
+        if not homes:
+            recordings.append({"header": False, "pieces": [index], "last": numbers[-1]})
+            continue
+        homes[0]["pieces"].append(index)
+        homes[0]["last"] = numbers[-1]
+    if len(recordings) < 2:
+        return None
+    whole = [rec for rec in recordings if rec["header"]]
+    if not whole:
+        return None
+    kept = max(whole, key=lambda rec: (len(rec["pieces"]), rec["last"]))
+    return {
+        "pieces": kept["pieces"],
+        "recordings": len(recordings),
+        "kept_pieces": len(kept["pieces"]),
+        "set_aside_pieces": len(paths) - len(kept["pieces"]),
+    }
+
+
 async def finalize_clip(
     db: AsyncSession,
     workspace_id: uuid.UUID,
@@ -310,10 +397,16 @@ async def finalize_clip(
         raise RecordingSessionError("clip has missing chunk sequences")
     directory = root / str(workspace_id) / str(clip.session_id) / str(clip.id)
     assembled = directory / f"clip.{clip.file_extension}"
+    paths = [Path(chunk.storage_path) for chunk in chunks]
+    two = _one_recording(paths) if clip.file_extension == "mp4" else None
+    keep = set(two["pieces"]) if two else set(range(len(paths)))
     with assembled.open("wb") as target:
-        for chunk in chunks:
-            target.write(Path(chunk.storage_path).read_bytes())
+        for index, path in enumerate(paths):
+            if index in keep:
+                target.write(path.read_bytes())
     proof = await prober(assembled)
+    if two:
+        proof = {**proof, "two_recorders": {k: v for k, v in two.items() if k != "pieces"}}
     if not proof.get("has_audio"):
         raise RecordingSessionError("assembled clip has no audible track")
     if clip.mime_type.startswith("video/") and not proof.get("has_video"):

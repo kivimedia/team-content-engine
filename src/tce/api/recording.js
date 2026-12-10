@@ -2325,6 +2325,13 @@ function rebindIdeas(ideas, next) {
 
   async function startRecording() {
     if (openingQuestionDue()) { askOpeningBeforeRecord(); return; }
+    // 10-Dec (T-28457): his 9-Dec walk was recorded twice at once. A second press came while
+    // the first was still opening the camera and asking for a clip (Record only greyed out
+    // at the end), so two recorders ran on one take and wrote into one clip, and the server
+    // could not read the joined file. One start at a time, as the solo recorder already does.
+    if (state.starting || (state.recorder && state.recorder.state !== "inactive")) return;
+    state.starting = true;
+    $("recordButton").disabled = true;
     try {
       // Pressing Record with the chooser open confirms the current opening; the
       // walking reader carries no editorial detail from here on.
@@ -2338,10 +2345,14 @@ function rebindIdeas(ideas, next) {
       const response = await api(`/recording-sessions/${state.session.id}/clips`, {
         method: "POST", body: JSON.stringify({ local_clip_id: localId, mime_type: supportedMime, extension }),
       });
-      state.clip = response.clip;
+      const clip = response.clip;
+      state.clip = clip;
       // Written down beside its pieces, so a page he moves to can close it (T-11436).
-      window.TCEResume.rememberClip({ clipId: state.clip.id, sessionId: state.session.id, stopped: false });
+      window.TCEResume.rememberClip({ clipId: clip.id, sessionId: state.session.id, stopped: false });
       state.sequence = 0;
+      // This recorder's own clip and count: even if another recorder were running, its
+      // pieces could never land in this clip or take this clip's numbers.
+      let next = 0;
       resetTimer({ hide: false });
       state.activeStartedAt = performance.now();
       state.startedAt = Date.now();
@@ -2351,21 +2362,23 @@ function rebindIdeas(ideas, next) {
       // and sent at ~3.4, so a take took three and a half times its length to leave the
       // phone. Asked 4 Mbps, the same overshoot gives about 5.5 (read it off his next
       // take's piece sizes): still a clean 1080x1920 phone video, and half the wait to send.
-      state.recorder = new MediaRecorder(stream, { mimeType: supportedMime, videoBitsPerSecond: 4000000, audioBitsPerSecond: 128000 });
+      const recorder = new MediaRecorder(stream, { mimeType: supportedMime, videoBitsPerSecond: 4000000, audioBitsPerSecond: 128000 });
+      state.recorder = recorder;
       state.rateStart = rateSnapshot();
-      state.recorder.ondataavailable = (event) => {
+      recorder.ondataavailable = (event) => {
         if (!event.data?.size) return;
-        const sequence = state.sequence++;
+        const sequence = next++;
+        if (state.clip?.id === clip.id) state.sequence = next;
         const task = (async () => {
           const digest = await sha256(event.data);
-          const record = { key: `${state.clip.id}:${sequence}`, clipId: state.clip.id, sequence, blob: event.data, sha256: digest, uploaded: false };
+          const record = { key: `${clip.id}:${sequence}`, clipId: clip.id, sequence, blob: event.data, sha256: digest, uploaded: false };
           await keepPiece(record);
           updateSyncLabel();
           syncChunk(record);
         })();
         state.pendingWrites.push(task);
       };
-      state.recorder.start(3000);
+      recorder.start(3000);
       state.openingConfirmed = false;
       // The editorial workspace is a different page that can hold the microphone
       // for voice. Two things must never own the mic at once, and the studio
@@ -2387,8 +2400,12 @@ function rebindIdeas(ideas, next) {
       // No "Recording started" toast: it sat over the red flag and the timer for
       // four seconds, and the red flag already says it.
     } catch (error) {
+      // Greyed at the press now, so a start that failed must hand the button back.
+      if (!(state.recorder && state.recorder.state !== "inactive")) $("recordButton").disabled = false;
       paintControls();
       showNotice(`Recording did not start: ${error.message}`, 7000);
+    } finally {
+      state.starting = false;
     }
   }
 
