@@ -96,12 +96,15 @@ def _scope_window(req: ContentRunRequest, value: datetime | None) -> str | None:
 
 def normalized_scope(req: ContentRunRequest) -> tuple[dict[str, Any], str]:
     source_ids = sorted({str(uuid.UUID(value)) for value in req.source_ids})
+    from tce.editorial.lineup import MAX_VIDEOS_PER_WEEK
+
+    pitch_cap = MAX_VIDEOS_PER_WEEK if req.trigger_origin == "weekly_schedule" else 6
     payload = {
         "scope_kind": req.scope_kind,
         "source_ids": source_ids,
         "window_start": _scope_window(req, req.window_start),
         "window_end": _scope_window(req, req.window_end),
-        "maximum_candidate_count": max(1, min(req.maximum_candidate_count, 6)),
+        "maximum_candidate_count": max(1, min(req.maximum_candidate_count, pitch_cap)),
         "target_packet_count": max(1, min(req.target_packet_count, 10)),
     }
     # Only a truncated run changes the hash: a full run keeps the hash it had

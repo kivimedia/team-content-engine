@@ -118,6 +118,8 @@ def system_for(persona: Any = None) -> str:
     )
     if persona.language == "he":
         intro += f"\nAnswer {name} in Hebrew, the way an Israeli talks to a friend."
+    elif persona.language == "fr":
+        intro += f"\nAnswer {name} in French, the way a French speaker talks to a friend."
     return swap(SYSTEM, ((_OWNER_INTRO, intro),))
 
 

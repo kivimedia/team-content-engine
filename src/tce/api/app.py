@@ -29,6 +29,7 @@ from tce.api.routers import (
     feedback,
     health,
     hooks,
+    hootsuite,
     studio_research,
     studio_preview,
     llm_jobs,
@@ -354,6 +355,10 @@ def create_app() -> FastAPI:
     app.include_router(book.router, prefix=prefix)
     # 26-Nov (T-25210): the hook library, the owner's only.
     app.include_router(hooks.router, prefix=prefix)
+    # 8-Dec (T-28067): Connect Hootsuite, for workspaces in TCE_HOOTSUITE_WORKSPACES only.
+    # Its sign-in callback is a page at the host root (/hootsuite/callback).
+    app.include_router(hootsuite.router, prefix=prefix)
+    app.include_router(hootsuite.pages)
     app.include_router(studio_research.router, prefix=prefix)
     app.include_router(studio_preview.router, prefix=prefix)
     # The editorial workspace: Today, topics, the week, changes and the library.
