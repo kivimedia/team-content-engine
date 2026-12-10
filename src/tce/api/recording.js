@@ -819,12 +819,28 @@ function rebindIdeas(ideas, next) {
   }
 
   async function api(path, options = {}) {
-    return answer(await fetch(`${apiV1}/production${path}`, {
-      credentials: "same-origin",
-      ...options,
-      headers: { ...(options.body instanceof Blob ? {} : { "Content-Type": "application/json" }), ...(options.headers || {}) },
-    }));
+    // 10-Dec (T-28457): a piece the connection swallows (no answer, no error) is given
+    // up on after timeoutMs and sent again, instead of holding the take for good.
+    const { timeoutMs, ...rest } = options;
+    const controller = timeoutMs && window.AbortController ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      return answer(await fetch(`${apiV1}/production${path}`, {
+        credentials: "same-origin",
+        ...rest,
+        ...(controller ? { signal: controller.signal } : {}),
+        headers: { ...(rest.body instanceof Blob ? {} : { "Content-Type": "application/json" }), ...(rest.headers || {}) },
+      }));
+    } catch (error) {
+      if (error && error.name === "AbortError") throw new Error("No answer from the server");
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
   }
+
+  // Long enough for a 3-second piece (2 to 4 MB) on a weak phone signal.
+  const PIECE_TIMEOUT_MS = Number(window.__tceSendTimeoutMs) || 120000;
 
   async function answer(response) {
     const data = await response.json().catch(() => ({}));
@@ -943,6 +959,7 @@ function rebindIdeas(ideas, next) {
       try {
         await api(`/recording-clips/${record.clipId}/chunks/${record.sequence}`, {
           method: "PUT", body: record.blob, headers: { "Content-Type": record.blob.type || "application/octet-stream", "X-Chunk-Sha256": record.sha256 },
+          timeoutMs: PIECE_TIMEOUT_MS,
         });
         record.uploaded = true;
         await keepPiece(record);
@@ -966,16 +983,27 @@ function rebindIdeas(ideas, next) {
     const sessionClips = (state.session?.clips || []).map((clip) => clip.id);
     const activeClip = state.clip?.id ? [state.clip.id] : [];
     const clips = clipId ? [clipId] : [...new Set([...sessionClips, ...activeClip])];
-    const jobs = [];
+    const owed = [];
     for (const id of clips) {
       // The phone's copy and the pieces held in memory because the phone would not keep them.
       const rows = await idbForClip(id).catch(() => []);
       const held = [...state.memoryPieces.values()].filter((row) => row.clipId === id);
       const byKey = new Map([...rows, ...held].map((row) => [row.key, row]));
-      [...byKey.values()].filter((row) => !row.uploaded).forEach((row) => jobs.push(syncChunk(row)));
+      owed.push(...[...byKey.values()].filter((row) => !row.uploaded).sort((a, b) => a.sequence - b.sequence));
     }
-    const result = await Promise.all(jobs);
-    return result.every(Boolean);
+    // 10-Dec (T-28457): two at a time, oldest first. All of a backlog at once (his 9-Dec
+    // walk had ~50 pieces of 4 MB waiting) split a phone's thin upload that many ways,
+    // so each piece crawled and a cut connection lost all of them mid-way (the server
+    // logged 275 cut-off pieces that day). The first failure stops the sending; what
+    // is left goes on the next try.
+    let ok = true;
+    const lane = async () => {
+      while (ok && owed.length) {
+        if (!(await syncChunk(owed.shift()))) ok = false;
+      }
+    };
+    await Promise.all([lane(), lane()]);
+    return ok && !owed.length;
   }
 
   /* 25-Nov: "To continue recording". A tab beside the ready scripts, shown only when
@@ -1038,7 +1066,10 @@ function rebindIdeas(ideas, next) {
         ? "Being put together for editing"
         : idea.active_session_id ? `Continue take set ${idea.active_session_status}` : "Start a new take set";
       const meta = card.querySelector(".idea-meta");
-      if (window.TCE_SCOPED) meta.textContent = `${index + 1} of ${state.ideas.length} · ${status}`;
+      // 10-Dec: recorded already, its video still on its way from the phone. Listed last
+      // (the server's order) and said plainly, so it is never mistaken for one to do.
+      if (idea.on_the_way) meta.textContent = "Recorded. Its video is still on its way from your phone.";
+      else if (window.TCE_SCOPED) meta.textContent = `${index + 1} of ${state.ideas.length} · ${status}`;
       else if (idea.active_session_id) meta.textContent = building ? status : "Continue your recording";
       else meta.remove();
       card.disabled = building;
@@ -1052,7 +1083,8 @@ function rebindIdeas(ideas, next) {
     if (batch) { renderBatch(); return; }
     const button = $("finishNext");
     // 1-Dec (QC call): a video waiting to be finished is offered before a new script.
-    const open = idea => idea.candidate_id !== state.finishedCandidate && idea.active_session_status !== "finalizing";
+    const open = idea => idea.candidate_id !== state.finishedCandidate && idea.active_session_status !== "finalizing"
+      && !idea.on_the_way;
     const next = !window.TCE_SCOPED && state.finishedCandidate
       && (state.continueItems.find(open) || state.ideas.find(open));
     button.hidden = !next;
@@ -2315,7 +2347,11 @@ function rebindIdeas(ideas, next) {
       state.startedAt = Date.now();
       state.takeMarkers = [];
       state.pendingWrites = [];
-      state.recorder = new MediaRecorder(stream, { mimeType: supportedMime, videoBitsPerSecond: 8000000, audioBitsPerSecond: 128000 });
+      // 10-Dec (T-28457): asked 8 Mbps, his phone wrote ~11 (4.2 MB per 3-second piece)
+      // and sent at ~3.4, so a take took three and a half times its length to leave the
+      // phone. Asked 4 Mbps, the same overshoot gives about 5.5 (read it off his next
+      // take's piece sizes): still a clean 1080x1920 phone video, and half the wait to send.
+      state.recorder = new MediaRecorder(stream, { mimeType: supportedMime, videoBitsPerSecond: 4000000, audioBitsPerSecond: 128000 });
       state.rateStart = rateSnapshot();
       state.recorder.ondataavailable = (event) => {
         if (!event.data?.size) return;
@@ -2627,7 +2663,20 @@ function rebindIdeas(ideas, next) {
     const now = $("finishStatusNow");
     if (event.kind === "sending") {
       paintSteps(steps, "send");
-      paintNow(now, "Sending the last clip in the background. You can leave this page: it carries on from any TCE page.");
+      if (!event.progress) {
+        paintNow(now, "Sending the last clip in the background. You can leave this page: it carries on from any TCE page.");
+      } else {
+        // 10-Dec (T-28457): how far it got, and whether TCE has to stay open, in the
+        // same words as the line on every other TCE page.
+        paintNow(now, window.TCEResume.sendingText(event.progress));
+        const hint = document.createElement("span");
+        hint.className = "finish-hint";
+        hint.textContent = ` ${window.TCEResume.sendingHint()}`;
+        now.append(hint);
+      }
+    } else if (event.kind === "done") {
+      paintSteps(steps, "send");
+      paintNow(now, "Your video is on the server.");
     } else if (event.kind === "waiting") {
       paintSteps(steps, "send");
       paintNow(now, "Not sent yet: the rest of the take is kept on this phone and sent again in a few seconds, from any TCE page.", "wait");

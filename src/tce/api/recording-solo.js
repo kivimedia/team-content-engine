@@ -454,7 +454,9 @@
       await putTake({ talkId: talk.talk_id, done: false, startedAt: state.talk.startedAt });
       state.sequence = 0;
       state.startedAt = Date.now();
-      state.recorder = new MediaRecorder(stream, { mimeType: supportedMime, videoBitsPerSecond: 8000000, audioBitsPerSecond: 128000 });
+      // 10-Dec (T-28457): the same size as the studio's (recording.js), so a take leaves
+      // the phone in about half the time it took at 8 Mbps.
+      state.recorder = new MediaRecorder(stream, { mimeType: supportedMime, videoBitsPerSecond: 4000000, audioBitsPerSecond: 128000 });
       const talkId = talk.talk_id;
       state.recorder.ondataavailable = async (event) => {
         if (!event.data || !event.data.size) return;

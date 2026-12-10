@@ -246,6 +246,14 @@
       "קליפ אחד לא הגיע ולא נשמר. שאר הטייק נשלח לעריכה.",
     "Nothing was recorded, so there was nothing to send for editing.": "לא הוקלט כלום, אז לא היה מה לשלוח לעריכה.",
     "Your take is saved and on its way to editing.": "הטייק נשמר ובדרך לעריכה.",
+    // 10-Dec-2026 (T-28457): the take's progress, and whether TCE has to stay open
+    "Sending your take from this phone.": "שולחים את הטייק מהטלפון.",
+    "Keep TCE open on this phone until it says saved.": "השאירו את TCE פתוח בטלפון עד שכתוב שהטייק נשמר.",
+    "You can leave TCE: this phone keeps sending when it can. It is fastest with TCE open.":
+      "אפשר לצאת מ-TCE: הטלפון ממשיך לשלוח כשהוא יכול. הכי מהיר כש-TCE פתוח.",
+    "Your video is on the server.": "הסרטון שלך נמצא בשרת.",
+    "Recorded. Its video is still on its way from your phone.": "הוקלט. הסרטון עדיין בדרך מהטלפון שלך.",
+    "No answer from the server": "אין תשובה מהשרת",
     "Open the Library": "לפתוח את הספרייה",
     "Being put together for editing": "מחברים לעריכה",
     "Handing the clips to TCE.": "מעבירים את הקליפים ל-TCE.",
@@ -1145,7 +1153,16 @@
     [/^"([^"]*)" is being put together into its video now\. You can leave this page\.$/,
       "מחברים עכשיו את \"$1\" לסרטון. אפשר לצאת מהעמוד."],
     // 23-Nov-2026 (wait-less F11): a typed Book comment KM BOT did not take (book.js)
-    [/^Comment not sent: ([\s\S]*)\. Your draft is saved\.$/, "ההערה לא נשלחה: $1. הטיוטה שלך שמורה."]
+    [/^Comment not sent: ([\s\S]*)\. Your draft is saved\.$/, "ההערה לא נשלחה: $1. הטיוטה שלך שמורה."],
+    // 10-Dec-2026 (T-28457): a take leaving the phone, counted (recording-resume.js)
+    [/^Sending your take from this phone: (\d+) of (\d+) pieces sent\.$/,
+      "שולחים את הטייק מהטלפון: $1 מתוך $2 חלקים נשלחו."],
+    [/^Sending your take from this phone: (\d+) of (\d+) pieces sent, under a minute left\.$/,
+      "שולחים את הטייק מהטלפון: $1 מתוך $2 חלקים נשלחו, נשארה פחות מדקה."],
+    [/^Sending your take from this phone: (\d+) of (\d+) pieces sent, about 1 minute left\.$/,
+      "שולחים את הטייק מהטלפון: $1 מתוך $2 חלקים נשלחו, נשארה בערך דקה."],
+    [/^Sending your take from this phone: (\d+) of (\d+) pieces sent, about (\d+) minutes left\.$/,
+      "שולחים את הטייק מהטלפון: $1 מתוך $2 חלקים נשלחו, נשארו בערך $3 דקות."]
   ];
 
   function translate(text) {

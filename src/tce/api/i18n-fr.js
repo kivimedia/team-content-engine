@@ -271,6 +271,16 @@
     "Nothing was recorded, so there was nothing to send for editing.":
       "Rien n'a été filmé, il n'y avait donc rien à envoyer au montage.",
     "Your take is saved and on its way to editing.": "Votre prise est enregistrée et part au montage.",
+    // 10-Dec-2026 (T-28457): the take's progress, and whether TCE has to stay open
+    "Sending your take from this phone.": "Envoi de votre prise depuis ce téléphone.",
+    "Keep TCE open on this phone until it says saved.":
+      "Gardez TCE ouvert sur ce téléphone jusqu'à ce qu'il indique que c'est enregistré.",
+    "You can leave TCE: this phone keeps sending when it can. It is fastest with TCE open.":
+      "Vous pouvez quitter TCE : ce téléphone continue l'envoi dès qu'il le peut. C'est plus rapide avec TCE ouvert.",
+    "Your video is on the server.": "Votre vidéo est sur le serveur.",
+    "Recorded. Its video is still on its way from your phone.":
+      "Filmée. Sa vidéo est encore en route depuis votre téléphone.",
+    "No answer from the server": "Pas de réponse du serveur",
     "Open the Library": "Ouvrir la Bibliothèque",
     "Being put together for editing": "Assemblage pour le montage",
     "Handing the clips to TCE.": "Transmission des clips à TCE.",
@@ -1437,7 +1447,16 @@
         + (how === "offered by voice" ? "proposée à l'oral" : "en attente d'une pause"));
     }],
     [/^(\d+) running$/, "$1 en cours"],
-    [/^(\d+) finished$/, "$1 terminés"]
+    [/^(\d+) finished$/, "$1 terminés"],
+    // 10-Dec-2026 (T-28457): a take leaving the phone, counted (recording-resume.js)
+    [/^Sending your take from this phone: (\d+) of (\d+) pieces sent\.$/,
+      "Envoi de votre prise depuis ce téléphone : $1 morceaux envoyés sur $2."],
+    [/^Sending your take from this phone: (\d+) of (\d+) pieces sent, under a minute left\.$/,
+      "Envoi de votre prise depuis ce téléphone : $1 morceaux envoyés sur $2, il reste moins d'une minute."],
+    [/^Sending your take from this phone: (\d+) of (\d+) pieces sent, about 1 minute left\.$/,
+      "Envoi de votre prise depuis ce téléphone : $1 morceaux envoyés sur $2, il reste environ une minute."],
+    [/^Sending your take from this phone: (\d+) of (\d+) pieces sent, about (\d+) minutes left\.$/,
+      "Envoi de votre prise depuis ce téléphone : $1 morceaux envoyés sur $2, il reste environ $3 minutes."]
   ];
   // The fixed words of every pattern get French spacing too; what a pattern captures
   // (her words, a name, a number) is put back exactly as it came.

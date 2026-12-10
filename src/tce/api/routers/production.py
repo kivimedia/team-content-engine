@@ -2647,6 +2647,10 @@ async def recording_queue(
         packet = await lineup_service.ready_script(db, ws, candidate)
         if packet is not None:
             wanted.append((candidate, packet.id))
+    # 10-Dec-2026: one he recorded whose video is still arriving from his phone stays
+    # here (he may want it again), but last and marked, never first in line.
+    arriving = await lineup_service.on_the_way_candidate_ids(db, ws, [cid for cid, _ in wanted])
+    wanted.sort(key=lambda pair: pair[0] in arriving)
     rows = []
     for candidate_id, packet_id in wanted:
         candidate = await db.get(TopicCandidate, candidate_id)
@@ -2710,6 +2714,7 @@ async def recording_queue(
                 "packet_format": "v2" if packet.hook_options and packet.beats else "legacy",
                 "active_session_id": str(active.id) if active else None,
                 "active_session_status": active.status if active else None,
+                "on_the_way": candidate.id in arriving,
                 "visual_hooks": visual_hooks,
                 "visual_hook_offer": visual_offer,
                 "no_visual_hook": hook_library.no_visual(ws, str(candidate.id)),

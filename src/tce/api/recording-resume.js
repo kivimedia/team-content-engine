@@ -16,7 +16,25 @@
    two open tabs never race each other.
 
    Progress and a failure show in one status line that pushes the page down, never
-   a screen in the way. */
+   a screen in the way.
+
+   10-Dec-2026 (T-28457, Ziv's 9-Dec takes sat on his phone for a day): "I expect it to
+   not need me to be on that page ... fix the uploading feature so that it goes in the
+   background and that it actually is finishing efficiently". What was wrong, and what
+   this file does about it:
+   - The line said "Saving your take in the background" with no number, so a take
+     moving one 3-second piece every ten seconds looked frozen. It now counts the
+     pieces sent and the minutes left, and says plainly whether TCE must stay open.
+   - When the video went out with no take set to hand over (Stop pressed, Finish not)
+     the line never changed again. It now says the video is on the server.
+   - A piece the connection swallowed (no answer, no error) held everything for good.
+     Every request now gives up after SEND_TIMEOUT_MS and is asked again.
+   - The screen went to sleep mid-send and the send died with it. While this page
+     sends, it keeps the screen on.
+   - Nothing sent once he left TCE. On a phone that has Background Sync (Chrome on
+     Android) the list of what is owed is copied where the phone's worker can read it
+     (workspace-sw.js), and leaving TCE hands the sending to that worker. iPhone has no
+     such worker: there the line says to keep TCE open. */
 (() => {
   "use strict";
 
@@ -29,6 +47,13 @@
   // A clip he left mid-recording, never stopped, is not this script's to close. Its
   // note is dropped after a week so the list cannot grow for ever.
   const KEEP_MS = 7 * 24 * 3600 * 1000;
+  // A request that gets no answer at all is given up on and asked again. Long enough
+  // for a 3-second piece (2 to 4 MB) on a weak phone signal.
+  const SEND_TIMEOUT_MS = Number(window.__tceSendTimeoutMs) || 120000;
+  // The same list, where the phone's worker can read it (a worker has no localStorage),
+  // and what the worker finished while no TCE page was open.
+  const OWED_DB = "tce-recording-owed";
+  const SYNC_TAG = "tce-upload";
 
   const listeners = [];
   let retryId = null;
@@ -46,6 +71,7 @@
 
   function write(data) {
     try { localStorage.setItem(KEY, JSON.stringify(data)); } catch { /* private mode */ }
+    mirror(data);
   }
 
   function rememberClip(entry) {
@@ -76,6 +102,76 @@
   function owed() {
     const data = read();
     return Object.values(data.clips).some((clip) => clip.stopped) || Object.keys(data.sessions).length > 0;
+  }
+
+  /* ------------------------------------------- the copy the phone's worker reads */
+
+  function owedDb() {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open(OWED_DB, 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("kv");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  function kv(mode, work) {
+    return owedDb().then((db) => new Promise((resolve, reject) => {
+      const tx = db.transaction("kv", mode);
+      const out = work(tx.objectStore("kv"));
+      tx.oncomplete = () => { db.close(); resolve(out && out.result); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+    }));
+  }
+
+  // The latest list wins: writes made in a burst all copy the newest one.
+  let latest = null;
+  function mirror(data) {
+    latest = data;
+    if (!window.indexedDB) return;
+    kv("readwrite", (store) => store.put(latest, "pending")).catch(() => {});
+    if (owed()) worker();
+  }
+
+  // What the worker sent while no TCE page was open comes off this page's list, so it
+  // is not counted (or sent) again.
+  async function takeWorkerDone() {
+    if (!window.indexedDB) return;
+    let done;
+    try { done = await kv("readonly", (store) => store.get("done")); } catch { return; }
+    if (!done || (!(done.clips || []).length && !(done.sessions || []).length)) return;
+    const data = read();
+    (done.clips || []).forEach((id) => delete data.clips[id]);
+    (done.sessions || []).forEach((id) => delete data.sessions[id]);
+    write(data);
+    await kv("readwrite", (store) => store.delete("done")).catch(() => {});
+  }
+
+  /* --------------------------------------------------------- the phone's worker */
+
+  let workerReady = null;
+  let canCarryOn = false;
+
+  function worker() {
+    if (workerReady) return workerReady;
+    workerReady = (async () => {
+      if (!("serviceWorker" in navigator) || !window.SyncManager) return null;
+      try {
+        const registration = await navigator.serviceWorker.register(
+          `${pathPrefix}/workspace-sw.js`, { scope: `${pathPrefix}/` });
+        canCarryOn = Boolean(registration.sync);
+        return registration.sync ? registration : null;
+      } catch (_) {
+        return null;
+      }
+    })();
+    return workerReady;
+  }
+
+  // Leaving TCE with a take still on the phone: the worker carries on from here.
+  function sendInBackground() {
+    if (!owed()) return;
+    worker().then((registration) => registration && registration.sync.register(SYNC_TAG)).catch(() => {});
   }
 
   /* ------------------------------------------------------- the phone's pieces */
@@ -115,29 +211,66 @@
   /* ---------------------------------------------------------------- sending */
 
   async function api(path, options = {}) {
-    const response = await fetch(`${apiV1}/production${path}`, {
-      credentials: "same-origin",
-      ...options,
-      headers: { ...(options.body instanceof Blob ? {} : { "Content-Type": "application/json" }), ...(options.headers || {}) },
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const error = new Error(data.detail || `Request failed with ${response.status}`);
-      error.status = response.status;
+    const controller = window.AbortController ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), SEND_TIMEOUT_MS) : null;
+    try {
+      const response = await fetch(`${apiV1}/production${path}`, {
+        credentials: "same-origin",
+        ...options,
+        ...(controller ? { signal: controller.signal } : {}),
+        headers: { ...(options.body instanceof Blob ? {} : { "Content-Type": "application/json" }), ...(options.headers || {}) },
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const error = new Error(data.detail || `Request failed with ${response.status}`);
+        error.status = response.status;
+        throw error;
+      }
+      return data;
+    } catch (error) {
+      if (error && error.name === "AbortError") throw new Error("No answer from the server");
       throw error;
+    } finally {
+      clearTimeout(timer);
     }
-    return data;
   }
 
-  async function sendClip(entry) {
+  /* How far the sending got: pieces sent of all left when it started, and the minutes
+     left from how long the last few pieces took on this connection. */
+  function newProgress(total) {
+    return { total, sent: 0, times: [] };
+  }
+
+  function progressView(progress) {
+    if (!progress) return null;
+    const recent = progress.times.slice(-5);
+    const each = recent.length ? recent.reduce((a, b) => a + b, 0) / recent.length : 0;
+    const left = Math.max(0, progress.total - progress.sent);
+    return { sent: progress.sent, total: progress.total, secondsLeft: each ? Math.round((each * left) / 1000) : null };
+  }
+
+  async function countLeft(clips) {
+    let left = 0;
+    for (const clip of clips) {
+      try { left += (await piecesFor(clip.clipId)).filter((row) => !row.uploaded).length; } catch (_) { /* unknown */ }
+    }
+    return left;
+  }
+
+  async function sendClip(entry, progress, stop) {
     const pieces = await piecesFor(entry.clipId);
     for (const piece of pieces.filter((row) => !row.uploaded)) {
+      if (stop()) return false;
+      const started = Date.now();
       await api(`/recording-clips/${piece.clipId}/chunks/${piece.sequence}`, {
         method: "PUT", body: piece.blob,
         headers: { "Content-Type": piece.blob.type || "application/octet-stream", "X-Chunk-Sha256": piece.sha256 },
       });
       piece.uploaded = true;
       await changePieces((store) => store.put(piece));
+      progress.sent += 1;
+      progress.times.push(Date.now() - started);
+      tell({ kind: "sending", progress: progressView(progress) });
     }
     try {
       await api(`/recording-clips/${entry.clipId}/finish`, {
@@ -152,6 +285,7 @@
     }
     await changePieces((store) => pieces.forEach((piece) => store.delete(piece.key)));
     forgetClip(entry.clipId);
+    return true;
   }
 
   async function handOver(intent) {
@@ -172,7 +306,32 @@
     return { tracked };
   }
 
+  /* The screen stays on while this page sends: a phone that went to sleep mid-send cut
+     the piece in flight (his 10-Dec take stopped at 14:13 exactly that way). */
+  let screenLock = null;
+  async function holdScreen() {
+    if (screenLock || !navigator.wakeLock || document.visibilityState !== "visible") return;
+    try {
+      screenLock = await navigator.wakeLock.request("screen");
+      screenLock.addEventListener("release", () => { screenLock = null; });
+    } catch (_) {
+      screenLock = null;
+    }
+  }
+
+  function letScreenGo() {
+    if (screenLock) screenLock.release().catch(() => {});
+    screenLock = null;
+  }
+
+  // Hidden, with a worker that carries on: this page stops after the piece in flight
+  // and the worker takes over, so the two never send the same take at once.
+  function handedOff() {
+    return document.visibilityState === "hidden" && canCarryOn;
+  }
+
   async function drainNow() {
+    await takeWorkerDone();
     const data = read();
     const now = Date.now();
     for (const [id, clip] of Object.entries(data.clips)) {
@@ -182,14 +341,20 @@
     const clips = Object.values(data.clips).filter((clip) => clip.stopped);
     const sessions = Object.values(data.sessions);
     if (!clips.length && !sessions.length) return;
-    tell({ kind: "sending" });
+    const progress = newProgress(await countLeft(clips));
+    tell({ kind: "sending", progress: progressView(progress) });
+    holdScreen();
     let failed = null;
+    let lost = false;
+    let told = false;
     for (const clip of clips) {
+      if (handedOff()) break;
       try {
-        await sendClip(clip);
+        await sendClip(clip, progress, handedOff);
       } catch (error) {
         if (error.lost) {
           forgetClip(clip.clipId);
+          lost = true;
           tell({ kind: "lost", sessionId: clip.sessionId, error });
         } else {
           failed = error;
@@ -197,24 +362,35 @@
       }
     }
     for (const intent of sessions) {
+      if (handedOff()) break;
       // Its own clips first: a take set is never handed over without a clip still on its way.
       if (Object.values(read().clips).some((clip) => clip.stopped && clip.sessionId === intent.sessionId)) continue;
       try {
         const result = await handOver(intent);
+        told = true;
         tell(result.nothing ? { kind: "nothing", intent } : { kind: "sent", intent, tracked: result.tracked });
       } catch (error) {
         failed = error;
       }
     }
+    letScreenGo();
+    if (handedOff()) {
+      sendInBackground();
+      return;
+    }
     if (failed) {
       tell({ kind: "waiting", error: failed });
       clearTimeout(retryId);
       retryId = setTimeout(drain, RETRY_MS);
+    } else if (!told && !lost && !owed()) {
+      // The video is out and there was no take set to hand over (Stop without Finish):
+      // the line must not go on saying it is saving.
+      tell({ kind: "done" });
     }
   }
 
   function drain() {
-    if (!owed()) return Promise.resolve();
+    if (!owed()) return takeWorkerDone().catch(() => {});
     if (navigator.locks && navigator.locks.request) {
       return navigator.locks.request(KEY, () => drainNow()).catch(() => {});
     }
@@ -262,9 +438,13 @@
       .sort((a, b) => (a.talkId === b.talkId ? a.sequence - b.sequence : a.at - b.at));
     const takes = (await soloStore("takes", "readonly", (s) => s.getAll())).filter((take) => take.done);
     if (!pieces.length && !takes.length) return;
-    paintBar({ kind: "sending" });
+    const progress = newProgress(pieces.length);
+    paintBar({ kind: "sending", progress: progressView(progress) });
+    holdScreen();
     let failed = null;
+    let told = false;
     for (const piece of pieces) {
+      const started = Date.now();
       try {
         await api(`/agent-talks/${encodeURIComponent(piece.talkId)}/chunks/${piece.sequence}`, {
           method: "PUT", body: piece.blob,
@@ -274,6 +454,9 @@
         if (error.status === 409 || error.status === 404) await soloStore("pieces", "readwrite", (s) => s.delete(piece.key));
         else { failed = error; break; }
       }
+      progress.sent += 1;
+      progress.times.push(Date.now() - started);
+      paintBar({ kind: "sending", progress: progressView(progress) });
     }
     if (!failed) {
       const left = await soloStore("pieces", "readonly", (s) => s.getAll());
@@ -285,16 +468,20 @@
             body: JSON.stringify({ ended_at: take.endedAt, duration_ms: take.durationMs, edit: true }),
           });
           await soloStore("takes", "readwrite", (s) => s.delete(take.talkId));
+          told = true;
           paintBar({ kind: "sent", saved });
         } catch (error) {
           failed = error;
         }
       }
     }
+    letScreenGo();
     if (failed) {
       paintBar({ kind: "waiting", error: failed });
       clearTimeout(soloRetryId);
       soloRetryId = setTimeout(soloDrain, RETRY_MS);
+    } else if (!told) {
+      paintBar({ kind: "done" });
     }
   }
 
@@ -311,6 +498,25 @@
   function tell(event) {
     if (listeners.length) listeners.forEach((listen) => listen(event));
     else paintBar(event);
+  }
+
+  // The words for a take on its way, shared with the studio's card. Two parts, each its
+  // own line of text, so a translated workspace translates each one whole.
+  function sendingText(progress) {
+    if (!progress || !progress.total) return "Sending your take from this phone.";
+    const head = `Sending your take from this phone: ${progress.sent} of ${progress.total} pieces sent`;
+    if (progress.secondsLeft === null || progress.secondsLeft === undefined || progress.sent >= progress.total) {
+      return `${head}.`;
+    }
+    if (progress.secondsLeft < 60) return `${head}, under a minute left.`;
+    const minutes = Math.ceil(progress.secondsLeft / 60);
+    return `${head}, about ${minutes} minute${minutes === 1 ? "" : "s"} left.`;
+  }
+
+  function sendingHint() {
+    return canCarryOn
+      ? "You can leave TCE: this phone keeps sending when it can. It is fastest with TCE open."
+      : "Keep TCE open on this phone until it says saved.";
   }
 
   // Workspace pages: one line under the header, in the page's flow so it pushes the
@@ -330,10 +536,21 @@
     bar.style.color = failed ? "#6b1209" : "#10213b";
     bar.hidden = false;
     clearTimeout(paintBar.timer);
-    if (event.kind === "sending") bar.textContent = "Saving your take in the background. You can keep working.";
+    if (event.kind === "sending") {
+      const now = document.createElement("span");
+      now.textContent = sendingText(event.progress);
+      const hint = document.createElement("span");
+      hint.style.fontWeight = "500";
+      hint.textContent = sendingHint();
+      bar.replaceChildren(now, " ", hint);
+    }
     if (event.kind === "waiting") bar.textContent = "Your take has not arrived yet. It is kept on this phone and sent again in a few seconds.";
     if (event.kind === "lost") bar.textContent = "A clip did not arrive and could not be saved. The rest of the take is still sent for editing.";
     if (event.kind === "nothing") bar.textContent = "Nothing was recorded, so there was nothing to send for editing.";
+    if (event.kind === "done") {
+      bar.textContent = "Your video is on the server.";
+      paintBar.timer = setTimeout(() => { bar.hidden = true; }, 12000);
+    }
     if (event.kind === "sent") {
       bar.textContent = "Your take is saved and on its way to editing. ";
       const link = document.createElement("a");
@@ -350,12 +567,20 @@
   }
 
   window.TCEResume = {
-    rememberClip, forgetClip, rememberFinish, owes, drain,
+    rememberClip, forgetClip, rememberFinish, owes, drain, sendingText, sendingHint,
     // The studio paints its own card instead of the bar.
     onStatus(listen) { listeners.push(listen); },
   };
 
   window.addEventListener("online", drain);
+  // Leaving TCE (another app, the screen off, the tab closed) hands what is owed to the
+  // worker; coming back takes it up here again, the faster way.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") sendInBackground();
+    else drain();
+  });
+  window.addEventListener("pagehide", sendInBackground);
+  if (owed()) worker();
   // The studio registers its card before it calls drain itself; every other page starts here.
   if (!document.getElementById("finishStatus")) {
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", drain, { once: true });

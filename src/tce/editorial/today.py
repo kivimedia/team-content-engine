@@ -108,8 +108,14 @@ def _next_action(
 ) -> dict[str, Any]:
     # A topic he has filmed stays in the week, so the week shows what he did, but
     # it is done (28-Sep): never offered for recording again, and never counted
-    # as still needing a script.
-    primary = [row for row in week.get("primary") or [] if not row.get("filmed")]
+    # as still needing a script. 10-Dec: nor one he recorded whose video is still
+    # arriving from his phone ("don't offer me to record a video that was already
+    # recorded, even if it wasn't fully uploaded").
+    primary = [
+        row
+        for row in week.get("primary") or []
+        if not row.get("filmed") and not row.get("on_the_way")
+    ]
     ready = [row for row in primary if row.get("script_state") == "ready"]
 
     if continuing:
