@@ -29,7 +29,7 @@ import httpx
 from sqlalchemy import select
 
 from tce.models.news import NewsFeed
-from tce.news.feeds import is_blocked_host
+from tce.news.feeds import OWNER_BUILDER_FEEDS, is_blocked_host
 
 # (name, url, kind, tier, vendor)
 FEEDS: list[tuple[str, str, str, str, str | None]] = [
@@ -85,7 +85,7 @@ FEEDS: list[tuple[str, str, str, str, str | None]] = [
 ]
 
 
-async def check_all() -> int:
+async def check_all(feeds: list) -> int:
     """Fetch every feed once and say which ones actually answer.
 
     A registry full of dead URLs would make the lane look broken on day one, and
@@ -95,7 +95,7 @@ async def check_all() -> int:
     async with httpx.AsyncClient(
         timeout=20.0, follow_redirects=True, headers={"user-agent": "tce-news/1.0"}
     ) as client:
-        for name, url, kind, tier, _vendor in FEEDS:
+        for name, url, kind, tier, _vendor in feeds:
             try:
                 response = await client.get(url)
                 status = response.status_code
@@ -118,7 +118,7 @@ async def check_all() -> int:
                 continue
             newest = items[0].title[:54] if items else "(no entries)"
             print(f"  ok    [{tier}] {name}: {len(items)} items, {size}b | {newest}")
-    print(f"\n{len(FEEDS) - bad}/{len(FEEDS)} feeds answered and parsed")
+    print(f"\n{len(feeds) - bad}/{len(feeds)} feeds answered and parsed")
     return 1 if bad else 0
 
 
@@ -129,19 +129,22 @@ async def main() -> int:
     parser.add_argument("--workspace", default=os.environ.get("TCE_EDITOR_DEFAULT_WORKSPACE_ID"))
     args = parser.parse_args()
 
-    for name, url, _kind, _tier, _vendor in FEEDS:
+    from tce.editorial.news_rules import owner_policy
+    feeds = FEEDS + (OWNER_BUILDER_FEEDS if owner_policy(args.workspace) else [])
+
+    for name, url, _kind, _tier, _vendor in feeds:
         if is_blocked_host(url):
             print(f"refusing to seed a blocked popularity host: {name} ({url})", file=sys.stderr)
             return 2
 
     if args.check:
-        return await check_all()
+        return await check_all(feeds)
 
     by_tier: dict[str, int] = {}
-    for _n, _u, _k, tier, _v in FEEDS:
+    for _n, _u, _k, tier, _v in feeds:
         by_tier[tier] = by_tier.get(tier, 0) + 1
-    print(f"{len(FEEDS)} feeds: " + ", ".join(f"tier {k} {v}" for k, v in sorted(by_tier.items())))
-    for name, url, kind, tier, vendor in FEEDS:
+    print(f"{len(feeds)} feeds: " + ", ".join(f"tier {k} {v}" for k, v in sorted(by_tier.items())))
+    for name, url, kind, tier, vendor in feeds:
         print(f"  [{tier}] {name}  ({kind})  {vendor or 'discovery only'}")
 
     if args.dry_run:
@@ -158,6 +161,7 @@ async def main() -> int:
     from tce.db.session import async_session
 
     ws = uuid.UUID(args.workspace)
+    owner_urls = {url for _, url, *_ in OWNER_BUILDER_FEEDS}
     created = updated = 0
     async with async_session() as session:
         existing = {
@@ -168,7 +172,7 @@ async def main() -> int:
             .scalars()
             .all()
         }
-        for name, url, kind, tier, vendor in FEEDS:
+        for name, url, kind, tier, vendor in feeds:
             row = existing.get(url)
             if row is None:
                 session.add(
@@ -184,7 +188,7 @@ async def main() -> int:
                     )
                 )
                 created += 1
-            else:
+            elif url not in owner_urls:
                 row.name, row.kind, row.tier, row.vendor = name, kind, tier, vendor
                 updated += 1
         await session.commit()

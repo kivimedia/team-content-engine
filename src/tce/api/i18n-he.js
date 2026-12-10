@@ -106,6 +106,17 @@
     "Swap it for another hook": "להחליף לפתיח אחר",
     "Are you sure you want the number hook on this one? Maybe one of these":
       "בטוח שמתאים כאן פתיח של מספר? אולי אחד מאלה",
+    // T-28433: the visual hook TCE recommends when a video has none.
+    "Recommended visual hook": "פתיח ויזואלי מומלץ",
+    "Or one of these": "או אחד מאלה",
+    "No visual hook on this video": "בלי פתיח ויזואלי בסרטון הזה",
+    "Decide later": "להחליט אחר כך",
+    "See the recommended hook": "לראות את הפתיח המומלץ",
+    "Offer me one": "להציע לי אחד",
+    "Visual hook": "פתיח ויזואלי",
+    "Visual hook, recommended": "פתיח ויזואלי, מומלץ",
+    "See it and others": "לראות אותו ועוד",
+    "No visual hook": "בלי פתיח ויזואלי",
     "Use this hook": "להשתמש בפתיח הזה",
     "Switching": "מחליף",
     "It fits any opening.": "מתאים לכל פתיחה.",
@@ -235,6 +246,14 @@
       "קליפ אחד לא הגיע ולא נשמר. שאר הטייק נשלח לעריכה.",
     "Nothing was recorded, so there was nothing to send for editing.": "לא הוקלט כלום, אז לא היה מה לשלוח לעריכה.",
     "Your take is saved and on its way to editing.": "הטייק נשמר ובדרך לעריכה.",
+    // 10-Dec-2026 (T-28457): the take's progress, and whether TCE has to stay open
+    "Sending your take from this phone.": "שולחים את הטייק מהטלפון.",
+    "Keep TCE open on this phone until it says saved.": "השאירו את TCE פתוח בטלפון עד שכתוב שהטייק נשמר.",
+    "You can leave TCE: this phone keeps sending when it can. It is fastest with TCE open.":
+      "אפשר לצאת מ-TCE: הטלפון ממשיך לשלוח כשהוא יכול. הכי מהיר כש-TCE פתוח.",
+    "Your video is on the server.": "הסרטון שלך נמצא בשרת.",
+    "Recorded. Its video is still on its way from your phone.": "הוקלט. הסרטון עדיין בדרך מהטלפון שלך.",
+    "No answer from the server": "אין תשובה מהשרת",
     "Open the Library": "לפתוח את הספרייה",
     "Being put together for editing": "מחברים לעריכה",
     "Handing the clips to TCE.": "מעבירים את הקליפים ל-TCE.",
@@ -674,6 +693,7 @@
     "The cut would change what you said. It needs your eyes.": "החיתוך היה משנה את מה שאמרת. צריך שתסתכל.",
     "Edited and ready.": "ערוך ומוכן.",
     "Something went wrong. The original recording is safe.": "משהו השתבש. ההקלטה המקורית שמורה.",
+    "Something went wrong, and the original recording is not where TCE keeps it. Nothing more is done to it until it is found.": "משהו השתבש, וההקלטה המקורית לא נמצאת במקום ש-TCE שומר אותה. לא נעשה בה דבר נוסף עד שהיא תימצא.",
     "Archived without an edit. Nothing is done to it until you tap Edit this now.":
       "בארכיון בלי עריכה. שום דבר לא ייעשה איתו עד שתלחץ 'לערוך עכשיו'.",
     "Edit this now": "לערוך עכשיו",
@@ -868,7 +888,14 @@
     "The editor finished without a written reply.": "העורך סיים בלי תשובה כתובה.",
     "The editor's answer has not come back here yet. It will be in the editor's chat in KM BOT.":
       "התשובה של העורך עוד לא הגיעה לכאן. היא תופיע בצ'אט של העורך ב-KM BOT.",
-    "The editor could not answer that.": "העורך לא הצליח לענות על זה."
+    "The editor could not answer that.": "העורך לא הצליח לענות על זה.",
+
+    // 8-Dec-2026 (T-14573): left in English on his rules page and the opening step
+    // (test_matan_every_screen_hebrew listed them; Malki's screens showed them too).
+    "Rules from your notes": "כללים מההערות שלך",
+    "Or write your own opening": "או לכתוב פתיחה משלך",
+    "Use my opening": "להשתמש בפתיחה שלי",
+    "The first line you will say on camera": "המשפט הראשון שאומרים מול המצלמה"
   };
 
   // The weekday letters an Israeli reads in a date ("ביום ה' 8.10"), Sunday first.
@@ -1126,7 +1153,16 @@
     [/^"([^"]*)" is being put together into its video now\. You can leave this page\.$/,
       "מחברים עכשיו את \"$1\" לסרטון. אפשר לצאת מהעמוד."],
     // 23-Nov-2026 (wait-less F11): a typed Book comment KM BOT did not take (book.js)
-    [/^Comment not sent: ([\s\S]*)\. Your draft is saved\.$/, "ההערה לא נשלחה: $1. הטיוטה שלך שמורה."]
+    [/^Comment not sent: ([\s\S]*)\. Your draft is saved\.$/, "ההערה לא נשלחה: $1. הטיוטה שלך שמורה."],
+    // 10-Dec-2026 (T-28457): a take leaving the phone, counted (recording-resume.js)
+    [/^Sending your take from this phone: (\d+) of (\d+) pieces sent\.$/,
+      "שולחים את הטייק מהטלפון: $1 מתוך $2 חלקים נשלחו."],
+    [/^Sending your take from this phone: (\d+) of (\d+) pieces sent, under a minute left\.$/,
+      "שולחים את הטייק מהטלפון: $1 מתוך $2 חלקים נשלחו, נשארה פחות מדקה."],
+    [/^Sending your take from this phone: (\d+) of (\d+) pieces sent, about 1 minute left\.$/,
+      "שולחים את הטייק מהטלפון: $1 מתוך $2 חלקים נשלחו, נשארה בערך דקה."],
+    [/^Sending your take from this phone: (\d+) of (\d+) pieces sent, about (\d+) minutes left\.$/,
+      "שולחים את הטייק מהטלפון: $1 מתוך $2 חלקים נשלחו, נשארו בערך $3 דקות."]
   ];
 
   function translate(text) {

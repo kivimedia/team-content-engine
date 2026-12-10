@@ -2,7 +2,7 @@
 
 TCE's editor (`src/tce/production/media.py`) speaks one contract:
 
-    -> JSON meta {lesson_id, title, filename, video_seconds, language, clip?}
+    -> JSON meta {lesson_id, title, filename, video_seconds, language, clip?, hotwords?}
     -> the whole media file as one binary frame
     <- {"status": "receiving_audio"} / {"status": "transcribing"}
     <- {"status": "complete", "words": [{start, end, word}], "transcript_md": "..."}
@@ -88,7 +88,24 @@ def build_transcript_md(segments: list[dict[str, Any]]) -> str:
     )
 
 
-def transcribe_file(path: Path, language: str | None, clip: bool = False) -> dict[str, Any]:
+# 9-Dec (IH4U, T-14573): Joanne said "Malki" and the French transcript wrote "Maliki".
+# A workspace's own names and brand words come with the request as "hotwords", which
+# faster-whisper puts in front of EVERY 30-second window (initial_prompt reaches only
+# the first). Capped so the prompt stays small next to the 448-token context.
+HINT_MAX_CHARS = 200
+
+
+def hint_words(meta: dict[str, Any]) -> str | None:
+    """The request's names to listen for, or None (the model is then asked as before)."""
+    words = meta.get("hotwords")
+    if not isinstance(words, str):
+        return None
+    return words.strip()[:HINT_MAX_CHARS].strip() or None
+
+
+def transcribe_file(
+    path: Path, language: str | None, clip: bool = False, hotwords: str | None = None,
+) -> dict[str, Any]:
     """A whole recording, or (clip=True) one short stretch heard again on its own.
 
     29-Sep: over a whole 9-minute walk the recogniser drops what it takes for noise -
@@ -102,6 +119,8 @@ def transcribe_file(path: Path, language: str | None, clip: bool = False) -> dic
     options: dict[str, Any] = {"vad_filter": True}
     if clip:
         options = {"vad_filter": False, "condition_on_previous_text": False}
+    if hotwords:
+        options["hotwords"] = hotwords
     segments_iter, info = model().transcribe(
         str(path),
         language=language or DEFAULT_LANGUAGE,
@@ -155,13 +174,14 @@ async def transcribe(ws: WebSocket) -> None:
             filename = str(meta.get("filename") or "audio.wav")
             language = meta.get("language") or None
             clip = bool(meta.get("clip"))
+            hotwords = hint_words(meta)
             await ws.send_text(json.dumps({"status": "receiving_audio", "lesson_id": lesson_id}))
             audio = await ws.receive_bytes()
             with tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / Path(filename).name
                 path.write_bytes(audio)
                 await ws.send_text(json.dumps({"status": "transcribing", "lesson_id": lesson_id}))
-                result = await asyncio.to_thread(transcribe_file, path, language, clip)
+                result = await asyncio.to_thread(transcribe_file, path, language, clip, hotwords)
             await ws.send_text(json.dumps({"status": "complete", "lesson_id": lesson_id, **result}))
             print(
                 f"[done] {lesson_id}: {result['word_count']} words, "

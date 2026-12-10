@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from tce.api.private_access import require_private_workspace
-from tce.editorial import runs
+from tce.editorial import lineup, news_rules, runs
 from tce.editorial.common import open_session
 from tce.llm import queue as llm_queue
 from tce.models.content_run import (
@@ -1313,7 +1313,11 @@ async def tick_due_schedules(
                     }
                 )
                 continue
+            pitch_count = 6
+            if cadence == "weekly" and news_rules.owner_policy(schedule_ws):
+                pitch_count = max(pitch_count, await lineup.videos_per_week(db, schedule_ws))
             request = runs.ContentRunRequest(
+                maximum_candidate_count=pitch_count,
                 idempotency_key=f"schedule:{schedule_id}:{key}",
                 scope_kind="week",
                 window_start=window_start,

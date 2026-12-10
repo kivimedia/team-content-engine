@@ -146,6 +146,31 @@ def test_model_ranks_recommended_first_and_marks_the_current_opening():
     assert all(o["question"] and o["rationale"] for o in model["options"])
 
 
+def test_model_recommends_the_opening_he_picked_himself():
+    # T-27290: he picked opening two by hand on an earlier take; on his next
+    # Record press it is the recommended one and already the current one.
+    data = idea(selected_hook_id="h2")
+    data["hook_options"][1]["chosen_by"] = "owner"
+    model = run_js("hookChooserModel(idea)", idea=data)
+    assert [o["recommended"] for o in model["options"]] == [False, True, False]
+    assert [o["ownPick"] for o in model["options"]] == [False, True, False]
+    assert model["currentId"] == "h2"
+    # With no pick of his, the first one written stays the recommendation.
+    model = run_js("hookChooserModel(idea)", idea=idea(selected_hook_id="h2"))
+    assert [o["recommended"] for o in model["options"]] == [True, False, False]
+
+
+def test_model_marks_the_opening_he_wrote_himself():
+    # T-27344: his own line is on the list as his, and once chosen it is the
+    # recommended and current one on the next Record press.
+    data = idea(selected_hook_id="h3")
+    data["hook_options"][2].update({"written_by": "owner", "chosen_by": "owner"})
+    model = run_js("hookChooserModel(idea)", idea=data)
+    assert [o["own"] for o in model["options"]] == [False, False, True]
+    assert [o["recommended"] for o in model["options"]] == [False, False, True]
+    assert model["currentId"] == "h3"
+
+
 def test_model_falls_back_to_the_first_option_when_nothing_is_selected():
     model = run_js("hookChooserModel(idea)", idea=idea(selected_hook_id=None))
     assert model["currentId"] == "h1"

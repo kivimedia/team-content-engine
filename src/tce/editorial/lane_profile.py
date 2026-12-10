@@ -1546,13 +1546,23 @@ def output_schema_for(base: dict[str, Any], profile: LaneProfile) -> dict[str, A
 
 
 # A behind-the-scenes idea is a seed he fills, so its public text must not narrate
-# an event as his. First person past tense, Hebrew and English.
+# an event as his. First person past tense, Hebrew and English. 8-Dec: a woman's
+# Hebrew ("אני זוכרת") and French ("je me souviens", "un jour, j'ai rencontré").
+# Only openers that narrate: "si j'étais vous" and "une fois que vous avez signé"
+# are advice, not a memory.
+FRENCH_MEMORY = (
+    r"\b(?:je me souviens|je m['’]en souviens|je me rappelle|je m['’]en rappelle|"
+    r"(?:ça|cela|il|elle) m['’]est arrivée?|"
+    r"(?:un jour|une fois),? j['’](?:ai|étais)|"
+    r"(?:la semaine dernière|le mois dernier|l['’]année dernière|l['’]an dernier),? j['’]|"
+    r"j['’]ai (?:vu|rencontré|découvert|aidé|accompagné))(?!\w)"
+)
 _INVENTED_MEMORY = re.compile(
     r"(?:\b(?:I once|I remember|I was performing|last (?:week|month|year) I|"
     r"happened to me|at (?:a|one) (?:wedding|event|show) I)\b|"
-    r"(?<![֐-׿])(?:הופעתי|הייתי|קרה לי|זכור לי|אני זוכר|פעם אחת|"
+    r"(?<![֐-׿])(?:הופעתי|הייתי|קרה לי|זכור לי|אני זוכרת|אני זוכר|פעם אחת|"
     r"באחת ההופעות|בהופעה אחת|בחתונה אחת|באירוע אחד|ראיתי|אמרתי|עשיתי|ניחשתי|"
-    r"גיליתי|פגשתי)(?![֐-׿]))",
+    r"גיליתי|פגשתי)(?![֐-׿])|" + FRENCH_MEMORY + ")",
     re.IGNORECASE,
 )
 
