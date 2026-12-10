@@ -123,6 +123,17 @@
     "Swap it for another hook": "La remplacer par une autre accroche",
     "Are you sure you want the number hook on this one? Maybe one of these":
       "Voulez-vous vraiment l'accroche avec un chiffre ici ? Peut-être plutôt l'une de celles-ci",
+    // T-28433: the visual hook TCE recommends when a video has none.
+    "Recommended visual hook": "Accroche visuelle recommandée",
+    "Or one of these": "Ou l'une de celles-ci",
+    "No visual hook on this video": "Pas d'accroche visuelle sur cette vidéo",
+    "Decide later": "Décider plus tard",
+    "See the recommended hook": "Voir l'accroche recommandée",
+    "Offer me one": "M'en proposer une",
+    "Visual hook": "Accroche visuelle",
+    "Visual hook, recommended": "Accroche visuelle, recommandée",
+    "See it and others": "La voir, et d'autres",
+    "No visual hook": "Pas d'accroche visuelle",
     "Use this hook": "Utiliser cette accroche",
     "Switching": "Changement en cours",
     "It fits any opening.": "Il convient à toutes les accroches.",

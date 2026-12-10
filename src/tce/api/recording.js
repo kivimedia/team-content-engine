@@ -43,6 +43,31 @@ function visualHookModel(payload, apiV1 = "/api/v1") {
   };
 }
 
+/* T-28433 (10-Dec call): "I expect TCE to suggest a hook on every single video that
+   I do ... unless I already said which hook, or if I asked for no hooks." The visual
+   hook TCE recommends for a video that has none, or his "no visual hook" on it.
+   Pure, so it is tested without a browser. */
+function visualHookOfferModel(idea, apiV1 = "/api/v1") {
+  const hooks = Array.isArray(idea?.visual_hooks) ? idea.visual_hooks.filter((hook) => hook && hook.id) : [];
+  if (hooks.length) return { show: false, off: false };
+  if (idea?.no_visual_hook) {
+    return { show: false, off: true, lineText: "No visual hook on this video", lineButton: "Offer me one" };
+  }
+  const offer = idea?.visual_hook_offer;
+  if (!offer || !offer.id || !offer.name) return { show: false, off: false };
+  const scoped = typeof window !== "undefined" && window.TCE_SCOPED;
+  return {
+    show: true,
+    off: false,
+    id: offer.id,
+    name: offer.name,
+    what: offer.what || "",
+    why: offer.why || "",
+    clip: `${apiV1}/hooks/${encodeURIComponent(offer.id)}/${scoped ? "demo?v=pinwheel2" : "preview"}`,
+    others: (Array.isArray(offer.others) ? offer.others : []).filter((item) => item && item.id && item.name).slice(0, 2),
+  };
+}
+
 /* 1-Dec (QC call): the number a number hook shows comes from the script ("we
    recommend the number is X, it's in the script, would you like to change it?"),
    he can type another, and with no number that fits it says so and offers a
@@ -398,6 +423,7 @@ function rebindIdeas(ideas, next) {
   }
 
   function paintVisualHook(idea) {
+    paintHookOffer(idea);
     const box = $("visualHook");
     const tip = $("cameraHookTip");
     state.visualHook = null;
@@ -561,6 +587,144 @@ function rebindIdeas(ideas, next) {
       showNotice(error.message);
     }
   }
+
+  /* T-28433 (10-Dec call): visual hooks are the default. A video with none gets the
+     one TCE recommends on the opening step, before he records, with a sheet for its
+     clip, why and two others. His "no visual hook" shows there too, with the way back.
+     Nothing is added to the studio heading: its height belongs to the script. */
+  function hookOfferAllowed(idea) {
+    return Boolean(idea?.candidate_id) && !(window.TCE_SCOPED && !window.TCE_STUDIO_PILOT);
+  }
+
+  function paintHookOffer(idea) {
+    const model = hookOfferAllowed(idea) ? visualHookOfferModel(idea, apiV1) : { show: false, off: false };
+    state.hookOffer = model.show ? model : null;
+    if (!model.show) closeHookOfferSheet();
+    return model;
+  }
+
+  function paintHookViewOffer(idea) {
+    const box = $("hookViewVisual");
+    const model = paintHookOffer(idea);
+    box.hidden = !model.show && !model.off;
+    if (box.hidden) return;
+    $("hookViewVisualLabel").textContent = model.off ? "Visual hook" : "Visual hook, recommended";
+    $("hookViewVisualName").textContent = model.off ? model.lineText : model.name;
+    $("hookViewVisualWhy").textContent = model.off ? "" : [model.what, model.why].filter(Boolean).join(" ");
+    $("hookViewVisualState").textContent = "";
+    $("hookViewVisualUse").textContent = model.off ? model.lineButton : "Use this hook";
+    $("hookViewVisualMore").hidden = model.off;
+    $("hookViewVisualNone").hidden = model.off;
+    for (const id of ["hookViewVisualUse", "hookViewVisualMore", "hookViewVisualNone"]) $(id).disabled = false;
+  }
+
+  function openHookOfferSheet() {
+    const model = state.hookOffer;
+    if (!model) return;
+    $("hookOfferTitle").textContent = model.name;
+    $("hookOfferWhat").textContent = model.what;
+    $("hookOfferWhy").textContent = model.why;
+    $("hookOfferState").textContent = "";
+    const clip = $("hookOfferClip");
+    if (clip.getAttribute("src") !== model.clip) clip.src = model.clip;
+    clip.play().catch(() => { /* a muted loop; the still frame is enough */ });
+    const list = $("hookOfferList");
+    list.replaceChildren(...model.others.map((item) => {
+      const card = document.createElement("div");
+      card.className = "visual-hook-swap-item";
+      const name = document.createElement("strong");
+      name.textContent = item.name;
+      const why = document.createElement("span");
+      why.textContent = [item.what, item.why].filter(Boolean).join(" ");
+      const use = document.createElement("button");
+      use.type = "button";
+      use.className = "visual-hook-how";
+      use.textContent = "Use this hook";
+      use.addEventListener("click", () => useOfferedHook(item.id, use, $("hookOfferState")));
+      card.append(name, why, use);
+      return card;
+    }));
+    $("hookOfferOthers").hidden = !model.others.length;
+    for (const id of ["hookOfferUse", "hookOfferNone", "hookOfferLater"]) $(id).disabled = false;
+    $("hookOfferSheet").hidden = false;
+    $("hookOfferUse").focus({ preventScroll: true });
+  }
+
+  function closeHookOfferSheet() {
+    $("hookOfferSheet").hidden = true;
+    $("hookOfferClip").pause();
+  }
+
+  // His yes to a recommended hook (or one of the others) is the same pick as the
+  // Hook Studio and the swap menu: the hook goes on this video and the opening is
+  // rewritten for it.
+  async function useOfferedHook(hookId, button, status) {
+    const idea = state.idea;
+    if (!idea || (state.recorder && state.recorder.state !== "inactive")) return;
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = "Switching";
+    status.textContent = "";
+    try {
+      await hooksApi(`/${encodeURIComponent(hookId)}/pick`, { candidate_id: idea.candidate_id });
+      // He has just seen it here: its own coaching sheet does not open over him again.
+      try { localStorage.setItem(visualHookSeenKey(idea.candidate_id, hookId), "1"); } catch { /* private mode */ }
+      closeHookOfferSheet();
+      const onStep = !$("hookView").hidden;
+      if (onStep) {
+        for (const id of ["hookViewVisualUse", "hookViewVisualMore", "hookViewVisualNone"]) $(id).disabled = true;
+        $("hookViewVisualName").textContent = `${state.hookOffer?.id === hookId ? state.hookOffer.name : "Your pick"}: on this video`;
+      }
+      await refreshFittedOpening(idea, hookId, onStep ? $("hookViewVisualState") : status);
+      if (onStep && state.idea === idea) repaintOpenings(idea);
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = label;
+      status.textContent = error.message;
+    }
+  }
+
+  // "No visual hook on this video" (off) or taking that back ("Offer me one").
+  async function setNoVisualHook(off, button, status) {
+    const idea = state.idea;
+    if (!idea) return;
+    button.disabled = true;
+    status.textContent = "";
+    try {
+      await hooksApi(`/no-visual/${encodeURIComponent(idea.candidate_id)}`, { off });
+      if (off) {
+        idea.no_visual_hook = true;
+        idea.visual_hook_offer = null;
+      } else {
+        const data = await api(`/recording-queue?candidate=${encodeURIComponent(idea.candidate_id)}`);
+        const fresh = data.ideas?.find((row) => row.candidate_id === idea.candidate_id);
+        idea.no_visual_hook = false;
+        idea.visual_hook_offer = fresh?.visual_hook_offer || null;
+      }
+      if (state.idea !== idea) return;
+      closeHookOfferSheet();
+      paintHookViewOffer(idea);
+    } catch (error) {
+      button.disabled = false;
+      status.textContent = error.message;
+    }
+  }
+
+  $("hookOfferUse").addEventListener("click", (event) => {
+    if (state.hookOffer) useOfferedHook(state.hookOffer.id, event.currentTarget, $("hookOfferState"));
+  });
+  $("hookOfferNone").addEventListener("click", (event) => setNoVisualHook(true, event.currentTarget, $("hookOfferState")));
+  $("hookOfferLater").addEventListener("click", () => closeHookOfferSheet());
+  $("hookViewVisualUse").addEventListener("click", (event) => {
+    const model = state.idea ? visualHookOfferModel(state.idea, apiV1) : null;
+    if (model?.show) useOfferedHook(model.id, event.currentTarget, $("hookViewVisualState"));
+    else if (model?.off) setNoVisualHook(false, event.currentTarget, $("hookViewVisualState"));
+  });
+  $("hookViewVisualMore").addEventListener("click", () => {
+    paintHookOffer(state.idea);
+    openHookOfferSheet();
+  });
+  $("hookViewVisualNone").addEventListener("click", (event) => setNoVisualHook(true, event.currentTarget, $("hookViewVisualState")));
 
   function formatSeenKey(candidateId, formatId) {
     return `tce-format-seen-${candidateId}-${formatId}`;
@@ -1645,6 +1809,7 @@ function rebindIdeas(ideas, next) {
     window.scrollTo(0, 0);
     $("moreHooksState").textContent = "";
     $("moreHooksButton").disabled = false;
+    paintHookViewOffer(idea);
     renderHookOptions($("hookViewOptions"), model, (hookId) => {
       markHookChosen(idea);
       applyHookChoice(hookId);

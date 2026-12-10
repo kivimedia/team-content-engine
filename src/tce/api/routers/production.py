@@ -2661,6 +2661,7 @@ async def recording_queue(
 
     hook_week = lineup_service.week_start_for(None).date().isoformat()
     owner_view = owner_proofs.allowed(ws, scoped_editor_workspace(editor_key))
+    pickable = {v["candidate_id"] for v in hook_library.week_videos(week)}
     for candidate, packet in rows:
         active = (
             await db.execute(
@@ -2683,6 +2684,16 @@ async def recording_queue(
         hook_number.attach(visual_hooks, packet)
         if owner_view:
             await owner_proofs.attach(ws, visual_hooks)
+        trend_formats = format_library.for_video(ws, hook_week, str(candidate.id), packet.id, packet.script_phrases)
+        # T-28433: with no visual hook on it, TCE recommends one before he records,
+        # unless a trend format opens it or he said no visual hook. Only a video the
+        # hook pick can reach (this week's, not filmed) gets the offer.
+        visual_offer = None
+        if not visual_hooks and str(candidate.id) in pickable:
+            script_text = " ".join([hook_number.opening_text(packet), *map(str, packet.script_phrases or [])])
+            visual_offer = hook_library.recommend(ws, str(candidate.id), script_text, has_format=bool(trend_formats))
+            if visual_offer is not None:
+                visual_offer["preview_url"] = f"hooks/{visual_offer['id']}/preview"
         ideas.append(
             {
                 "candidate_id": str(candidate.id),
@@ -2700,8 +2711,10 @@ async def recording_queue(
                 "active_session_id": str(active.id) if active else None,
                 "active_session_status": active.status if active else None,
                 "visual_hooks": visual_hooks,
+                "visual_hook_offer": visual_offer,
+                "no_visual_hook": hook_library.no_visual(ws, str(candidate.id)),
                 # T-25834: the trend format on this video, step by step for the recording cards
-                "trend_formats": format_library.for_video(ws, hook_week, str(candidate.id), packet.id, packet.script_phrases),
+                "trend_formats": trend_formats,
             }
         )
     # 25-Nov: the studio's "To continue recording" tab. Videos he stopped partway

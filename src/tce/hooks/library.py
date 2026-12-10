@@ -79,8 +79,9 @@ def read_store(ws: uuid.UUID) -> dict[str, Any]:
     # T-25834: the trend formats picked for each week and their looked-up examples
     # T-26074: his yes or no on each trend ("format_wants"); a key missing here is erased on the next save
     # T-28289: "opening_lists" is his ordered openings per video, up to three
+    # T-28433: "no_visual" is the videos he said should have no visual hook
     for key in ("format_weeks", "format_examples", "format_wants", "format_packets", "video_openings",
-                "opening_lists"):
+                "opening_lists", "no_visual"):
         if isinstance(data.get(key), dict):
             out[key] = data[key]
     return out
@@ -239,6 +240,8 @@ async def pick(
         if chosen:
             picks = [p for p in picks if p.get("candidate_id") != chosen]
             bindings[chosen] = hook_id
+            # T-28433: picking a hook for a video undoes an earlier "no visual hook" on it
+            (data.get("no_visual") or {}).pop(str(chosen), None)
         picks.append(entry)
         data["weeks"][week] = picks
         write_store(ws, data)
@@ -527,6 +530,86 @@ async def set_opening_list(
             lists.pop(str(candidate_id), None)
         write_store(ws, data)
         return previous
+
+
+# T-28433 (10-Dec call): "I expect TCE to suggest a hook on every single video that I
+# do, it should offer me a hook and should recommend a hook unless I already said which
+# hook, or if I asked for no hooks. Visual hooks should be the norm, the standard and the
+# default." A video with no visual hook gets one recommended on the recording screen.
+
+
+def no_visual(ws: uuid.UUID, candidate_id: str) -> bool:
+    """True when he said this video should have no visual hook."""
+    return str(candidate_id) in (read_store(ws).get("no_visual") or {})
+
+
+async def set_no_visual(ws: uuid.UUID, candidate_id: str, off: bool) -> None:
+    """Record (or take back) his "no visual hook on this video"."""
+    async with _LOCK:
+        data = read_store(ws)
+        marks = data.setdefault("no_visual", {})
+        if off:
+            marks[str(candidate_id)] = {"at": _now()}
+        else:
+            marks.pop(str(candidate_id), None)
+        write_store(ws, data)
+
+
+def recommend(ws: uuid.UUID, candidate_id: str, text: str, *, has_format: bool = False) -> dict[str, Any] | None:
+    """The visual hook TCE recommends for a video that has none yet, with why, and two
+    others he can take instead. None when the video already has a hook or a trend
+    format, or he said no visual hook on it.
+
+    Order: the first hook on his own ordered list for the video (T-28289); then a hook
+    whose rule fits words in its script; then his favorites; then any hook that fits
+    every opening. Hooks already on another of this week's videos go after the rest,
+    so the week does not open the same way twice. Hooks that need a picture, a marked
+    moment or a viewer comment are never recommended: every offer is one tap."""
+    from tce.hooks import edit_open
+    from tce.hooks.catalog import menu
+
+    cid = str(candidate_id)
+    data = read_store(ws)
+    if has_format or cid in (data.get("no_visual") or {}) or BY_ID.get(edit_open.selected(ws, cid)):
+        return None
+    saved = ((data.get("opening_lists") or {}).get(cid) or {}).get("openings") or []
+    listed = [item.get("id") for item in saved if isinstance(item, dict)]
+    if listed and listed[0] not in BY_ID:
+        return None  # his first choice is a whole-video format: he already said which
+    on_other = {h for c, h in (data.get("video_openings") or {}).items() if h and c != cid}
+    favorites = data.get("favorites") or []
+    candidates = menu(text, limit=len(HOOKS))
+    rank = {item["id"]: i for i, item in enumerate(candidates)}
+    fitted = [item for item in candidates if item["why"] != "It fits any opening."]
+
+    def order(item: dict[str, str]) -> tuple[int, int, int, int]:
+        return (item["id"] in on_other, item not in fitted, item["id"] not in favorites, rank[item["id"]])
+
+    candidates.sort(key=order)
+    first: dict[str, str] | None = None
+    for hook_id in listed:
+        hook = BY_ID.get(hook_id)
+        if hook is not None and not PREREQUISITES.get(hook_id):
+            first = {"id": hook.id, "name": hook.name, "what": hook.what,
+                     "why": "It is first on your own list of openings for this video."}
+            break
+    if first is None:
+        if not candidates:
+            return None
+        first = dict(candidates[0])
+        if first["id"] in favorites and first not in fitted:
+            first["why"] = "One of your favorite hooks, and it fits any opening."
+    hook = BY_ID[first["id"]]
+    others = [dict(item) for item in candidates if item["id"] != first["id"]][:2]
+    return {
+        "id": hook.id,
+        "name": hook.name,
+        "what": hook.what,
+        "record": hook.record,
+        "coach": list(hook.coach) or [hook.record],
+        "why": first["why"],
+        "others": others,
+    }
 
 
 def hooks_for_week(ws: uuid.UUID, week: str) -> dict[str, list[str]]:

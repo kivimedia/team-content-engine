@@ -605,3 +605,14 @@ body.solo-page { min-height: 100dvh; display: grid; grid-template-rows: auto 1fr
 .batch-session .queue-intro, .batch-session #queue, .batch-session #emptyQueue { display: none; }
 #batchList { padding-inline-start: 1.6rem; }
 #batchList li { margin: .5rem 0; overflow-wrap: anywhere; }
+/* T-28433: the visual hook TCE recommends when a video has none */
+.hook-offer-why { font-weight: 700; color: var(--ink); }
+.hook-offer-why:empty { display: none; }
+#hookOfferSheet .format-step-nav { grid-template-columns: 1fr auto; }
+.hook-view-visual { display: grid; gap: 6px; margin-top: 12px; padding: 10px 12px; border: 2px solid var(--lake); border-radius: 12px; }
+.hook-view-visual[hidden] { display: none; }
+.hook-view-visual strong { font-size: 1.1rem; color: var(--ink); }
+.hook-view-visual p { margin: 0; line-height: 1.4; }
+.hook-view-visual p:empty { display: none; }
+.hook-view-visual-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.hook-view-visual-actions [hidden] { display: none; }

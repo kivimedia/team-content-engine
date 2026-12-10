@@ -17,6 +17,8 @@ GET    /hooks/trending?again=1     the trending video studio: this week's most w
 POST   /hooks/trending/{id}/consider  put one on the list of new hooks to prove
 GET    /hooks/for/{candidate_id}   the hooks picked onto that video this week, with what
                                    to do on camera (the recording screen, T-25711)
+POST   /hooks/no-visual/{candidate_id}  {"off": true|false} no visual hook on that video, or
+                                   take that back; TCE stops recommending one (T-28433)
 GET    /hooks/openings/{candidate_id}  his ordered openings for that video, up to three (T-28289)
 PUT    /hooks/openings/{candidate_id}  {"openings": [id or name or {"id", "note"}], "by", "expect"}
 
@@ -466,6 +468,24 @@ async def put_opening_list(
     out = library.opening_list(ws, candidate_id)
     return {**out, "title": video.get("title") or "", "filmed": bool(video.get("filmed")),
             "previous": previous}
+
+
+class NoVisualRequest(BaseModel):
+    off: bool = True
+
+
+@router.post("/no-visual/{candidate_id}")
+async def set_no_visual(
+    candidate_id: str, body: NoVisualRequest, ws: uuid.UUID = Depends(require_owner),
+    sm: Any = Depends(get_editorial_sessionmaker),
+) -> dict[str, Any]:
+    """T-28433: "unless I asked for no hooks". His no for one video of this week; the
+    recording screen then offers no visual hook on it until he takes it back."""
+    lineup = await _lineup(sm, ws)
+    if candidate_id not in {v.get("candidate_id") for v in library.week_videos(lineup)}:
+        raise HTTPException(status_code=400, detail="That video is not on this week's list to record.")
+    await library.set_no_visual(ws, candidate_id, body.off)
+    return {"candidate_id": candidate_id, "no_visual_hook": library.no_visual(ws, candidate_id)}
 
 
 @router.get("/for/{candidate_id}")

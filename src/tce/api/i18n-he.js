@@ -106,6 +106,17 @@
     "Swap it for another hook": "להחליף לפתיח אחר",
     "Are you sure you want the number hook on this one? Maybe one of these":
       "בטוח שמתאים כאן פתיח של מספר? אולי אחד מאלה",
+    // T-28433: the visual hook TCE recommends when a video has none.
+    "Recommended visual hook": "פתיח ויזואלי מומלץ",
+    "Or one of these": "או אחד מאלה",
+    "No visual hook on this video": "בלי פתיח ויזואלי בסרטון הזה",
+    "Decide later": "להחליט אחר כך",
+    "See the recommended hook": "לראות את הפתיח המומלץ",
+    "Offer me one": "להציע לי אחד",
+    "Visual hook": "פתיח ויזואלי",
+    "Visual hook, recommended": "פתיח ויזואלי, מומלץ",
+    "See it and others": "לראות אותו ועוד",
+    "No visual hook": "בלי פתיח ויזואלי",
     "Use this hook": "להשתמש בפתיח הזה",
     "Switching": "מחליף",
     "It fits any opening.": "מתאים לכל פתיחה.",
