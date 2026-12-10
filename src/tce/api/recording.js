@@ -2362,9 +2362,9 @@ function rebindIdeas(ideas, next) {
       // and sent at ~3.4, so a take took three and a half times its length to leave the
       // phone. Asked 4 Mbps, the same overshoot gives about 5.5 (read it off his next
       // take's piece sizes): still a clean 1080x1920 phone video, and half the wait to send.
-      const recorder = new MediaRecorder(stream, { mimeType: supportedMime, videoBitsPerSecond: 4000000, audioBitsPerSecond: 128000 });
-      state.recorder = recorder;
+      state.recorder = new MediaRecorder(stream, { mimeType: supportedMime, videoBitsPerSecond: 4000000, audioBitsPerSecond: 128000 });
       state.rateStart = rateSnapshot();
+      const recorder = state.recorder;
       recorder.ondataavailable = (event) => {
         if (!event.data?.size) return;
         const sequence = next++;
