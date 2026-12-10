@@ -5,8 +5,6 @@ and routers on a throwaway SQLite file, headless Chromium at 390x844. Synthetic 
 
 from __future__ import annotations
 
-import asyncio
-
 import pytest
 
 from tce.api.routers import hooks as hooks_router
