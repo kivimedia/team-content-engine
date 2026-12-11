@@ -123,14 +123,31 @@ async function sendClip(entry, deadline) {
     piece.uploaded = true;
     await piecesStore("readwrite", function (store) { store.put(piece); });
   }
-  await api("/recording-clips/" + entry.clipId + "/finish", jsonPost({
-    active_duration_s: entry.activeSeconds || 0, take_markers: entry.takeMarkers || [],
-  }));
+  var closed;
+  try {
+    closed = await api("/recording-clips/" + entry.clipId + "/finish", jsonPost({
+      active_duration_s: entry.activeSeconds || 0, take_markers: entry.takeMarkers || [],
+    }));
+  } catch (error) {
+    // A clip left mid-recording (recording-resume.js, LEFT_MS) that the server refuses for
+    // good: every piece went before the finish, so the phone's copy is let go.
+    if (entry.left && (error.status === 422 || error.status === 404)) {
+      await piecesStore("readwrite", function (store) {
+        pieces.forEach(function (row) { store.delete(row.key); });
+      }).catch(function () {});
+    }
+    throw error;
+  }
   await piecesStore("readwrite", function (store) {
     pieces.forEach(function (row) { store.delete(row.key); });
   });
-  return true;
+  return (closed && closed.clip) || true;
 }
+
+// recording-resume.js: a take left mid-recording goes for editing only while its take set
+// is open and it is longer than a false start.
+var OPEN_TAKE_SET = ["draft", "recording", "finalizing"];
+var FALSE_START_S = 20;
 
 // One wake-up's worth of sending. Says why it stopped: "done", "time", "refused", "error".
 async function sendOwed(deadline) {
@@ -149,7 +166,13 @@ async function sendOwed(deadline) {
   var handed = 0;
   for (var i = 0; i < clips.length; i += 1) {
     try {
-      if (!(await sendClip(clips[i], deadline))) return { why: "time", handed: handed };
+      var sent = await sendClip(clips[i], deadline);
+      if (!sent) return { why: "time", handed: handed };
+      // A left clip with no note of its take set: the server's answer names it.
+      if (clips[i].left && !clips[i].sessionId && sent.session_id && !pending.sessions[sent.session_id]) {
+        pending.sessions[sent.session_id] = { sessionId: sent.session_id, left: true, at: Date.now() };
+        sessions.push(pending.sessions[sent.session_id]);
+      }
     } catch (error) {
       if (error.status === 401 || error.status === 403) return { why: "refused", handed: handed };
       // Refused for good (the page shows "did not arrive" for the same answer): the
@@ -169,7 +192,10 @@ async function sendOwed(deadline) {
       var session = (await api("/recording-sessions/" + intent.sessionId)).session || {};
       var ready = (session.clips || []).filter(function (clip) { return clip.status === "ready"; })
         .sort(function (a, b) { return a.position - b.position; });
-      if (ready.length) {
+      var seconds = ready.reduce(function (sum, clip) { return sum + Number(clip.duration_s || 0); }, 0);
+      var leftAside = intent.left
+        && (OPEN_TAKE_SET.indexOf(session.status) < 0 || seconds < FALSE_START_S);
+      if (ready.length && !leftAside) {
         await api("/recording-sessions/" + intent.sessionId + "/finish",
           jsonPost({ selected_clip_ids: ready.map(function (clip) { return clip.id; }) }));
         handed += 1;

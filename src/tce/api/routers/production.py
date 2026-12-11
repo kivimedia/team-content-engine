@@ -2641,14 +2641,15 @@ async def recording_queue(
         for r in week.get("primary") or []
         if r.get("script_state") == "ready"
         and r.get("packet_id")
-        and (not r.get("filmed") or r["candidate_id"] == named)
+        # 11-Dec (T-28457): one recorded whose video is still coming from his phone is
+        # left out like a filmed one. Listed last it still read as "record this again".
+        and (not (r.get("filmed") or r.get("on_the_way")) or r["candidate_id"] == named)
     ]
     if candidate is not None and candidate not in {cid for cid, _ in wanted}:
         packet = await lineup_service.ready_script(db, ws, candidate)
         if packet is not None:
             wanted.append((candidate, packet.id))
-    # 10-Dec-2026: one he recorded whose video is still arriving from his phone stays
-    # here (he may want it again), but last and marked, never first in line.
+    # Only when he names it: marked, and last.
     arriving = await lineup_service.on_the_way_candidate_ids(db, ws, [cid for cid, _ in wanted])
     wanted.sort(key=lambda pair: pair[0] in arriving)
     rows = []

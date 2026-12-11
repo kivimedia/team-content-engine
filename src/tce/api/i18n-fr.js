@@ -280,6 +280,9 @@
     "Your video is on the server.": "Votre vidéo est sur le serveur.",
     "Recorded. Its video is still on its way from your phone.":
       "Filmée. Sa vidéo est encore en route depuis votre téléphone.",
+    "Recorded": "Filmée",
+    "Its video is still on its way from your phone. Opening TCE on that phone sends it.":
+      "Sa vidéo est encore en route depuis votre téléphone. Ouvrir TCE sur ce téléphone l'envoie.",
     "No answer from the server": "Pas de réponse du serveur",
     "Open the Library": "Ouvrir la Bibliothèque",
     "Being put together for editing": "Assemblage pour le montage",

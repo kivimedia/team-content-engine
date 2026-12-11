@@ -253,6 +253,9 @@
       "אפשר לצאת מ-TCE: הטלפון ממשיך לשלוח כשהוא יכול. הכי מהיר כש-TCE פתוח.",
     "Your video is on the server.": "הסרטון שלך נמצא בשרת.",
     "Recorded. Its video is still on its way from your phone.": "הוקלט. הסרטון עדיין בדרך מהטלפון שלך.",
+    "Recorded": "הוקלט",
+    "Its video is still on its way from your phone. Opening TCE on that phone sends it.":
+      "הסרטון עדיין בדרך מהטלפון שלך. פתיחת TCE בטלפון הזה שולחת אותו.",
     "No answer from the server": "אין תשובה מהשרת",
     "Open the Library": "לפתוח את הספרייה",
     "Being put together for editing": "מחברים לעריכה",

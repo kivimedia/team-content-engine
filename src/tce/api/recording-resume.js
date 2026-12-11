@@ -54,6 +54,15 @@
   // and what the worker finished while no TCE page was open.
   const OWED_DB = "tce-recording-owed";
   const SYNC_TAG = "tce-upload";
+  /* 11-Dec (T-28457): his 9-Dec video 3 never left the phone. The page closed while it
+     was recording, so Stop was never pressed, and this script only sends a clip whose
+     Stop was pressed (one still recording is not its to close). Its pieces sat in the
+     phone for two days while TCE offered him the idea to record again. A clip whose
+     pieces are on the phone and that started more than LEFT_MS ago cannot still be
+     recording: it is sent, closed and, unless it is a false start, handed for editing. */
+  const LEFT_MS = 6 * 3600 * 1000;
+  const FALSE_START_S = 20;
+  const OPEN_TAKE_SET = ["draft", "recording", "finalizing"];
 
   const listeners = [];
   let retryId = null;
@@ -208,6 +217,41 @@
     });
   }
 
+  // Every clip with pieces still on this phone (keys are "<clip>:<sequence>": no video is read).
+  async function clipsOnPhone() {
+    if (!window.indexedDB) return [];
+    if (indexedDB.databases) {
+      const names = (await indexedDB.databases()).map((db) => db.name);
+      if (!names.includes("tce-recording-v1")) return [];
+    }
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const request = db.transaction("chunks").objectStore("chunks").getAllKeys();
+      request.onsuccess = () => { db.close(); resolve([...new Set(request.result.map((key) => String(key).split(":")[0]))]); };
+      request.onerror = () => { db.close(); reject(request.error); };
+    });
+  }
+
+  // A clip left mid-recording becomes owed like one whose Stop was pressed (see LEFT_MS).
+  async function adoptLeftTakes() {
+    const ids = await clipsOnPhone();
+    if (!ids.length) return;
+    const data = read();
+    const now = Date.now();
+    let changed = false;
+    for (const id of ids) {
+      const entry = data.clips[id];
+      if (entry && entry.stopped) continue;
+      if (entry && now - (entry.at || 0) < LEFT_MS) continue;
+      data.clips[id] = { ...(entry || {}), clipId: id, stopped: true, left: true, activeSeconds: (entry && entry.activeSeconds) || 0, at: now };
+      if (entry && entry.sessionId && !data.sessions[entry.sessionId]) {
+        data.sessions[entry.sessionId] = { sessionId: entry.sessionId, left: true, at: now };
+      }
+      changed = true;
+    }
+    if (changed) write(data);
+  }
+
   /* ---------------------------------------------------------------- sending */
 
   async function api(path, options = {}) {
@@ -272,19 +316,33 @@
       progress.times.push(Date.now() - started);
       tell({ kind: "sending", progress: progressView(progress) });
     }
+    let closed;
     try {
-      await api(`/recording-clips/${entry.clipId}/finish`, {
+      closed = await api(`/recording-clips/${entry.clipId}/finish`, {
         method: "POST",
         body: JSON.stringify({ active_duration_s: entry.activeSeconds || 0, take_markers: entry.takeMarkers || [] }),
       });
     } catch (error) {
       // The server refused the clip and the phone holds nothing more of it: no retry
       // can bring it back, so it is said plainly rather than tried for ever.
-      if (error.status === 422 || error.status === 404) error.lost = true;
+      if (error.status === 422 || error.status === 404) {
+        error.lost = true;
+        // A clip left mid-recording was never his to wait for: every piece is on the
+        // server by now (they go before the finish), so the phone's copy is let go quietly.
+        if (entry.left) {
+          error.quiet = true;
+          await changePieces((store) => pieces.forEach((piece) => store.delete(piece.key))).catch(() => {});
+        }
+      }
       throw error;
     }
     await changePieces((store) => pieces.forEach((piece) => store.delete(piece.key)));
     forgetClip(entry.clipId);
+    // A clip with no note left on the phone: its take set is learned from the server's answer.
+    const sessionId = closed && closed.clip && closed.clip.session_id;
+    if (entry.left && !entry.sessionId && sessionId && !read().sessions[sessionId]) {
+      rememberFinish({ sessionId, left: true });
+    }
     return true;
   }
 
@@ -293,7 +351,11 @@
     const ready = (session.clips || []).filter((clip) => clip.status === "ready").sort((a, b) => a.position - b.position);
     const data = read();
     delete data.sessions[intent.sessionId];
-    if (!ready.length) {
+    // A take left mid-recording goes for editing only if its take set is still open and it
+    // is longer than a false start; Finish was never pressed, so nothing else is assumed.
+    const seconds = ready.reduce((sum, clip) => sum + Number(clip.duration_s || 0), 0);
+    const leftAside = intent.left && (!OPEN_TAKE_SET.includes(session.status) || seconds < FALSE_START_S);
+    if (!ready.length || leftAside) {
       write(data);
       return { nothing: true };
     }
@@ -354,8 +416,10 @@
       } catch (error) {
         if (error.lost) {
           forgetClip(clip.clipId);
-          lost = true;
-          tell({ kind: "lost", sessionId: clip.sessionId, error });
+          if (!error.quiet) {
+            lost = true;
+            tell({ kind: "lost", sessionId: clip.sessionId, error });
+          }
         } else {
           failed = error;
         }
@@ -367,6 +431,7 @@
       if (Object.values(read().clips).some((clip) => clip.stopped && clip.sessionId === intent.sessionId)) continue;
       try {
         const result = await handOver(intent);
+        if (result.nothing && intent.left) continue;
         told = true;
         tell(result.nothing ? { kind: "nothing", intent } : { kind: "sent", intent, tracked: result.tracked });
       } catch (error) {
@@ -389,7 +454,8 @@
     }
   }
 
-  function drain() {
+  async function drain() {
+    try { await adoptLeftTakes(); } catch (_) { /* no pieces store on this phone */ }
     if (!owed()) return takeWorkerDone().catch(() => {});
     if (navigator.locks && navigator.locks.request) {
       return navigator.locks.request(KEY, () => drainNow()).catch(() => {});

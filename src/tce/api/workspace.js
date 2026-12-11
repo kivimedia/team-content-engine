@@ -967,7 +967,7 @@
   // only what is still to film, and the filmed ones are named apart.
   function weekStatus(data) {
     var primary = data.primary || [];
-    var filmed = primary.filter(function (i) { return i.filmed; }).length;
+    var filmed = primary.filter(function (i) { return i.filmed || i.on_the_way; }).length;
     return data.ready_count + " of " + (primary.length - filmed) + " scripts ready"
            + (filmed ? ", " + filmed + " filmed" : "");
   }
@@ -1032,7 +1032,10 @@
      it yet. 28-Sep: a filmed topic stays in its week, and must never say
      "Start recording" again. */
   function toFilmNow(item) {
-    return item.script_state === "ready" && !item.filmed;
+    // 11-Dec (T-28457): nor one recorded whose video is still coming from his phone. The
+    // server marked it on_the_way from 10-Dec, but this page never read it: the card said
+    // "Record this one" for a walk he had recorded two days before.
+    return item.script_state === "ready" && !item.filmed && !item.on_the_way;
   }
 
   function weekCard(item, index, controls, total, isReserve) {
@@ -1051,6 +1054,9 @@
     var coming = !!(request && request.pending);
     if (item.filmed) {
       html += '<span class="tag is-ready">Filmed</span>';
+    } else if (item.on_the_way) {
+      html += '<span class="tag is-ready">Recorded</span>';
+      html += '<p class="section-hint">Its video is still on its way from your phone. Opening TCE on that phone sends it.</p>';
     } else if (request && !item.packet_id) {
       html += '<span class="tag">' + esc(request.label) + "</span>";
       html += '<p class="section-hint">' + esc(request.sentence) + "</p>";
@@ -1080,7 +1086,7 @@
     if (isReserve) {
       main = '<button class="btn" type="button" data-slot="primary" data-id="' + id + '">Record it this week</button>';
       more.push(openRoom, openScript);
-    } else if (item.filmed) {
+    } else if (item.filmed || item.on_the_way) {
       // Done: the script is still his to read, but nothing asks him to film it.
       main = openScript ? openScript.replace("btn quiet", "btn") : openRoom.replace("btn quiet", "btn");
       if (openScript) more.push(openRoom);
