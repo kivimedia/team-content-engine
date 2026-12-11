@@ -401,8 +401,7 @@
     }
     write(data);
     const clips = Object.values(data.clips).filter((clip) => clip.stopped);
-    const sessions = Object.values(data.sessions);
-    if (!clips.length && !sessions.length) return;
+    if (!clips.length && !Object.keys(data.sessions).length) return;
     const progress = newProgress(await countLeft(clips));
     tell({ kind: "sending", progress: progressView(progress) });
     holdScreen();
@@ -425,7 +424,8 @@
         }
       }
     }
-    for (const intent of sessions) {
+    // Read after the clips: a left clip's take set is only known once the server answered.
+    for (const intent of Object.values(read().sessions)) {
       if (handedOff()) break;
       // Its own clips first: a take set is never handed over without a clip still on its way.
       if (Object.values(read().clips).some((clip) => clip.stopped && clip.sessionId === intent.sessionId)) continue;
