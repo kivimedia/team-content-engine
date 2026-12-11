@@ -425,16 +425,25 @@ def test_today_never_offers_to_record_a_take_still_coming_from_his_phone(studio,
             status=200, content_type="application/json", body=json.dumps(payload)))
         page = context.new_page()
         page.goto(f"{studio['base']}/today")
+        # His Today: "Record a video" on top, the week's cards folded under Production details.
+        page.wait_for_function(
+            "() => !(document.getElementById('creatorScript')?.querySelector('.working, [aria-busy]'))"
+            " && (document.getElementById('creatorScript')?.textContent || '').trim().length > 0"
+            " && !/Finding your next script/.test(document.getElementById('creatorScript').textContent)",
+            timeout=20000,
+        )
+        page.click("#productionDetails > summary")
         page.wait_for_function("() => document.querySelectorAll('.week-card').length > 0", timeout=20000)
         offers = page.evaluate(
             "(id) => [...document.querySelectorAll('a[href*=\"/record?candidate=\"]')]"
             ".filter((a) => a.href.includes(id)).map((a) => a.textContent.trim())",
             studio["candidate_id"],
         )
+        top = page.locator("#creatorScript").inner_text()
         card = page.locator(".week-card").first.inner_text()
         context.close()
         browser.close()
-    assert offers == [], f"Today still offers to record it again: {offers}"
+    assert offers == [], f"Today still offers to record it again: {offers} (top of Today: {top!r})"
     assert "Recorded" in card and "on its way from your phone" in card, card
 
 
