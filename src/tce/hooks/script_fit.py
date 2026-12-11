@@ -22,7 +22,7 @@ from sqlalchemy import select
 from tce.editorial.common import open_session
 from tce.editorial.packets import PacketValidationError, choose_hook_with_script, more_hook_options
 from tce.hooks import hook_number, library, number_sources
-from tce.hooks.catalog import BY_ID
+from tce.hooks.catalog import BY_ID, words_problem
 from tce.models.editorial import RecordingPacket
 
 logger = structlog.get_logger()
@@ -142,6 +142,9 @@ async def fit_script(
         )
     opening = fresh[-1]
     if number and (problem := number.problem(str(opening.get("text") or ""))):
+        return await say("kept", problem)
+    # T-28622: only words he reads out, and a real before and after for Split screen.
+    if problem := words_problem(hook, str(opening.get("text") or "")):
         return await say("kept", problem)
     if not still_selected():
         return {

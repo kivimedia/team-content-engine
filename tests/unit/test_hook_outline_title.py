@@ -28,7 +28,7 @@ def test_outline_title_has_its_preview_and_coach_lines():
     hook = catalog.BY_ID["outline-behind-title"]
     assert hook.preview.is_file() and hook.preview.stat().st_size > 50_000
     assert len(hook.coach) == 3
-    assert "tucks behind your hand" in hook.coach[1]
+    assert "under your chin" in hook.coach[1] and "hand" not in hook.coach[1].replace("Hands low", "")  # T-28622: no gesture
     assert "under your chin" in hook.what and "above your head" not in hook.record
     assert hook.script_need and "two-word title" in hook.script_need
     for text in (hook.name, hook.what, hook.record, hook.script_need, *hook.coach):

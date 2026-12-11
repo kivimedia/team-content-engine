@@ -37,6 +37,7 @@ from tce.editorial.spoken_hooks import CRITIC_RULE as SPOKEN_HOOKS_CRITIC_RULE
 from tce.editorial.spoken_hooks import prompt_rule as spoken_hooks_rule
 from tce.editorial.voice import HOOK_RULE, first_banned
 from tce.llm import LLMRequest, LLMUnavailable
+from tce.hooks import catalog as _hook_catalog
 from tce.hooks import hook_number, number_sources
 from tce.models.editorial import EvidenceSource, RecordingPacket, TopicCandidate
 from tce.models.llm_job import LLMJob
@@ -1296,6 +1297,9 @@ def build_more_hooks_prompt(
                 indent=1,
             )
             + f'\nStart each rationale with "Fits {visual_hook.name}: " and say what in the line the edit uses.'
+            # T-28622: the words, never a gesture for him to work out.
+            + "\n" + _hook_catalog.SPOKEN_ONLY
+            + ("\n" + _hook_catalog.SPLIT_EXAMPLE if getattr(visual_hook, "id", "") == "split-screen" else "")
         )
     return "\n\n".join(
         [
