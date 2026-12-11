@@ -112,6 +112,7 @@ STATE_SENTENCES = {
     "planned": "The cut is planned and waiting to be rendered.",
     "needs_review": "The cut would change what you said. It needs your eyes.",
     "edited": "Edited and ready.",
+    # A failed video's card says failed_sentence(): checked, with the reason.
     "failed": "Something went wrong. The original recording is safe.",
 }
 
@@ -180,11 +181,48 @@ def never_edited_archive(upload: RecordingUpload) -> bool:
     return upload.archived_at is not None and _idle_and_never_edited(upload)
 
 
+def original_on_disk(upload: RecordingUpload) -> bool:
+    """Whether the recording he made is where TCE keeps it. Checked, never assumed."""
+    return bool(upload.storage_path) and Path(upload.storage_path).is_file()
+
+
+FAILED_SAFE = "Something went wrong. The original recording is safe."
+FAILED_MISSING = (
+    "Something went wrong, and the original recording is not where TCE keeps it. "
+    "Nothing more is done to it until it is found."
+)
+
+
+def failed_sentence(upload: RecordingUpload) -> str:
+    """9-Dec ("Talk with Jack, 24 Nov"): a failed video said "The original recording is
+    safe" without looking, and hid the reason it stopped. Now the reason is on the card,
+    and "safe" is said only when the original is on the disk."""
+    reason = (upload.status_detail or "").strip()
+    head = FAILED_SAFE if original_on_disk(upload) else FAILED_MISSING
+    if not reason:
+        return head
+    # The reason the step wrote ends with its own "The recording is safe." when it had a
+    # file; drop that claim so the sentence above, which checked, is the only one.
+    for claim in (" The recording is safe.", " The original upload is kept."):
+        reason = reason.replace(claim, "")
+    return f"{head} What happened: {reason.strip()}"[:600]
+
+
 def offers_edit_now(upload: RecordingUpload) -> bool:
     """Archived without an edit, or (4-Oct review) a talk he brought back from Archived
     without one: Bring it back used to leave a card in Still to do that nothing would
     ever edit, with no button that does."""
     if never_edited_archive(upload):
+        return True
+    # 9-Dec: a first edit that failed left the card with no way to try again. With the
+    # original on the disk, one tap starts the edit afresh (the auto-edit route).
+    if (
+        upload.archived_at is None
+        and upload.status == "failed"
+        and not upload.edited_path
+        and AUTO_EDIT_MARK not in (upload.job_ids or [])
+        and original_on_disk(upload)
+    ):
         return True
     return (
         upload.archived_at is None
@@ -743,6 +781,8 @@ async def list_library(
                     # 4-Oct: archived without an edit says so, and what brings it back.
                     else ARCHIVED_UNEDITED
                     if never_edited_archive(upload) and upload.status == "uploaded"
+                    else failed_sentence(upload)
+                    if upload.status == "failed"
                     else qc_hold(upload) or STATE_SENTENCES.get(upload.status, upload.status_detail or "")
                 ),
                 # What her check found on this render: "Checked by Jennifer" and its numbers.
