@@ -96,3 +96,26 @@ async def test_apply_keeps_the_videos_own_edit_when_it_is_still_there(wired, tmp
     async with wired["sm"]() as s:
         row = await prod._load(s, uid, ws)
     assert row.status == "edited" and row.edited_path == str(own) and row.render_ref == "r1"
+
+
+async def test_apply_puts_back_a_found_edit_when_the_original_and_the_talk_are_gone(wired, tmp_path, monkeypatch):
+    """The Jack case (10-Dec): talk.mp4 gone, the talk's folder empty. A copy of the edit
+    put back where it belongs still brings the video back as edited."""
+    monkeypatch.setattr(fr, "async_session", wired["sm"])
+    monkeypatch.setattr(settings, "evidence_upload_dir", str(tmp_path))
+    ws, uid = await seed(wired["sm"], tmp_path / "gone.mp4", spoken("Hello there. Few clicks came in."))
+    talk_id = uuid.uuid4()
+    folder = agent_talks.talk_folder(tmp_path, ws, talk_id)
+    folder.mkdir(parents=True)  # exists, empty: no joined file, no pieces
+    found = folder / "talk-edited.mp4"
+    found.write_bytes(b"the edit, found on another drive")
+    async with wired["sm"]() as s:
+        s.add(AgentTalk(id=talk_id, workspace_id=ws, agent="jack", call_id="c", started_at=datetime(2026, 11, 24, 15),
+                        mime_type="video/mp4", file_extension="mp4", status="finished", join_meta={}, upload_id=uid))
+        row = await prod._load(s, uid, ws)
+        row.status, row.edited_path = "failed", str(folder / "talk-edited.mp4.old")
+        await s.commit()
+    await fr.apply(uid)
+    async with wired["sm"]() as s:
+        row = await prod._load(s, uid, ws)
+    assert row.status == "edited" and row.edited_path == str(found)
