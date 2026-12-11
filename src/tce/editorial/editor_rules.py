@@ -176,4 +176,12 @@ async def list_rules(db: AsyncSession, ws: uuid.UUID) -> dict[str, Any]:
                 "in_use": str(r.id) in applied_now,
             }
         )
-    return {"rules": items, "total": len(items), "in_use": len(applied_now)}
+    # 8-Dec (T-28115): the reels he chose for her to edit like, shown above the rules.
+    from tce.production.creatorz import style_examples
+
+    return {
+        "rules": items,
+        "total": len(items),
+        "in_use": len(applied_now),
+        "style_examples": style_examples.for_page(ws),
+    }
