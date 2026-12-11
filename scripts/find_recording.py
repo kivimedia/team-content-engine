@@ -17,6 +17,11 @@ deletes a file:
   * only the pieces are left: they are copied aside first (pieces.backup-<time>), then
     joined the way a finish joins them, and the video is pointed at the result.
 It does not start an edit: tap Edit this now on the card.
+
+12-Dec: when an edit was already made, --apply puts the EDITED video back too: the
+video's own edited file if it is still on the disk, otherwise the newest
+"<name>-edited.mp4" left beside the original (or in the talk's folder). The card then
+shows it as edited, with Watch the edit, and nothing has to be edited again.
 """
 
 from __future__ import annotations
@@ -62,6 +67,30 @@ def _folder_report(folder: Path) -> list[str]:
     return lines
 
 
+def edits_beside(*paths: str | Path | None) -> list[Path]:
+    """Every finished edit left beside these files, newest first. A render in progress
+    is written to a hidden ".<name>-edited.rendering" file, so it never matches."""
+    seen: dict[Path, None] = {}
+    for p in paths:
+        if not p:
+            continue
+        folder = Path(p) if Path(p).is_dir() else Path(p).parent
+        if not folder.is_dir():
+            continue
+        for f in folder.glob("*-edited.mp4"):
+            if f.is_file() and f.stat().st_size and not f.name.startswith("."):
+                seen[f] = None
+    return sorted(seen, key=lambda f: f.stat().st_mtime, reverse=True)
+
+
+def edit_to_put_back(u: RecordingUpload, talk_folder: Path | None = None) -> Path | None:
+    """The edited video to show again: its own, if still there; else the newest one left."""
+    if u.edited_path and Path(u.edited_path).is_file() and Path(u.edited_path).stat().st_size:
+        return Path(u.edited_path)
+    found = edits_beside(u.storage_path, u.edited_path, talk_folder)
+    return found[0] if found else None
+
+
 async def _talks_for(s, upload_ids: list[uuid.UUID], agent: str | None, day: str | None) -> list[AgentTalk]:
     conds = [AgentTalk.upload_id.in_(upload_ids)] if upload_ids else []
     if agent:
@@ -102,6 +131,8 @@ async def report(title: str | None, agent: str | None, day: str | None) -> None:
             print(f"  reason:    {u.status_detail}")
             print(f"  original:  {_file(u.storage_path)}")
             print(f"  edit:      {_file(u.edited_path)}")
+            for f in edits_beside(u.storage_path, u.edited_path):
+                print(f"  edit left: {_file(str(f))}")
             print(f"  job_ids:   {u.job_ids}")
         print(f"\n== {len(talks)} agent talk(s)")
         for talk in talks:
@@ -119,19 +150,22 @@ async def apply(upload_id: uuid.UUID) -> None:
             raise SystemExit(f"No video {upload_id}")
         if AUTO_MARK in (u.job_ids or []) or u.status in ("transcribing", "proofreading", "rendering", "checking"):
             raise SystemExit("An edit is running on it now; wait for it to end, then run again.")
-        before = (u.status, u.storage_path)
+        before = (u.status, u.storage_path, u.edited_path)
         note = ""
+        talk = (await s.execute(select(AgentTalk).where(AgentTalk.upload_id == u.id))).scalar_one_or_none()
+        edit = edit_to_put_back(u, _folder(talk) if talk is not None else None)
         if not (u.storage_path and Path(u.storage_path).is_file()):
-            talk = (await s.execute(select(AgentTalk).where(AgentTalk.upload_id == u.id))).scalar_one_or_none()
-            if talk is None:
+            if talk is None and edit is None:
                 raise SystemExit("The original is missing and this video is not an agent talk: nothing to rebuild it from.")
-            folder = _folder(talk)
-            joined = next(
+            folder = _folder(talk) if talk is not None else None
+            joined = None if folder is None else next(
                 (folder / f"talk.{c}" for c in ("mp4", "webm", "mov", "mkv", "m4a", "ogg", "wav")
                  if (folder / f"talk.{c}").is_file() and (folder / f"talk.{c}").stat().st_size),
                 None,
             )
-            if joined is None:
+            if joined is None and folder is None:
+                pass  # no talk to rebuild the original from; the edit below is what comes back
+            elif joined is None:
                 if not agent_talks.received(folder)[0]:
                     raise SystemExit(f"Nothing left in {folder}: no joined file and no pieces.")
                 backup = folder / f"pieces.backup-{datetime.now():%Y%m%d-%H%M%S}"
@@ -139,14 +173,27 @@ async def apply(upload_id: uuid.UUID) -> None:
                 print(f"Pieces copied aside to {backup}")
                 joined = (await agent_talks.join(folder, talk.file_extension)).path
                 note = " Joined again from its pieces."
-            u.storage_path = str(joined)
-        u.status = "uploaded"
-        u.status_detail = (
-            f"Put back on {datetime.now():%d %b}: the original is on the server.{note} "
-            "Tap Edit this now to edit it."
-        )[:500]
+            if joined is not None:
+                u.storage_path = str(joined)
+        if edit is not None:
+            # The edit he already had comes back as it was: watch it, change it, post it.
+            if str(edit) != u.edited_path:
+                u.render_ref = None  # the player asks for this file, not an older render's pieces
+                u.rendered_keep = None
+            u.edited_path = str(edit)
+            srt = edit.with_suffix(".srt")
+            u.captions_path = str(srt) if srt.is_file() else u.captions_path
+            u.status = "edited"
+            u.status_detail = None
+            u.archived_at = None
+        else:
+            u.status = "uploaded"
+            u.status_detail = (
+                f"Put back on {datetime.now():%d %b}: the original is on the server.{note} "
+                "Tap Edit this now to edit it."
+            )[:500]
         await s.commit()
-        print(f"Done. {before} -> {(u.status, u.storage_path)}")
+        print(f"Done. {before} -> {(u.status, u.storage_path, u.edited_path)}")
 
 
 def main() -> None:
