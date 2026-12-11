@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -70,8 +71,9 @@ def _owed(clips: list[str], sessions: list[str] = ()) -> dict:
 class FakeServer:
     """The production routes a drain calls, answered like the real ones."""
 
-    def __init__(self):
+    def __init__(self, seconds: float = 9.0):
         self.seen: list[tuple[str, str]] = []
+        self.seconds = seconds
 
     def __call__(self, route, request):
         path = request.url.split("/api/v1/production")[1]
@@ -80,11 +82,16 @@ class FakeServer:
             route.fulfill(status=201, content_type="application/json", body='{"chunk": {}}')
         elif re.match(r"^/recording-clips/[^/]+/finish$", path):
             clip = path.split("/")[2]
-            route.fulfill(status=200, content_type="application/json",
-                          body=json.dumps({"clip": {"id": clip, "status": "ready", "position": 0}}))
+            route.fulfill(status=200, content_type="application/json", body=json.dumps({"clip": {
+                "id": clip, "session_id": "s" + clip[1:], "status": "ready", "position": 0,
+                "duration_s": self.seconds,
+            }}))
         elif request.method == "GET" and path.startswith("/recording-sessions/"):
-            route.fulfill(status=200, content_type="application/json",
-                          body='{"session": {"id": "s1", "clips": [{"id": "c1", "status": "ready", "position": 0}]}}')
+            session = path.split("/")[2]
+            route.fulfill(status=200, content_type="application/json", body=json.dumps({"session": {
+                "id": session, "status": "recording",
+                "clips": [{"id": "c" + session[1:], "status": "ready", "position": 0, "duration_s": self.seconds}],
+            }}))
         elif path.endswith("/finish"):
             route.fulfill(status=202, content_type="application/json",
                           body='{"session": {"id": "s1"}, "started": true}')
@@ -95,12 +102,12 @@ class FakeServer:
         return [path for method, path in self.seen if method == "PUT"]
 
 
-def _today(pw, base, *init_scripts):
+def _today(pw, base, *init_scripts, seconds: float = 9.0):
     browser = pw.chromium.launch(headless=True)
     context = browser.new_context(viewport={"width": 390, "height": 844})
     for script in init_scripts:
         context.add_init_script(script)
-    server = FakeServer()
+    server = FakeServer(seconds)
     context.route("**/api/v1/production/recording-*/**", server)
     page = context.new_page()
     page.goto(f"{base}/today")
@@ -298,6 +305,137 @@ def test_leaving_tce_with_a_take_still_on_the_phone_asks_the_worker_to_carry_on(
         page.wait_for_function("() => window.__tags.includes('tce-upload')", timeout=5000)
         context.close()
         browser.close()
+
+
+DAY_MS = 24 * 3600 * 1000
+
+
+def _now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+@pytest.mark.parametrize("note", ["left two days ago", "no note at all"])
+def test_a_take_left_mid_recording_is_sent_closed_and_handed_for_editing(studio, today_on, note):  # noqa: F811
+    """11-Dec (T-28457), Ziv: "still trying to send the videos from 2 days ago! and suggesting
+    me to record them again". His 9-Dec video 3: the page closed while it recorded, so Stop was
+    never pressed, and nothing ever sent a clip whose Stop was not pressed. Its pieces sat on
+    the phone. Opening any TCE page now sends it, closes it and hands it for editing."""
+    from playwright.sync_api import sync_playwright
+
+    owed = ({"clips": {"c3": {"clipId": "c3", "sessionId": "s3", "stopped": False, "at": _now_ms() - 2 * DAY_MS}},
+             "sessions": {}} if note == "left two days ago" else {"clips": {}, "sessions": {}})
+    with sync_playwright() as pw:
+        browser, context, page, server = _today(pw, studio["base"], seconds=300.0)
+        page.evaluate(SEED, {"pieces": [{"clip": "c3", "seq": n} for n in range(2)], "owed": owed})
+        page.reload()
+        page.wait_for_function(
+            "() => (document.getElementById('tceSavingBar')?.textContent || '')"
+            ".startsWith('Your take is saved and on its way to editing.')",
+            timeout=15000,
+        )
+        assert server.seen == [
+            ("PUT", "/recording-clips/c3/chunks/0"),
+            ("PUT", "/recording-clips/c3/chunks/1"),
+            ("POST", "/recording-clips/c3/finish"),
+            ("GET", "/recording-sessions/s3"),
+            ("POST", "/recording-sessions/s3/finish"),
+        ]
+        assert page.evaluate("() => localStorage.getItem('tce-recording-pending')") == '{"clips":{},"sessions":{}}'
+        context.close()
+        browser.close()
+
+
+def test_a_take_being_recorded_now_is_never_closed_from_another_page(studio, today_on):  # noqa: F811
+    from playwright.sync_api import sync_playwright
+
+    owed = {"clips": {"c3": {"clipId": "c3", "sessionId": "s3", "stopped": False, "at": _now_ms() - 60_000}},
+            "sessions": {}}
+    with sync_playwright() as pw:
+        browser, context, page, server = _today(pw, studio["base"])
+        page.evaluate(SEED, {"pieces": [{"clip": "c3", "seq": 0}], "owed": owed})
+        page.reload()
+        page.wait_for_timeout(2500)
+        assert server.seen == [], "a take started a minute ago may still be recording in another tab"
+        context.close()
+        browser.close()
+
+
+def test_a_false_start_left_mid_recording_is_closed_but_not_sent_for_editing(studio, today_on):  # noqa: F811
+    from playwright.sync_api import sync_playwright
+
+    owed = {"clips": {"c3": {"clipId": "c3", "sessionId": "s3", "stopped": False, "at": _now_ms() - 2 * DAY_MS}},
+            "sessions": {}}
+    with sync_playwright() as pw:
+        browser, context, page, server = _today(pw, studio["base"], WATCH_BAR, seconds=6.0)
+        page.evaluate(SEED, {"pieces": [{"clip": "c3", "seq": 0}], "owed": owed})
+        page.reload()
+        page.wait_for_function("() => window.__barTexts.some((t) => t.startsWith('Your video is on the server.'))",
+                               timeout=15000)
+        assert ("POST", "/recording-sessions/s3/finish") not in server.seen
+        assert not any("Nothing was recorded" in t for t in page.evaluate("() => window.__barTexts"))
+        context.close()
+        browser.close()
+
+
+def test_today_never_offers_to_record_a_take_still_coming_from_his_phone(studio, today_on):  # noqa: F811
+    """The server marked it on_the_way on 10-Dec; the Today page never read the mark and its
+    card said "Record this one" for a walk he had recorded two days before."""
+    import asyncio
+    import uuid as _uuid
+
+    from playwright.sync_api import sync_playwright
+
+    from tce.models.recording_session import RecordingChunk, RecordingClip, RecordingSession
+    from tests.unit.test_recording_studio_mobile import WS
+
+    async def recorded_not_arrived():
+        async with studio["sessionmaker"]() as s:
+            take_set = RecordingSession(
+                workspace_id=WS, candidate_id=_uuid.UUID(studio["candidate_id"]),
+                packet_id=_uuid.UUID(studio["packet_id"]), packet_version=1, status="recording",
+            )
+            s.add(take_set)
+            await s.flush()
+            clip = RecordingClip(
+                workspace_id=WS, session_id=take_set.id, local_clip_id="walk", position=0,
+                mime_type="video/mp4", file_extension="mp4", chunk_count=1,
+            )
+            s.add(clip)
+            await s.flush()
+            s.add(RecordingChunk(workspace_id=WS, clip_id=clip.id, sequence=0, sha256="0" * 64,
+                                 size_bytes=10, storage_path="/tmp/piece.part"))
+            await s.commit()
+
+    from tce.editorial import today as today_service
+
+    async def today_payload():
+        async with studio["sessionmaker"]() as s:
+            data = await today_service.build(s, WS, sessionmaker=studio["sessionmaker"])
+            await s.commit()
+            return data
+
+    asyncio.run(recorded_not_arrived())
+    # What /editorial/today answers for this phone (the real service on the test database).
+    payload = json.loads(json.dumps(asyncio.run(today_payload()), default=str))
+    assert [row["on_the_way"] for row in payload["week"]["primary"]] == [True]
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        context = browser.new_context(viewport={"width": 390, "height": 844})
+        context.route("**/api/v1/editorial/today", lambda route, _request: route.fulfill(
+            status=200, content_type="application/json", body=json.dumps(payload)))
+        page = context.new_page()
+        page.goto(f"{studio['base']}/today")
+        page.wait_for_function("() => document.querySelectorAll('.week-card').length > 0", timeout=20000)
+        offers = page.evaluate(
+            "(id) => [...document.querySelectorAll('a[href*=\"/record?candidate=\"]')]"
+            ".filter((a) => a.href.includes(id)).map((a) => a.textContent.trim())",
+            studio["candidate_id"],
+        )
+        card = page.locator(".week-card").first.inner_text()
+        context.close()
+        browser.close()
+    assert offers == [], f"Today still offers to record it again: {offers}"
+    assert "Recorded" in card and "on its way from your phone" in card, card
 
 
 def test_every_recorder_asks_for_a_video_small_enough_to_send_from_a_phone():

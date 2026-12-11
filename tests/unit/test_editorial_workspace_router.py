@@ -837,13 +837,17 @@ async def test_a_take_still_arriving_from_his_phone_is_not_offered_for_recording
     assert [row["filmed"] for row in week["primary"]] == [False, False, False]
     assert week["ready_count"] == 2
     assert today["next_action"]["href"] == f"/record?candidate={ids['Opened, nothing recorded']}"
+    # 11-Dec: listed last it still read as "record this again", so the studio leaves it
+    # out like a filmed one, unless he names it ("Record it again").
     async with editorial_sessionmaker() as s:
         queue = await prod.recording_queue(ws=ws, db=s)
     assert [(i["title"], i["on_the_way"]) for i in queue["ideas"]] == [
         ("Opened, nothing recorded", False),
         ("Next to film", False),
-        ("Recorded, still arriving", True),
     ]
+    async with editorial_sessionmaker() as s:
+        named = await prod.recording_queue(candidate=ids["Recorded, still arriving"], ws=ws, db=s)
+    assert ("Recorded, still arriving", True) in [(i["title"], i["on_the_way"]) for i in named["ideas"]]
 
 
 async def test_a_take_is_filmed_by_what_the_pipeline_made_of_it_not_by_how_it_stopped(
