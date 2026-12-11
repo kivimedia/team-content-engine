@@ -103,25 +103,39 @@ HEBREW_STYLE = (
     "numbers and timestamps exactly as the schema asks."
 )
 HEBREW_VERSION_SUFFIX = ".he"
+# A French workspace (8-Dec, IH4U): the same line, for spoken French.
+FRENCH_STYLE = (
+    "LANGUAGE: this workspace works in French. Write every piece of text meant for a "
+    "person (ideas, titles, lessons, scripts, openings, captions, post copy, notes, "
+    "explanations, replies) in natural spoken French, the way a French speaker talks on "
+    "camera to a friend: not translated from English, not formal or literary. Quote the "
+    "transcript's words exactly as they are written. Keep JSON keys, enum values, ids, "
+    "numbers and timestamps exactly as the schema asks."
+)
+FRENCH_VERSION_SUFFIX = ".fr"
+_STYLES = {"he": (HEBREW_STYLE, HEBREW_VERSION_SUFFIX), "fr": (FRENCH_STYLE, FRENCH_VERSION_SUFFIX)}
 
 
 def localize_request(req: LLMRequest) -> LLMRequest:
-    """The request as its workspace's language needs it. Not a Hebrew workspace: the
-    same object, untouched. Hebrew: the language line after the instructions and ".he"
-    on the prompt version (a cached English answer is never reused). Idempotent, so a
-    replayed job rebuilt from its stored request is not changed twice."""
+    """The request as its workspace's language needs it. Not a Hebrew or French
+    workspace: the same object, untouched. Hebrew or French: the language line after
+    the instructions and ".he" / ".fr" on the prompt version (a cached English answer is
+    never reused). Idempotent, so a replayed job rebuilt from its stored request is not
+    changed twice."""
     from dataclasses import replace
 
     from tce.db.workspace_filter import workspace_language
 
-    if workspace_language(req.workspace_id) != "he":
+    styled = _STYLES.get(workspace_language(req.workspace_id))
+    if styled is None:
         return req
+    style, suffix = styled
     system = req.system or ""
-    if HEBREW_STYLE not in system:
-        system = f"{system}\n\n{HEBREW_STYLE}" if system else HEBREW_STYLE
+    if style not in system:
+        system = f"{system}\n\n{style}" if system else style
     version = req.prompt_version
-    if version and not version.endswith(HEBREW_VERSION_SUFFIX):
-        version += HEBREW_VERSION_SUFFIX
+    if version and not version.endswith(suffix):
+        version += suffix
     if system == req.system and version == req.prompt_version:
         return req
     return replace(req, system=system, prompt_version=version)

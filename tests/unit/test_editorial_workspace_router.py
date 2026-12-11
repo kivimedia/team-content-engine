@@ -780,6 +780,76 @@ async def test_a_filmed_topic_in_the_week_is_shown_but_never_offered_for_recordi
     assert [i["title"] for i in queue["ideas"]] == ["Next to film"]
 
 
+async def test_a_take_still_arriving_from_his_phone_is_not_offered_for_recording_again(
+    client, editorial_sessionmaker, monkeypatch
+):
+    """10-Dec, Ziv on a call: a video he recorded the day before had not finished
+    arriving from his phone, and Today offered it for recording again. "Don't offer me
+    to record a video that was already recorded, even if it wasn't fully uploaded."
+    A take set with video on the server that was never handed over is recorded: Today
+    and the count skip it, and the studio lists it last, marked. A take set opened with
+    nothing in it (a script opened and left) records nothing, so it changes nothing.
+    It is not "filmed": the week carry and the repeat check keep their own rule."""
+    from sqlalchemy import select
+
+    from tce.models.recording_session import RecordingChunk, RecordingClip, RecordingSession
+
+    ws = uuid.uuid4()
+    on_week(monkeypatch, THIS_WEEK)
+    _, ids = await seed_week(
+        editorial_sessionmaker,
+        ws,
+        THIS_WEEK,
+        [
+            {"title": "Recorded, still arriving", "script": "ready"},
+            {"title": "Opened, nothing recorded", "script": "ready"},
+            {"title": "Next to film", "script": "ready"},
+        ],
+    )
+    async with editorial_sessionmaker() as s:
+        for title, pieces in (("Recorded, still arriving", 2), ("Opened, nothing recorded", 0)):
+            cid = ids[title]
+            packet = (
+                await s.execute(select(RecordingPacket).where(RecordingPacket.candidate_id == cid))
+            ).scalar_one()
+            take_set = RecordingSession(
+                workspace_id=ws, candidate_id=cid, packet_id=packet.id, packet_version=1, status="recording"
+            )
+            s.add(take_set)
+            await s.flush()
+            clip = RecordingClip(
+                workspace_id=ws, session_id=take_set.id, local_clip_id=str(uuid.uuid4()), position=0,
+                mime_type="video/mp4", file_extension="mp4", chunk_count=pieces,
+            )
+            s.add(clip)
+            await s.flush()
+            for n in range(pieces):
+                s.add(RecordingChunk(
+                    workspace_id=ws, clip_id=clip.id, sequence=n, sha256="0" * 64, size_bytes=10,
+                    storage_path="/tmp/piece.part",
+                ))
+        await s.commit()
+
+    today = (await client.get("/api/v1/editorial/today", headers=headers(ws))).json()
+
+    week = today["week"]
+    assert [row["on_the_way"] for row in week["primary"]] == [True, False, False]
+    assert [row["filmed"] for row in week["primary"]] == [False, False, False]
+    assert week["ready_count"] == 2
+    assert today["next_action"]["href"] == f"/record?candidate={ids['Opened, nothing recorded']}"
+    # 11-Dec: listed last it still read as "record this again", so the studio leaves it
+    # out like a filmed one, unless he names it ("Record it again").
+    async with editorial_sessionmaker() as s:
+        queue = await prod.recording_queue(ws=ws, db=s)
+    assert [(i["title"], i["on_the_way"]) for i in queue["ideas"]] == [
+        ("Opened, nothing recorded", False),
+        ("Next to film", False),
+    ]
+    async with editorial_sessionmaker() as s:
+        named = await prod.recording_queue(candidate=ids["Recorded, still arriving"], ws=ws, db=s)
+    assert ("Recorded, still arriving", True) in [(i["title"], i["on_the_way"]) for i in named["ideas"]]
+
+
 async def test_a_take_is_filmed_by_what_the_pipeline_made_of_it_not_by_how_it_stopped(
     client, editorial_sessionmaker, monkeypatch
 ):

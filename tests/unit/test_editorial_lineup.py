@@ -103,7 +103,9 @@ async def test_videos_a_week_is_his_setting_for_this_week_and_new_weeks(
     assert later.primary_slots == 5
     # Another workspace keeps its own number.
     assert await lineup_service.videos_per_week(editorial_session, uuid.uuid4()) == 3
-    for bad in (0, 15, -1):
+    await lineup_service.set_videos_per_week(editorial_session, ws, 15)
+    assert this_week.primary_slots == 15
+    for bad in (0, 16, -1):
         with pytest.raises(LineupError):
             await lineup_service.set_videos_per_week(editorial_session, ws, bad)
 

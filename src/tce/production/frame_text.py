@@ -45,6 +45,28 @@ async def _run(*argv, data=None, timeout=12):
     return output if proc.returncode == 0 else None
 
 
+def ocr_languages(language: str, installed: set[str]) -> str:
+    """Tesseract's -l for a workspace language. French (8-Dec) reads accents with its
+    own model when this server has it, and as English (as before) when it does not."""
+    if language == "he":
+        return "heb+eng"
+    if language == "fr" and "fra" in installed:
+        return "fra+eng"
+    return "eng"
+
+
+_INSTALLED: set[str] | None = None
+
+
+async def _installed(ocr: str) -> set[str]:
+    """The language models this server's tesseract has, read once."""
+    global _INSTALLED
+    if _INSTALLED is None:
+        listed = await _run(ocr, "--list-langs")
+        _INSTALLED = set(listed.decode("utf-8", errors="replace").split()) if listed is not None else set()
+    return _INSTALLED
+
+
 async def read(path: str | Path, edit_s: float, *, language="en", region="caption") -> str | None:
     """Read burned-in words at one edit-clock moment. No external service or persisted frame."""
     ff, ocr = media.ffmpeg_path(), shutil.which("tesseract")
@@ -70,7 +92,8 @@ async def read(path: str | Path, edit_s: float, *, language="en", region="captio
                 return None
             if region == "pill":
                 png = await asyncio.to_thread(_pill_glyph_mask, png)
-            output = await _run(ocr, "stdin", "stdout", "-l", "heb+eng" if language == "he" else "eng",
+            langs = ocr_languages(language, await _installed(ocr) if language == "fr" else set())
+            output = await _run(ocr, "stdin", "stdout", "-l", langs,
                                 "--psm", "6" if region == "pill" else "11", data=png)
             return output.decode("utf-8", errors="replace").strip() if output is not None else None
         except (OSError, asyncio.TimeoutError):
