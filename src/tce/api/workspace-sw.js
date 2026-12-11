@@ -129,9 +129,20 @@ async function sendClip(entry, deadline) {
       active_duration_s: entry.activeSeconds || 0, take_markers: entry.takeMarkers || [],
     }));
   } catch (error) {
-    // A clip left mid-recording (recording-resume.js, LEFT_MS) that the server refuses for
-    // good: every piece went before the finish, so the phone's copy is let go.
-    if (entry.left && (error.status === 422 || error.status === 404)) {
+    // 11-Dec-2026 (T-28628), as recording-resume.js: the server lost a piece's file and
+    // says so. Once, every piece the phone holds goes again before the clip is given up.
+    var gone = /not on the server/.test(String(error.message || ""));
+    if (error.status === 422 && gone && !entry.resent
+        && pieces.some(function (row) { return row.uploaded; })) {
+      await piecesStore("readwrite", function (store) {
+        pieces.forEach(function (row) { row.uploaded = false; store.put(row); });
+      });
+      error.resend = true;
+      throw error;
+    }
+    // Refused for good: the phone's copy is let go, or a later page takes the pieces for
+    // a take left mid-recording and asks the server about the same clip again.
+    if (error.status === 422 || error.status === 404) {
       await piecesStore("readwrite", function (store) {
         pieces.forEach(function (row) { store.delete(row.key); });
       }).catch(function () {});
@@ -175,6 +186,12 @@ async function sendOwed(deadline) {
       }
     } catch (error) {
       if (error.status === 401 || error.status === 403) return { why: "refused", handed: handed };
+      if (error.resend) {
+        // Asked again on the next wake-up, with every piece the phone still holds.
+        pending.clips[clips[i].clipId] = Object.assign({}, pending.clips[clips[i].clipId], { resent: true });
+        await owedStore("readwrite", function (store) { store.put(pending, "pending"); });
+        return { why: "error", handed: handed };
+      }
       // Refused for good (the page shows "did not arrive" for the same answer): the
       // rest of the take still goes for editing.
       if (error.status !== 422 && error.status !== 404) return { why: "error", handed: handed };

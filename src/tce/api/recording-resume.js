@@ -301,6 +301,11 @@
     return left;
   }
 
+  // The server's answer when a piece it listed has no file (sessions.finalize_clip).
+  function piecesGone(error) {
+    return /not on the server/.test(String((error && error.message) || ""));
+  }
+
   async function sendClip(entry, progress, stop) {
     const pieces = await piecesFor(entry.clipId);
     for (const piece of pieces.filter((row) => !row.uploaded)) {
@@ -323,16 +328,23 @@
         body: JSON.stringify({ active_duration_s: entry.activeSeconds || 0, take_markers: entry.takeMarkers || [] }),
       });
     } catch (error) {
+      /* 11-Dec-2026 (T-28628): the server lost a piece's file and says which. The phone
+         may still hold that piece, so once, every piece it holds goes again (the server
+         writes back a missing one and skips the rest) before the clip is given up. */
+      if (error.status === 422 && piecesGone(error) && !entry.resent && pieces.some((piece) => piece.uploaded)) {
+        await changePieces((store) => pieces.forEach((piece) => store.put({ ...piece, uploaded: false })));
+        rememberClip({ ...entry, resent: true });
+        throw error;
+      }
       // The server refused the clip and the phone holds nothing more of it: no retry
       // can bring it back, so it is said plainly rather than tried for ever.
       if (error.status === 422 || error.status === 404) {
         error.lost = true;
-        // A clip left mid-recording was never his to wait for: every piece is on the
-        // server by now (they go before the finish), so the phone's copy is let go quietly.
-        if (entry.left) {
-          error.quiet = true;
-          await changePieces((store) => pieces.forEach((piece) => store.delete(piece.key))).catch(() => {});
-        }
+        // A clip left mid-recording was never his to wait for, so it goes quietly.
+        if (entry.left) error.quiet = true;
+        // Its pieces go too: kept, a later page took them for a take left mid-recording
+        // and asked the server about the same clip again (T-28628).
+        await changePieces((store) => pieces.forEach((piece) => store.delete(piece.key))).catch(() => {});
       }
       throw error;
     }

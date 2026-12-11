@@ -249,13 +249,21 @@ async def store_chunk(
             )
         )
     ).scalar_one_or_none()
+    directory = root / str(workspace_id) / str(clip.session_id) / str(clip.id)
+    path = directory / f"{sequence:06d}.part"
     if existing is not None:
         if existing.sha256 == digest and existing.size_bytes == len(data):
+            # 11-Dec-2026 (T-28628): a piece whose file is gone is written back when the
+            # phone sends it again, so a clip refused for that piece can still close.
+            stored = Path(existing.storage_path)
+            if not stored.is_file():
+                stored.parent.mkdir(parents=True, exist_ok=True)
+                temp = stored.with_suffix(".part.tmp")
+                temp.write_bytes(data)
+                temp.replace(stored)
             return existing
         raise RecordingSessionError("chunk sequence already has different bytes")
-    directory = root / str(workspace_id) / str(clip.session_id) / str(clip.id)
     directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"{sequence:06d}.part"
     temp = path.with_suffix(".part.tmp")
     temp.write_bytes(data)
     temp.replace(path)
@@ -398,7 +406,19 @@ async def finalize_clip(
     directory = root / str(workspace_id) / str(clip.session_id) / str(clip.id)
     assembled = directory / f"clip.{clip.file_extension}"
     paths = [Path(chunk.storage_path) for chunk in chunks]
-    two = _one_recording(paths) if clip.file_extension == "mp4" else None
+    # 11-Dec-2026 (T-28628): two clips had every piece listed but the first piece's file
+    # was not on the server. Reading it crashed (500), which the phone takes as passing
+    # and asked again 320 times that day. A missing piece is a lasting refusal (422),
+    # which stops the phone and tells him once; the piece is named so the log says which.
+    gone = [index for index, path in enumerate(paths) if not path.is_file()]
+    if gone:
+        numbers = [str(index + 1) for index in gone]
+        which = numbers[0] if len(numbers) == 1 else ", ".join(numbers[:-1]) + " and " + numbers[-1]
+        named = f"piece {which} of {len(paths)} of this clip is" if len(gone) == 1 else (
+            f"pieces {which} of {len(paths)} of this clip are"
+        )
+        raise RecordingSessionError(f"{named} not on the server, so this clip cannot be put together")
+    two =_one_recording(paths) if clip.file_extension == "mp4" else None
     keep = set(two["pieces"]) if two else set(range(len(paths)))
     with assembled.open("wb") as target:
         for index, path in enumerate(paths):
