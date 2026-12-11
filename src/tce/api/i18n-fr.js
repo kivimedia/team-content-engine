@@ -1337,6 +1337,9 @@
     [/^Say this aloud · Cue (\d+) of (\d+)$/, "À dire à voix haute · Réplique $1 sur $2"],
     [/^Line (\d+) of (\d+)$/, "Phrase $1 sur $2"],
     [/^The point: (.+)$/, "L'idée : $1"],
+    // 11-Dec: a Library card under Published says when it went out, or is booked to.
+    [/^Published (\S.*\d.*)$/, "Publié le $1"],
+    [/^Scheduled for (.+)$/, "Programmé pour le $1"],
     // 1-Dec (QC call): the number hook's number, and swapping hooks before recording.
     [/^Number: (.+)$/, "Chiffre : $1"],
     [/^You set the number to (.+?)\. Say it out loud when you record\.$/, "Vous avez choisi le chiffre $1. Dites-le à voix haute en filmant."],

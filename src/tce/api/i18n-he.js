@@ -1091,6 +1091,9 @@
     [/^Say this aloud · Cue (\d+) of (\d+)$/, "אומרים בקול · משפט $1 מתוך $2"],
     [/^Line (\d+) of (\d+)$/, "שורה $1 מתוך $2"],
     [/^The point: (.+)$/, "הנקודה: $1"],
+    // 11-Dec: a Library card under Published says when it went out, or is booked to.
+    [/^Published (\S.*\d.*)$/, "פורסם ב־$1"],
+    [/^Scheduled for (.+)$/, "מתוזמן ל־$1"],
     // 1-Dec (QC call): the number hook's number, and swapping hooks before recording.
     [/^Number: (.+)$/, "המספר: $1"],
     [/^You set the number to (.+?)\. Say it out loud when you record\.$/, "קבעת את המספר $1. אומרים אותו בקול בזמן ההקלטה."],
