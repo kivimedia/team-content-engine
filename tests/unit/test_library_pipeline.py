@@ -128,7 +128,8 @@ EXPECTED = {
     "Watched, posting now": "pending_publishing",
     "A note Jennifer finished": "pending_publishing",
     "Out on Instagram": "published",
-    "Scheduled": "pending_publishing",
+    # 11-Dec: scheduled is out as far as he is concerned; the card says for when.
+    "Scheduled": "published",
     "Receipt by hand": "published",
     "Published, then asked again": "published",
     "Posted, one failed later": "published",
@@ -208,7 +209,7 @@ async def test_every_video_is_on_one_step_and_the_counts_say_how_many(editorial_
     every = {i["title"]: i["stage"] for i in responses["all"]["items"]}
     assert every == EXPECTED
     want = {k: list(EXPECTED.values()).count(k) for k in library.STAGES}
-    assert want == {"newly_recorded": 5, "pending_editing": 3, "pending_publishing": 5, "published": 4}
+    assert want == {"newly_recorded": 5, "pending_editing": 3, "pending_publishing": 4, "published": 5}
     # The same four numbers whichever list is open, so Published always says how many went out.
     for f, body in responses.items():
         assert body["counts"] == want, f
@@ -219,6 +220,60 @@ async def test_every_video_is_on_one_step_and_the_counts_say_how_many(editorial_
     assert {i["stage"] for i in responses["todo"]["items"]} == {"newly_recorded", "pending_editing", "pending_publishing"}
     assert [f["key"] for f in responses["todo"]["filters"]] == ["todo", "all", "archived"]
     assert {i["title"] for i in responses["archived"]["items"]} == {"Archived mid-edit", "Archived and published"}
+
+
+# ------------------------------------------------------------ 11-Dec: the dates on a Published card
+
+
+def _pub(status, *, posted=None, at=None):
+    return SimpleNamespace(status=status, posted_at=posted, scheduled_for=at)
+
+
+NOW = datetime(2026, 12, 11, 12, 0)
+
+
+def test_a_posted_video_says_the_day_it_went_out():
+    got = library.publish_dates({"instagram": _pub("posted", posted=datetime(2026, 12, 9, 8)),
+                                 "facebook": _pub("posted", posted=datetime(2026, 12, 10, 8))}, now=NOW)
+    assert got == {"publish_state": "published", "published_on": "2026-12-09T08:00:00", "scheduled_for": None}
+
+
+def test_a_scheduled_video_whose_time_has_not_come_stays_scheduled():
+    got = library.publish_dates({"youtube": _pub("scheduled", at=datetime(2026, 12, 14, 10)),
+                                 "linkedin": _pub("scheduled", at=datetime(2026, 12, 13, 9))}, now=NOW)
+    assert got == {"publish_state": "scheduled", "published_on": None, "scheduled_for": "2026-12-13T09:00:00"}
+
+
+def test_a_scheduled_time_that_has_passed_stays_scheduled_until_confirmed():
+    """Live (T-27266): a post past its time is Published only once the platform says so
+    (settle_due_schedules then writes posted_at); until then the card says Scheduled."""
+    got = library.publish_dates({"youtube": _pub("scheduled", at=datetime(2026, 12, 10, 18)),
+                                 "linkedin": _pub("scheduled", at=datetime(2026, 12, 20, 9))}, now=NOW)
+    assert got == {"publish_state": "scheduled", "published_on": None, "scheduled_for": "2026-12-10T18:00:00"}
+
+
+def test_a_receipt_by_hand_says_its_date_and_a_draft_says_nothing():
+    got = library.publish_dates({}, datetime(2026, 12, 1, 7), now=NOW)
+    assert got["publish_state"] == "published" and got["published_on"] == "2026-12-01T07:00:00"
+    assert library.publish_dates({"facebook": _pub("draft")}, now=NOW)["publish_state"] is None
+
+
+async def test_scheduled_for_later_sits_under_published_as_scheduled(editorial_sessionmaker):
+    cand = _candidate(WS, "Booked for Monday")
+    up = _upload(WS, cand, "edited", edited=True, watched=True)
+    later = datetime.now(UTC).replace(tzinfo=None) + timedelta(days=3)
+    async with editorial_sessionmaker() as s:
+        s.add_all([cand, up])
+        await s.flush()
+        s.add(VideoPublication(workspace_id=WS, upload_id=up.id, candidate_id=cand.id, platform="youtube",
+                               status="scheduled", scheduled_for=later, copy={}))
+        await s.commit()
+        published = await library.list_library(s, WS, filter_key="published")
+        todo = await library.list_library(s, WS, filter_key="todo")
+    item, = published["items"]
+    assert item["stage"] == "published" and item["publish_state"] == "scheduled"
+    assert item["scheduled_for"] == later.isoformat() and item["published_on"] is None
+    assert todo["items"] == []
 
 
 async def test_an_empty_library_counts_nothing(editorial_sessionmaker):
@@ -349,11 +404,15 @@ async def test_a_scheduled_post_past_its_time_is_published(editorial_sessionmake
     stage = {i["title"]: i["stage"] for i in result["items"]}
     assert stage == {
         "Went out yesterday": "published",
-        "Goes out tomorrow": "pending_publishing",
-        "Just now": "pending_publishing",
-        "LinkedIn queue": "pending_publishing",
+        # 12-Dec: a scheduled video sits under Published; its card says Scheduled.
+        "Goes out tomorrow": "published",
+        "Just now": "published",
+        "LinkedIn queue": "published",
     }
-    assert result["counts"]["published"] == 1
+    assert result["counts"]["published"] == 4
+    state = {i["title"]: i["publish_state"] for i in result["items"]}
+    assert state == {"Went out yesterday": "published", "Goes out tomorrow": "scheduled",
+                     "Just now": "scheduled", "LinkedIn queue": "scheduled"}
     out = next(i for i in result["items"] if i["title"] == "Went out yesterday")
     post, = out["publishing"]
     assert post["status"] == "posted" and post["detail"] is None
@@ -361,7 +420,7 @@ async def test_a_scheduled_post_past_its_time_is_published(editorial_sessionmake
 
     async with editorial_sessionmaker() as db:
         published = await library.list_library(db, WS, filter_key="published")
-    assert [i["title"] for i in published["items"]] == ["Went out yesterday"]
+    assert {i["title"] for i in published["items"]} == set(takes)
 
 
 async def test_a_video_whose_linkedin_still_waits_is_published_once_the_others_are_due(editorial_sessionmaker):
@@ -441,7 +500,10 @@ async def test_a_due_post_is_asked_and_a_failed_one_never_reads_published(editor
     assert post["YouTube not public yet"]["status"] == "scheduled"
     assert post["YouTube not public yet"]["detail"].startswith(
         "Not confirmed yet: YouTube Short has not shown it as posted, 1")
-    assert by_title["YouTube not public yet"]["stage"] == "pending_publishing"
+    # 12-Dec: under Published, but it says Scheduled until YouTube confirms it.
+    assert by_title["YouTube not public yet"]["stage"] == "published"
+    assert by_title["YouTube not public yet"]["publish_state"] == "scheduled"
+    assert by_title["Out on Facebook"]["published_on"] == at.isoformat()
     assert post["Skill would not answer"]["status"] == "posted"
     assert post["No row id kept"]["status"] == "posted"
 
@@ -505,3 +567,22 @@ async def test_a_post_the_old_guess_called_published_is_asked_once(editorial_ses
     assert rows["row-silent"].status == "posted"
     for kept in ("row-linked", "row-direct", "row-old"):
         assert rows[kept].status == "posted"
+@needs_node
+def test_the_published_card_date_is_israel_time_only_for_ziv():
+    """11-Dec: Ziv's library names Asia/Jerusalem; his dates and times read in Israel
+    whatever computer opens it. Any other workspace keeps the browser's clock."""
+    script = (
+        "var esc = String; var state = {library: {}};\n" + _js(r"^  function pubZone\(\)[^\n]*$") + "\n"
+        + _fn("publishDateHtml") + "\n"
+        "var later = {publish_state: 'scheduled', scheduled_for: '2026-12-14T08:00:00'};\n"
+        "var late = {publish_state: 'published', published_on: '2026-12-09T23:30:00'};\n"
+        "var other = publishDateHtml(later);\n"
+        "state.library.schedule_timezone = 'Asia/Jerusalem';\n"
+        "console.log(JSON.stringify({other: other, ziv: publishDateHtml(later), out: publishDateHtml(late),\n"
+        "  none: publishDateHtml({publish_state: null})}));"
+    )
+    got = _node(script)
+    assert "Israel time" not in got["other"]
+    assert "10:00" in got["ziv"] and got["ziv"].endswith("Israel time</span></p>")
+    assert "Published Dec 10, 2026" in got["out"]
+    assert got["none"] == ""

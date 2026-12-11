@@ -953,6 +953,9 @@
   };
 
   var PATTERNS = [
+    // 11-Dec: a Library card under Published says when it went out, or is booked to.
+    [/^Published (\S.*\d.*)$/, "פורסם ב־$1"],
+    [/^Scheduled for (.+)$/, "מתוזמן ל־$1"],
     // 1-Dec (QC call): the number hook's number, and swapping hooks before recording.
     [/^Number: (.+)$/, "המספר: $1"],
     [/^You set the number to (.+?)\. Say it out loud when you record\.$/, "קבעת את המספר $1. אומרים אותו בקול בזמן ההקלטה."],

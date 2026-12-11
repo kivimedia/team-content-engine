@@ -2974,7 +2974,7 @@
             + "A recording you archive, or choose not to edit after a talk, waits here.</div>";
     } else if (!items.length && data.filter === "published") {
       html += '<div class="empty"><strong>Nothing published yet</strong>'
-            + "A video moves here once one of its posts goes out.</div>";
+            + "A video moves here once one of its posts goes out or is scheduled.</div>";
     } else if (!items.length) {
       html += '<div class="empty"><strong>Nothing recorded yet</strong>'
             + "Recordings appear here as soon as the studio finishes uploading them.</div>";
@@ -3089,7 +3089,7 @@
      has its own chip. The line under the heading says which list this is. */
   var LIBRARY_LEDE = {
     todo: "What still needs you: recorded, being edited, or waiting to go out.",
-    published: "Videos that have gone out on at least one platform.",
+    published: "Videos that have gone out, or are scheduled to.",
     all: "Everything you have recorded, and what happened to it.",
     // 4-Oct: a talk he chose to archive after Stop lands here, unedited.
     archived: "Recordings you set aside. Nothing here is edited or posted. Edit this now starts the edit of one that was never edited.",
@@ -3206,6 +3206,34 @@
          + esc(label) + '" title="' + esc(label) + '">' + ICONS[icon] + "</button>";
   }
 
+  /* 11-Dec: a scheduled video sits under Published. The card says the day it went out,
+     or, while its time has not come, that it is scheduled and for when. Ziv's library
+     (the owner's) names its zone, so his dates and times are Israel time on any computer;
+     every other workspace reads the browser's own clock. */
+  function publishDateHtml(item) {
+    var zone = pubZone();
+    var inZone = zone ? { timeZone: zone } : {};
+    function at(iso) {
+      var d = new Date(/[zZ]|[+-]\d\d:\d\d$/.test(iso) ? iso : iso + "Z");
+      return isNaN(d.getTime()) ? "" : d;
+    }
+    if (item.publish_state === "published") {
+      var out = item.published_on ? at(item.published_on) : "";
+      return '<p class="pub-date"><span class="tag is-ready">Published'
+        + (out ? " " + esc(out.toLocaleDateString(undefined,
+            Object.assign({ year: "numeric", month: "short", day: "numeric" }, inZone))) : "")
+        + "</span></p>";
+    }
+    if (item.publish_state === "scheduled") {
+      var next = item.scheduled_for ? at(item.scheduled_for) : "";
+      return '<p class="pub-date"><span class="tag">Scheduled'
+        + (next ? " for " + esc(next.toLocaleString(undefined, Object.assign({ year: "numeric", month: "short",
+            day: "numeric", hour: "numeric", minute: "2-digit" }, inZone))) + (zone ? " Israel time" : "") : "")
+        + "</span></p>";
+    }
+    return "";
+  }
+
   function libraryCard(item) {
     var html = '<article class="card" data-upload="' + esc(item.upload_id) + '">';
     html += "<h3>" + esc(item.title) + "</h3>";
@@ -3223,6 +3251,7 @@
     html += notesMadeTag(item.notes_made);
     html += '<span class="source">' + esc(when(item.recorded_at))
          + (item.duration_s ? " &middot; " + clock(item.duration_s) : "") + "</span>";
+    html += publishDateHtml(item);
     html += '<p class="big-idea">' + esc(item.state_sentence) + "</p>";
     if (item.source_line) html += '<p class="source">' + esc(item.source_line) + "</p>";
     html += checkHtml(item);

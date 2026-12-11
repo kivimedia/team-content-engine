@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tce.editorial import continuation
 from tce.editorial.common import ORIGIN_TECHNICAL_VALIDATION
 from tce.models.editorial import (
+    PublicationReceipt,
     RecordingPacket,
     RecordingUpload,
     TopicCandidate,
@@ -872,12 +873,27 @@ async def list_library(
 
     # Count a posted video once across platforms. Manual receipts historically identify
     # the topic, so choose one current take for that topic, never all of its recordings.
+    # 11-Dec: a scheduled post has gone out as far as he is concerned - it moves to
+    # Published, where its card says the date it goes (or went) out.
     posted_ids = {uid for uid, platforms in pubs_by_upload.items()
-                  if any(p.status == "posted" for p in platforms.values())}
+                  if any(p.status in ("posted", "scheduled") for p in platforms.values())}
     scheduled_ids = {uid for uid, platforms in pubs_by_upload.items()
                      if any(p.status in ("scheduled", "posting") for p in platforms.values())}
     published_topics = {u.candidate_id for u in uploads if u.id in posted_ids}
     manual_topics = out_candidates - published_topics
+    # The date a hand-recorded publication went out, per topic (earliest receipt).
+    receipt_dates: dict[uuid.UUID, datetime] = {}
+    if manual_topics:
+        rows = await db.execute(
+            select(PublicationReceipt.candidate_id, PublicationReceipt.published_at).where(
+                PublicationReceipt.workspace_id == ws,
+                PublicationReceipt.candidate_id.in_(manual_topics),
+                PublicationReceipt.published_at.is_not(None),
+            )
+        )
+        for cid, at in rows.all():
+            if cid not in receipt_dates or at < receipt_dates[cid]:
+                receipt_dates[cid] = at
     current_takes = [u for u in uploads if u.status != "superseded" and not continuation.is_continuing(u)]
     # Uploads are already newest first. Prefer a finished, unarchived take for the receipt.
     for u in sorted(current_takes, key=lambda u: (u.archived_at is not None, not bool(u.edited_path))):
@@ -999,6 +1015,11 @@ async def list_library(
                 "recent_take": _is_recent_take(upload),
                 "archived": upload.archived_at is not None,
                 "published": published,
+                # 11-Dec: the day it went out, or the day it is scheduled to.
+                **publish_dates(
+                    pubs_by_upload.get(upload.id, {}),
+                    receipt_dates.get(upload.candidate_id) if published else None,
+                ),
                 # 1-Dec: which of the four steps it is on, and whether he has watched it.
                 "stage": None if upload.id in earlier_ids else stage,
                 "stage_label": STAGE_LABELS[stage],
@@ -1034,6 +1055,36 @@ async def list_library(
     }
 
 
+def publish_dates(
+    pubs: dict[str, VideoPublication], receipt_at: datetime | None = None, now: datetime | None = None
+) -> dict[str, Any]:
+    """11-Dec: when a video went out, or when it will.
+
+    A delivered post went out on its posted_at (settle_due_schedules writes it once the
+    platform confirms a scheduled post). If one exists the video is "published" on the
+    earliest; otherwise a scheduled post keeps it "scheduled", with the earliest time it
+    is booked for - including one past its time the platform has not confirmed yet
+    (T-27266: a refused post must never read Published). A publication he recorded by
+    hand counts with its receipt's date.
+    """
+    out_on: list[datetime] = [receipt_at] if receipt_at else []
+    booked: list[datetime] = []
+    for pub in pubs.values():
+        if pub.status == "posted":
+            at = pub.posted_at or pub.scheduled_for
+            if at:
+                out_on.append(at)
+        elif pub.status == "scheduled" and pub.scheduled_for:
+            booked.append(pub.scheduled_for)
+    if out_on:
+        return {"publish_state": "published", "published_on": _iso(min(out_on)), "scheduled_for": None}
+    if any(p.status == "scheduled" for p in pubs.values()):
+        return {"publish_state": "scheduled", "published_on": None, "scheduled_for": _iso(min(booked)) if booked else None}
+    if any(p.status == "posted" for p in pubs.values()) or receipt_at is not None:
+        return {"publish_state": "published", "published_on": None, "scheduled_for": None}
+    return {"publish_state": None, "published_on": None, "scheduled_for": None}
+
+
 def _with_send_back(
     actions: list[dict[str, str]], upload: RecordingUpload, published: bool
 ) -> list[dict[str, str]]:
@@ -1060,7 +1111,8 @@ def library_stage(
 ) -> str:
     """Which of the four steps a video is on. Ziv, 1-Dec:
 
-    - Published: a platform delivered a post or the owner recorded publication. This is
+    - Published: a platform delivered a post, a post is scheduled (11-Dec: whether its
+      time has come or not; the card says which), or the owner recorded publication. This is
       checked first and nothing else is looked at, so a video that went out never falls
       back into an earlier step, whatever is done to it afterwards.
     - Newly recorded: everything he records, until he has watched it once (the edit

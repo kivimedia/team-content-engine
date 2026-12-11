@@ -1192,6 +1192,9 @@
   function notes(n) { return Number(n) === 1 ? "votre note" : "vos " + n + " notes"; }
 
   var PATTERNS = [
+    // 11-Dec: a Library card under Published says when it went out, or is booked to.
+    [/^Published (\S.*\d.*)$/, "Publié le $1"],
+    [/^Scheduled for (.+)$/, "Programmé pour le $1"],
     // 1-Dec (QC call): the number hook's number, and swapping hooks before recording.
     [/^Number: (.+)$/, "Chiffre : $1"],
     [/^You set the number to (.+?)\. Say it out loud when you record\.$/, "Vous avez choisi le chiffre $1. Dites-le à voix haute en filmant."],

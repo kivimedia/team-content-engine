@@ -162,7 +162,7 @@ async def test_a_posted_video_never_comes_back(editorial_session):
     db.add(VideoPublication(workspace_id=ws, upload_id=upload.id, candidate_id=candidate.id,
                             platform="instagram", status="scheduled", copy={}))
     await db.commit()
-    listing = await library.list_library(db, ws, filter_key="pending_publishing")
+    listing = await library.list_library(db, ws, filter_key="published")  # 11-Dec: scheduled sits under Published
     assert "send_back" not in keys(listing["items"][0])
     with pytest.raises(continuation.ContinuationError, match="posted or scheduled"):
         await continuation.send_back(db, ws, upload.id)
