@@ -163,8 +163,8 @@ async def apply(upload_id: uuid.UUID) -> None:
                  if (folder / f"talk.{c}").is_file() and (folder / f"talk.{c}").stat().st_size),
                 None,
             )
-            if joined is None and folder is None:
-                pass  # no talk to rebuild the original from; the edit below is what comes back
+            if joined is None and (folder is None or (edit is not None and not agent_talks.received(folder)[0])):
+                pass  # nothing to rebuild the original from; the edit below is what comes back
             elif joined is None:
                 if not agent_talks.received(folder)[0]:
                     raise SystemExit(f"Nothing left in {folder}: no joined file and no pieces.")
