@@ -455,7 +455,11 @@
   }
 
   async function drain() {
-    try { await adoptLeftTakes(); } catch (_) { /* no pieces store on this phone */ }
+    // At most two seconds: a phone whose storage never answers (some private windows) must
+    // still send what Stop left owed, exactly as before.
+    try {
+      await Promise.race([adoptLeftTakes(), new Promise((resolve) => setTimeout(resolve, 2000))]);
+    } catch (_) { /* no pieces store on this phone */ }
     if (!owed()) return takeWorkerDone().catch(() => {});
     if (navigator.locks && navigator.locks.request) {
       return navigator.locks.request(KEY, () => drainNow()).catch(() => {});
