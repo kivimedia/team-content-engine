@@ -101,6 +101,18 @@
         <p class="hook-view-hint">How it opens. The whole script, points and lines, is written to follow from the opening you pick.</p>
         <!-- Filled when the version he chose cannot be recorded (28-Sep review). -->
         <div id="hookViewFlags" class="hook-flags" role="alert" hidden></div>
+        <!-- T-28433: the visual hook TCE recommends for this video, before he records. -->
+        <div id="hookViewVisual" class="hook-view-visual" hidden>
+          <span id="hookViewVisualLabel" class="visual-hook-label">Visual hook, recommended</span>
+          <strong id="hookViewVisualName"></strong>
+          <p id="hookViewVisualWhy"></p>
+          <div class="hook-view-visual-actions">
+            <button id="hookViewVisualUse" type="button" class="visual-hook-how">Use this hook</button>
+            <button id="hookViewVisualMore" type="button" class="visual-hook-how">See it and others</button>
+            <button id="hookViewVisualNone" type="button" class="visual-hook-how">No visual hook</button>
+          </div>
+          <p id="hookViewVisualState" class="visual-hook-number-state" role="status"></p>
+        </div>
       </div>
       <div id="hookViewOptions" class="hook-options"></div>
       <div class="hook-view-actions">
@@ -137,6 +149,28 @@
         <strong class="visual-hook-label">Before you press record</strong>
         <ul id="visualHookCoach" class="visual-hook-coach"></ul>
         <button id="visualHookReady" type="button" class="visual-hook-ready">Ready to record</button>
+      </div>
+    </section>
+
+    <!-- T-28433 (10-Dec call): a video with no visual hook gets one recommended before he records,
+         unless a format opens it or he said no visual hook on it. -->
+    <section id="hookOfferSheet" class="visual-hook-sheet" hidden role="dialog" aria-modal="true" aria-labelledby="hookOfferTitle">
+      <div class="visual-hook-sheet-inner">
+        <span class="visual-hook-label">Recommended visual hook</span>
+        <h2 id="hookOfferTitle"></h2>
+        <video id="hookOfferClip" class="visual-hook-clip" muted loop playsinline preload="metadata"></video>
+        <p id="hookOfferWhat" class="visual-hook-what"></p>
+        <p id="hookOfferWhy" class="visual-hook-what hook-offer-why"></p>
+        <button id="hookOfferUse" type="button" class="visual-hook-ready">Use this hook</button>
+        <p id="hookOfferState" class="visual-hook-number-state" role="status"></p>
+        <div id="hookOfferOthers" class="visual-hook-swap" hidden>
+          <strong class="visual-hook-label">Or one of these</strong>
+          <div id="hookOfferList" class="visual-hook-swap-list"></div>
+        </div>
+        <div class="format-step-nav">
+          <button id="hookOfferNone" type="button" class="visual-hook-how">No visual hook on this video</button>
+          <button id="hookOfferLater" type="button" class="visual-hook-how">Decide later</button>
+        </div>
       </div>
     </section>
 

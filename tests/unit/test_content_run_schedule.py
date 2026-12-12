@@ -1407,3 +1407,22 @@ async def test_cancel_stops_a_run_and_keeps_what_it_finished(client, editorial_s
     # A cancelled run is terminal: the tick leaves it alone.
     async with editorial_sessionmaker() as db:
         assert await runs.list_redrivable_runs(db, workspace_id) == []
+
+
+async def test_weekly_owner_pitch_budget_uses_recording_target(editorial_sessionmaker, monkeypatch):
+    from tce.editorial.lineup import set_videos_per_week
+    from tce.settings import settings
+
+    ws = uuid.uuid4()
+    monkeypatch.setattr(settings, "editor_default_workspace_id", str(ws))
+    async with editorial_sessionmaker() as db:
+        db.add(_schedule(ws))
+        await set_videos_per_week(db, ws, 15)
+        await db.commit()
+    result = await api.tick_due_schedules(
+        editorial_sessionmaker, workspace_id=ws, now=datetime(2026, 9, 21, 4, 35, tzinfo=UTC),
+    )
+    async with editorial_sessionmaker() as db:
+        run = await runs.get_run(db, ws, uuid.UUID(result[0]["run_id"]))
+        assert run.maximum_candidate_count == 15
+        assert run.target_packet_count == 3

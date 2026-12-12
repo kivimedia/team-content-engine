@@ -84,4 +84,24 @@ for one in "${WS_LIST[@]}"; do
   [ -n "$one" ] || continue
   tick_one "$one" || FAILED=1
 done
+# The installed five-minute cron also drives the owner's portfolio sampler. Detach
+# after scheduling so a busy subscription worker cannot delay the other workspaces.
+# The sampler takes a non-blocking process lock and checkpoints each repository.
+if [ "${TCE_PORTFOLIO_ENABLED:-$(env_value TCE_PORTFOLIO_ENABLED)}" != "0" ] &&
+   [ -x "$APP_DIR/.venv/bin/python" ] && [ -f "$APP_DIR/scripts/portfolio_coverage.py" ]; then
+  (
+    cd "$APP_DIR" || exit 1
+    "$APP_DIR/.venv/bin/python" -u scripts/portfolio_coverage.py
+  ) </dev/null >>"${LOG%.log}-portfolio.log" 2>&1 &
+fi
+# The existing cron checks once an hour. Each workspace independently
+# holds successful research and new scripts for seven days. Never delay the tick.
+if [ "$(date -u +%M)" = "00" ] && [ "$(env_value TCE_BUSINESS_TRENDS)" != "0" ] &&
+   [ -x "$APP_DIR/.venv/bin/python" ] && [ -f "$APP_DIR/scripts/business_trends_week.py" ]; then
+  (
+    cd "$APP_DIR" || exit 1
+    export PYTHONPATH="$APP_DIR/src"
+    exec timeout 25m "$APP_DIR/.venv/bin/python" -u scripts/business_trends_week.py
+  ) </dev/null >>"${LOG%.log}-trends.log" 2>&1 &
+fi
 exit "$FAILED"

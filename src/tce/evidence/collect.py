@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tce.evidence import fathom as fathom_mod
 from tce.evidence import github as github_mod
+from tce.evidence import github_privacy
 from tce.evidence.common import EvidenceHTTPError, as_utc, replace_nul, stable_hash, to_db
 from tce.models.editorial import EvidenceCollectionRun, EvidenceMoment, EvidenceSource
 from tce.settings import settings
@@ -415,8 +416,13 @@ async def collect_github(
             ledger.add_error(err["scope"], err["reason"])
         ledger.counts["repos_listed"] = len(repos)
 
+        privacy_policy = github_privacy.repo_policy()
         for r_idx, repo in enumerate(repos, start=1):
             full = repo["full_name"]
+            metadata_only, withheld = github_privacy.protection(repo, privacy_policy)
+            if metadata_only:
+                ledger.add_item(full, "excluded", "metadata-only repository policy", kind="repo")
+                continue
             prefix = f"GitHub {full} {r_idx} of {len(repos)}"
             try:
                 await ledger.set_activity(f"{prefix}: listing commits in window")
@@ -438,14 +444,25 @@ async def collect_github(
                 if not candidates:
                     ledger.add_item(full, "processed", "no commits in window", kind="repo")
                     continue
+                ledger.counts["commits_in_window"] += len(candidates)
                 records = []
                 for c_idx, c in enumerate(candidates, start=1):
+                    if c["sha"] in withheld:
+                        ledger.counts["sensitive_commits_withheld"] += 1
+                        ledger.add_item(c["sha"], "excluded", "metadata-only commit policy", kind="commit")
+                        continue
                     await ledger.set_activity(
                         f"{prefix}: fetching commit {c_idx} of {len(candidates)}"
                     )
                     detail = await client.get_commit(full, c["sha"])
+                    if github_privacy.sensitive_detail(detail):
+                        ledger.counts["sensitive_commits_withheld"] += 1
+                        ledger.add_item(c["sha"], "excluded", "sensitive commit content withheld", kind="commit")
+                        continue
                     records.append(github_mod.build_commit_record(full, detail))
-                ledger.counts["commits_in_window"] += len(records)
+                if not records:
+                    ledger.add_item(full, "processed", "all commit content withheld", kind="repo")
+                    continue
                 records.sort(key=lambda rec: rec["committed_at"] or "")
                 github_mod.detect_reversals(records)
                 by_sha = {rec["sha"]: rec for rec in records}
