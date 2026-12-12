@@ -113,12 +113,14 @@ def reading_voice(book: BookStore) -> dict[str, str]:
     return {"voice_id": settings.book_voice_id, "model": settings.book_tts_model or settings.elevenlabs_model, "name": "", "chosen": ""}
 
 
-def narration_state(book: BookStore) -> dict[str, Any]:
+def narration_state(book: BookStore, chapters: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     spent = int(book.state()["chars_spent"])
     budget = int(settings.book_tts_char_budget or 0)
     voice = reading_voice(book)
     configured = bool(settings.elevenlabs_api_key and voice["voice_id"])
-    total = sum(sum(len(p) for p in c["paragraphs"]) for c in book.chapters())
+    if chapters is None:
+        chapters = book.chapters()
+    total = sum(sum(len(p) for p in c["paragraphs"]) for c in chapters)
     return {
         "configured": configured,
         "on": configured and budget > spent,
@@ -135,10 +137,13 @@ def narration_state(book: BookStore) -> dict[str, Any]:
 @router.get("/chapters")
 async def list_chapters(ws: uuid.UUID = Depends(require_owner)) -> dict[str, Any]:
     book = store()
+    chapters = book.chapters()
+    context = _reading_context(book, chapters)
     return {
-        "chapters": summary(book),
+        "chapters": summary(book, chapters),
+        "catch_up": context,
         "source": "editor" if book.record is not None else "import",
-        "narration": narration_state(book),
+        "narration": narration_state(book, chapters),
         "editor_seat": settings.book_editor_seat,
         "statuses": [{"id": s, "words": STATUS_WORDS[s]} for s in STATUSES],
         "phases": [{"id": p, "words": w} for p, w in PHASE_WORDS.items()],
@@ -187,9 +192,76 @@ def catch_up(path: Path) -> dict[str, Any]:
     return {"updated": updated.group(1) if updated else "", "overview": words, "chapters": chapters}
 
 
+_SESSION_QUESTION = re.compile(
+    r"^##\s+First question for the next chapter session\b.*$", re.MULTILINE | re.IGNORECASE
+)
+
+
+def _next_question(notes: Path, draft_mtime: float) -> str:
+    """Only the editor's designated opening question, never the rest of the interview."""
+    try:
+        if notes.stat().st_mtime < draft_mtime:
+            return ""
+        text = notes.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    sections = _SESSION_QUESTION.split(text)
+    if len(sections) < 2:
+        return ""
+    for line in sections[-1].splitlines():
+        line = line.strip()
+        if line.startswith("#"):
+            break
+        if line.startswith(("- ", "* ")):
+            question, mark, _ = line[2:].partition("?")
+            return question.strip() + mark if mark and 0 < len(question.strip()) < 400 else ""
+    return ""
+
+
+def _excerpt(paragraphs: list[str]) -> str:
+    """Give a short, verbatim opening when the editor has no up-to-date recap."""
+    text = " ".join(paragraphs[:3]).strip()
+    if len(text) <= 420:
+        return text
+    end = max(text.rfind(mark, 0, 417) for mark in (". ", "! ", "? "))
+    return text[:end + 1] if end > 50 else text[:417].rsplit(" ", 1)[0] + "..."
+
+
+def _reading_context(book: BookStore, chapters: list[dict[str, Any]]) -> dict[str, Any]:
+    """Enrich this request's copy of the readable chapters, using one manuscript snapshot."""
+    directory = book.record.dir if book.record else None
+    short = catch_up(directory / CATCH_UP_FILE) if directory else {"updated": "", "overview": "", "chapters": {}}
+    try:
+        updated = datetime.fromisoformat(short["updated"]).timestamp()
+    except (ValueError, OverflowError, OSError):
+        updated = 0.0
+    recaps: dict[str, str] = {}
+    for chapter in chapters:
+        chapter["recap"] = chapter["next_question"] = ""
+        if not chapter.get("readable", True) or not chapter["paragraphs"]:
+            continue
+        n = chapter["n"]
+        recap = ""
+        if directory and chapter.get("file"):
+            try:
+                modified = (directory / chapter["file"]).stat().st_mtime
+            except OSError:
+                modified = float("inf")
+            if modified <= updated:
+                line = short["chapters"].get(str(n), "")
+                recap = line.removeprefix(chapter["title"] + ":").strip().replace(" More: ", " ")
+            else:
+                # A newer version may also have changed where the overview says the book ends.
+                short["overview"] = ""
+            chapter["next_question"] = _next_question(directory / f"ch{n:02d}-notes.md", modified)
+        chapter["recap"] = recaps[str(n)] = recap or _excerpt(chapter["paragraphs"])
+    return {"updated": short["updated"], "overview": short["overview"] if recaps else "", "chapters": recaps}
+
+
 @router.get("/catch-up")
 async def get_catch_up(ws: uuid.UUID = Depends(require_owner)) -> dict[str, Any]:
-    return catch_up(Path(settings.book_editor_record).parent / CATCH_UP_FILE)
+    book = store()
+    return _reading_context(book, book.chapters())
 
 
 @router.get("/chapters/{n}")
@@ -200,13 +272,23 @@ async def get_chapter(n: int, ws: uuid.UUID = Depends(require_owner)) -> dict[st
 def _chapter_view(book: BookStore, n: int) -> dict[str, Any]:
     """One chapter as the page draws it. 23-Nov (wait-less B9): his status, layout and write
     taps answer with it too, so the page redraws from the answer instead of fetching it again."""
-    chapter = _chapter(book, n)
-    entry = book.status_of(n)
-    numbers = [c["n"] for c in book.chapters()]
+    chapters = book.chapters()
+    numbers = [c["n"] for c in chapters]
+    if n not in numbers:
+        raise HTTPException(status_code=404, detail=f"There is no chapter {n}")
     at = numbers.index(n)
+    chapter = chapters[at]
+    entry = book.status_of(n)
     held = not chapter.get("readable", True)
+    context = _reading_context(book, chapters)
+    previous = next((c for c in reversed(chapters[:at]) if c["recap"]), None)
     return {
         **chapter,
+        "catch_up": context,
+        "previous_context": {
+            "n": previous["n"], "title": previous["title"],
+            "group": previous.get("group", "written"), "recap": previous["recap"],
+        } if previous else None,
         # Held text never leaves the server (T-20758), so no page can show or read it.
         "paragraphs": [] if held else chapter["paragraphs"],
         "held_paragraphs": len(chapter["paragraphs"]) if held else 0,
@@ -220,7 +302,7 @@ def _chapter_view(book: BookStore, n: int) -> dict[str, Any]:
         "group": chapter.get("group", "written"),
         "previous": numbers[at - 1] if at > 0 else None,
         "next": numbers[at + 1] if at + 1 < len(numbers) else None,
-        "narration": narration_state(book),
+        "narration": narration_state(book, chapters),
         "editor_seat": settings.book_editor_seat,
     }
 
@@ -488,6 +570,8 @@ def wake_editor(n: int, word: str, at: str, by: str) -> bool:
     told = WAKE_WORDS[word].format(n=n, at=at or "now", by=who)
     text = (f"From the Book in TCE: {told}. It is in your chapters.json; read it there and start on it now. "
             "No reply is needed.")
+    if word == "write":
+        text += " Use this request's write_discussion if present as the author's comments, not approval of unconfirmed facts."
     task = loop.create_task(_send_wake(command, text))
     _wakes.add(task)
     task.add_done_callback(_wakes.discard)
@@ -546,6 +630,7 @@ async def layout_word(n: int, body: LayoutBody, ws: uuid.UUID = Depends(require_
 
 
 class WriteBody(BaseModel):
+    discussion: str = Field(default="", max_length=4000)
     by: str = Field(default="ziv", max_length=40)
 
 
@@ -556,7 +641,7 @@ async def ask_to_write(n: int, body: WriteBody | None = None, ws: uuid.UUID = De
     _chapter(book, n)
     by = (body.by if body else "") or "ziv"
     try:
-        out = record.request_write(n, by=by)
+        out = record.request_write(n, by=by, discussion=body.discussion.strip() if body else "")
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RecordWriteError as exc:
