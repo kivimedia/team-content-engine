@@ -403,6 +403,7 @@
       + '<h1 id="createTitle">Record a video</h1>'
       + '<a class="btn primary hooks-entry make-entry" href="make" data-go="/make">Make one video</a>'
       + '<div id="creatorScript">' + working("Finding your next script") + '</div>'
+      + '<a class="btn quiet" href="trends" data-go="/trends">Ready-to-read scripts</a>'
       + '<a class="creator-solo" href="' + prefix + '/record/solo">Record without a script</a></section>'
       + '<a class="creator-book" href="' + prefix + '/book"><span class="book-mark" aria-hidden="true">&#128214;</span>'
       + '<strong>Review my book</strong><span class="creator-arrow" aria-hidden="true">&#8250;</span></a>'
@@ -1296,6 +1297,9 @@
     html += '<div class="page-head"><div class="studio-trends-head"><h1>Trends</h1><button type="button" class="btn" data-research-toggle aria-controls="trendResearch" aria-expanded="false">Research trends</button></div>';
     html += studioPicker('format', 'trend formats', list);
     html += '</div><section id="trendResearch" class="studio-research" data-studio-research hidden></section>';
+    html += '<div class="business-trends" data-business-root><section class="card" data-ready aria-label="Ready to record"><p role="status">Finding three scripts for your business.</p></section>'
+      + '<details class="card"><summary>Business results</summary><div data-measure></div></details>'
+      + '<details class="card"><summary>Weekly creator research</summary><div data-weekly><p role="status">Checking the latest creator observations.</p></div></details></div>';
     html += ownerProofIndex(list, true);
     html += '<section class="card big-ideas" aria-labelledby="bigIdeasTitle"><h2 id="bigIdeasTitle">Your big ideas</h2>';
     if (ideas.length) {
@@ -1322,6 +1326,9 @@
     html += "</div>";
     $("view").innerHTML = html;
     state.painted = "trends";
+    var business = document.querySelector('[data-business-root]');
+    if (business && window.tceBusinessTrends) window.tceBusinessTrends(business, {api:api,esc:esc,prefix:prefix});
+    else if(business) business.hidden = true;
     var research = document.querySelector('[data-studio-research]');
     var toggle = document.querySelector('[data-research-toggle]');
     toggle.onclick = function () {
@@ -1344,7 +1351,7 @@
     if (!waiting) return;
     studioPoll = setTimeout(async function check() {
       if (state.route !== route) return;
-      if (document.hidden || document.querySelector('[data-studio-research]:not([hidden]),[data-owner-comparison]:focus-within') || document.activeElement.matches('input,select,textarea') || document.querySelector('details[open] :focus')) { studioPoll = setTimeout(check, 3500); return; }
+      if (document.hidden || document.querySelector('[data-studio-research]:not([hidden]),[data-owner-comparison]:focus-within,[data-business-root] details[open],[data-business-root] textarea,[data-business-root] [data-business=record]:disabled,[data-business-root] [data-business=refresh]:disabled') || document.activeElement.matches('input,select,textarea') || document.querySelector('details[open] :focus')) { studioPoll = setTimeout(check, 3500); return; }
       try {
         var fresh = await api('/hooks', { retry: false });
         if (state.route !== route) return;
@@ -1396,6 +1403,9 @@
     html += hasPair ? ownerComparison(fmt, proof, true) : trendExampleHtml(fmt);
     html += '<div class="trend-head"><h2>' + esc(fmt.name) + "</h2>";
     html += '<p class="trend-what">' + esc(fmt.what) + "</p>";
+    var effort = window.tceTrendEffort && window.tceTrendEffort(id);
+    if (effort) html += '<p class="business-effort">' + esc(effort) + '</p>';
+    if (effort && !effort.startsWith('One take')) html += '<button class="btn quiet" type="button" data-script-instead="' + id + '">Show a one-take alternative</button>';
     html += '<div class="trend-decide" role="group" aria-label="Your choice on ' + esc(fmt.name) + '">';
     if (decided === "want") {
       html += '<p class="trend-said"><span class="tag is-ready">On your big ideas list</span></p>'

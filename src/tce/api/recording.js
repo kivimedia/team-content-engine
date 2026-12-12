@@ -461,7 +461,7 @@ function rebindIdeas(ideas, next) {
     let seen = false;
     try { seen = localStorage.getItem(visualHookSeenKey(asked, model.hooks[0].id)) === "1"; } catch { /* private mode */ }
     // A number hook with no number in its opening asks him once more, even if seen.
-    if ((model.number?.attention || (!seen && model.number)) && !live) openVisualHookSheet();
+    if ((model.number?.attention || (!seen && model.number && !model.hooks[0]?.ready_read)) && !live) openVisualHookSheet();
   }
 
   /* 1-Dec (QC call): "we recommend the number is X, it's in the script, would you

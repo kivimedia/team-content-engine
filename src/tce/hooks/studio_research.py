@@ -210,6 +210,10 @@ def signals(ws: uuid.UUID) -> list[dict]:
                     observation=f"{int(v.get('views') or 0):,} total views across markets when observed. Lifetime average {v.get('views_per_hour', 0)} views/hour.",
                 )
             )
+    # Weekly discovery runs outside the API. Keep manual search IDs and any
+    # selected sources valid even when both paths found the same public video.
+    from tce.hooks import discovery
+    entries.extend(discovery.signals(ws))
     today = _day().isoformat()
     for s in entries:
         s["expired"] = bool(s.get("expires_on") and s["expires_on"] < today)

@@ -172,7 +172,12 @@ def clean(fmt: Format, answer: Any) -> dict[str, Any] | None:
     by_step = {str(r.get("step")): _tidy(r.get("line"), 220) for r in rows if isinstance(r, dict)}
     steps = [{"step": s.id, "label": s.label, "line": by_step.get(s.id, "")} for s in fmt.steps]
     spoken = {str(r.get("step")): _tidy(r.get("say"), 400) for r in rows if isinstance(r, dict)}
+    # Older stored ideas used line for speech. New writer responses have
+    # separate direction and speech fields and must fill every spoken step.
+    has_speech = any(isinstance(r, dict) and "say" in r for r in rows)
     for row in steps:
+        if has_speech and not spoken.get(row["step"]):
+            return None
         if spoken.get(row["step"]):
             row["say"] = spoken[row["step"]]
     idea, topic = _tidy(answer.get("idea")), _tidy(answer.get("topic"), 200)
@@ -329,8 +334,8 @@ async def think(
         except (TypeError, ValueError):
             answer = None
     cleaned = clean(fmt, answer)
-    if cleaned is None:
-        return await say("failed", "TCE's idea did not fit the trend. It can try again.")
+    if cleaned is None or any(not step.get("say") for step in cleaned["steps"]):
+        return await say("failed", "Some spoken lines are missing. Retry to write the complete script.")
     ids = [s["id"] for s in sources]
     cleaned["sources"] = sources
     cleaned["language"] = context["language"]

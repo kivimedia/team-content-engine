@@ -242,3 +242,237 @@
     }
   };
 })();
+
+/* The ready scripts share the recording, safety and publication path with the studio. */
+(function () {
+  "use strict";
+  const copy = {
+    'good-better-best': ['One take','Compare three options for a buyer.',1],
+    'never-again': ['One take','Use a mistake you actually made.',1],
+    'what-it-costs': ['Check a price','Use an approved quote and verify what it includes.',0],
+    'search-demo': ['Show one step','Have a real demonstration ready.',0],
+    'comment-test': ['Run a test','Anonymize the suggestion. Show what actually happened.',2],
+    'progress-series': ['Show an update','Use two dated, comparable checkpoints.',2],
+    'expectation-reality': ['Two shots','Show the same job before and after.',2],
+    'sourced-reaction': ['Source rights','Use a cleared image or finish with native remix.',2],
+    'beat-montage': ['Three shots','Use the included beat or add music on the platform.',2],
+    'blind-comparison': ['Run a test','Compare actual samples and reveal the result.',1],
+    'day-in-the-life': ['Several clips','Show the work behind a customer decision.',2],
+    'book-alphabet': ['Gather books','Use actual books you can show.',2]
+  };
+  window.tceTrendEffort = id => copy[id]?.slice(0,2).join(' · ') || '';
+  const titles = {price:'Buyer question',comparison:'Comparison',story:'Story'};
+  const fields = {qualified_replies:'Qualified replies',inquiries:'Inquiries',quotes:'Quotes',bookings:'Bookings'};
+  const pretty = v => String(v??'').replaceAll('_',' ').replaceAll('-',' ');
+  const date = v => v ? new Date(v).toLocaleDateString(undefined,{month:'short',day:'numeric'}) : '';
+  const safe = v => typeof v === 'string' && /^https:\/\//.test(v);
+  const interval = ms => new Promise(done=>setTimeout(done,ms));
+
+  window.tceBusinessTrends = function (root,{api,esc,prefix}) {
+    const ready=root.querySelector('[data-ready]'), result=root.querySelector('[data-measure]'),
+          research=root.querySelector('[data-weekly]');
+    const say = (node,msg)=>{const line=node.querySelector('[role=status]');if(line)line.textContent=msg;};
+    const btn=(action,text,extra='')=>'<button type="button" class="btn '+extra+'" data-business="'+action+'">'+esc(text)+'</button>';
+    const status='<p class="business-status" role="status"></p>';
+    let scripts=[],index=0,drafts={},busy=false,writing=false,clock=0,entered=performance.now(),visible=!document.hidden;
+    const tick=()=>{
+      let now=performance.now();
+      if(visible && ready.getBoundingClientRect().bottom>0 && ready.getBoundingClientRect().top<innerHeight)
+        clock+=Math.min(1500,now-entered);
+      entered=now;visible=!document.hidden;
+    };
+    const timer=setInterval(()=>{if(!root.isConnected)clearInterval(timer);else tick();},1000);
+    function paint(){
+      const s=scripts[index];
+      if(!s){ready.innerHTML='<p>There is no usable script yet.</p>'+btn('load','Check again')+status;return;}
+      const lines=drafts[s.id] || s.lines;
+      ready.innerHTML='<div class="business-top"><h2>Ready to record</h2><span>One take · No props</span></div>'+
+        '<div class="business-tabs" role="group" aria-label="Choose a script">'+scripts.map((item,i)=>
+        '<button type="button" data-index="'+i+'" aria-pressed="'+(i===index)+'">'+esc(titles[item.kind]||item.kind)+'</button>').join('')+'</div>'+
+        '<h3 dir="auto">'+esc(s.title)+'</h3><div class="read-lines" dir="auto">'+lines.map(l=>'<p>'+esc(l)+'</p>').join('')+'</div>'+
+        '<p class="business-source">'+esc(s.source_label || 'Practice example')+' · '+(s.generated?'AI draft':'Suggested wording')+'</p>'+
+        (s.confirmation?'<label class="business-check"><input type="checkbox" data-confirm-fact> '+esc(s.confirmation)+'</label>':'')+
+        '<div class="business-actions">'+btn('record','Record this script','primary')+btn('edit','Edit words','quiet')+
+        btn('refresh','Write three new scripts','quiet')+'</div>'+status;
+      ready.querySelector('[data-business=refresh]').disabled=writing;
+      if(writing)say(ready,'Writing from your workspace sources. You can still record this version.');
+    }
+    function edit(){
+      const script=scripts[index],lines=drafts[script.id]||script.lines;
+      ready.querySelector('.read-lines').innerHTML=lines.map((l,n)=>'<label>Line '+(n+1)+
+        '<textarea dir="auto" maxlength="600" rows="2">'+esc(l)+'</textarea></label>').join('');
+      ready.querySelector('.business-actions').innerHTML=btn('keep','Use these words','primary')+btn('cancel','Cancel');
+      ready.querySelector('textarea').focus();
+    }
+    async function load(){
+      ready.innerHTML='<p role="status">Finding the questions and scripts you can record now.</p>';
+      try {
+        const data=await api('/hooks/business/scripts');
+        if(!root.isConnected)return;
+        scripts=data.scripts || []; index=0; paint();
+        if(data.writer?.state==='writing'&&!writing)void refresh(true);
+      }catch(e){ready.innerHTML='<p>'+esc(e.message || 'Could not read the scripts.')+'</p>'+btn('load','Retry scripts')+status;}
+    }
+    async function refresh(resume){
+      if(writing)return;
+      writing=true; const at=Date.now();
+      try {
+        const button=ready.querySelector('[data-business=refresh]');if(button)button.disabled=true;
+        say(ready,'Checking your business questions and approved examples.');
+        let progress=resume?{state:'writing'}:await api('/hooks/business/refresh',{method:'POST'});
+        while(progress.state==='writing' && root.isConnected && Date.now()-at<280000){
+          say(ready,'Writing your three scripts · '+Math.floor((Date.now()-at)/1000)+' seconds. You can still record the current version.');
+          await interval(2400);if(!root.isConnected)return;
+          progress=await api('/hooks/business/writer',{retry:false});
+        }
+        if(progress.state!=='ready')throw Error(progress.state==='failed'?progress.message:'The writer did not finish. You can retry.');
+        if(ready.querySelector('textarea')||Object.keys(drafts).length||busy){
+          say(ready,'New scripts are available. Reload the page when you have finished editing.');
+          return;
+        }
+        await load();say(ready,'Three new scripts are ready.');
+      }catch(e){say(ready,e.message || 'Could not finish writing. Try again.');}
+      finally{writing=false; const b=ready.querySelector('[data-business=refresh]');if(b)b.disabled=false;}
+    }
+    async function record(){
+      const s=scripts[index], check=ready.querySelector('[data-confirm-fact]');
+      if(busy||!s)return;
+      if(check&&!check.checked){say(ready,'Check the detail above before recording.');check.focus();return;}
+      busy=true;tick(); const controls=[...ready.querySelectorAll('button:not(:disabled)')];
+      controls.forEach(b=>b.disabled=true);say(ready,'Checking the script and preparing your reader.');
+      let elapsed=0;
+      const heartbeat=setInterval(()=>{elapsed+=3;say(ready,'Opening your recording draft · '+elapsed+' seconds');},3000);
+      try{
+        const d=await api('/hooks/business/record',{method:'POST',body:{
+          script_id:s.id,confirmed:!!check?.checked,prep_seconds:Math.round(clock/1000),lines:drafts[s.id]||null}});
+        if(!root.isConnected)return;
+        const url=d.record_url||d.room_url;
+        if(!url||!/^\/(record\?|topics\/)/.test(url))throw Error('Open this draft from This week to continue.');
+        location.assign(prefix+url);
+      }catch(e){
+        say(ready,e.message||'Recording unavailable. Try again.');
+        if(e.status===409)ready.insertAdjacentHTML('beforeend',btn('load','Reload scripts'));
+      }finally{clearInterval(heartbeat);busy=false;controls.forEach(b=>b.disabled=false);}
+    }
+    ready.addEventListener('click',e=>{
+      const b=e.target.closest('button'); if(!b||b.disabled||busy)return;
+      if(b.hasAttribute('data-index')){if(ready.querySelector('textarea'))return say(ready,'Keep or cancel your changes first.');index=Number(b.dataset.index);paint();return;}
+      switch(b.dataset.business){
+        case 'load': drafts={};void load();break;
+        case 'refresh':void refresh(false);break;
+        case 'record':void record();break;
+        case 'edit':edit();break;
+        case 'cancel':paint();break;
+        case 'keep': {
+          const lines=[...ready.querySelectorAll('textarea')].map(t=>t.value.trim());
+          if(lines.some(l=>!l))return say(ready,'Each spoken line needs words.');
+          drafts[scripts[index].id]=lines; paint(); break;
+        }
+      }
+    });
+    root.closest('.page').addEventListener('click',e=>{
+      const b=e.target.closest('[data-script-instead]');if(!b||busy)return;
+      if(scripts.length&&!ready.querySelector('textarea')){
+        index=copy[b.dataset.scriptInstead]?.[2]||0;paint();
+        say(ready,'Spoken alternative. This version needs no extra footage.');
+      }
+      ready.scrollIntoView({block:'start'});
+    });
+    async function weekly(){
+      try{
+        const d=await api('/hooks/business/discovery');
+        const patterns=(d.patterns||[]).map(p=>'<article><h3>'+esc(p.name)+'</h3>'+
+          (p.examples||[]).map(x=>'<p>'+(safe(x.url)?'<a target="_blank" rel="noopener noreferrer" href="'+esc(x.url)+'">'+esc(x.title)+'</a>':esc(x.title))+
+          ' · '+esc(x.channel)+' · '+esc(date(x.observed_on))+'</p><p>'+esc([x.opening,x.proof,x.next_step].filter(Boolean).join(' '))+'</p>').join('')+
+          (p.candidate?'<p>New format to try. A recording guide is still needed.</p>':'<a href="#format-'+encodeURIComponent(p.format_id)+'">See the format</a>')+'</article>').join('');
+        research.innerHTML='<p><strong>'+esc(d.last_run_at?'Last check '+date(d.last_run_at):'Weekly creator research')+'</strong>'+
+          ' · '+esc(d.channels||0)+' channels · '+esc(d.videos||0)+' videos'+(d.next_due_at?' · Next check '+esc(date(d.next_due_at)):'')+'</p>'+
+          '<p>'+esc(d.detail||'')+'</p>'+(patterns||'<p>No repeated result verified yet. A recommendation needs a comparable history and matching evidence from two creators.</p>');
+      }catch(e){research.innerHTML='<p>'+esc(e.message)+'</p>'+btn('research','Retry weekly research');}
+    }
+    research.onclick=e=>{if(e.target.closest('[data-business=research]'))void weekly();};
+
+    const number=(k,label,v,max,required=false)=>'<label>'+esc(label)+'<input type="number" min="0" step="1" max="'+max+'" name="'+k+'" value="'+esc(String(v??''))+'"'+(required?' required':'')+'></label>';
+    function original(row,options){
+      const snapshot=[row.latest,row.seven_day].filter(Boolean).sort((a,b)=>b.through.localeCompare(a.through))[0];
+      const activity=row.posts.map(post=>{
+        const name=esc(post.platform+' · '+date(post.published_at));
+        return '<li>'+(safe(post.post_url)?'<a href="'+esc(post.post_url)+'" target="_blank" rel="noopener noreferrer">'+name+'</a>':name)+
+        (post.render_ref?' · Edit '+esc(post.render_ref):' · Edit unconfirmed')+
+        (post.metrics||[]).map(m=>' · '+esc(pretty(m.metric))+' '+esc(String(m.value))).join('')+'</li>';
+      }).join('');
+      const counts=snapshot?Object.entries(fields).map(([k,label])=>label+' '+snapshot[k]).join(' · '):'No checked result';
+      const timeLabels={combined:'prep and recording',prep:'prep only',recording:'recording only',manual:'confirmed total'};
+      const time=row.owner_seconds==null?'Time unmeasured':row.owner_seconds+'s '+(timeLabels[row.owner_time_source]||'observed');
+      const effort=number('owner_seconds','Total owner seconds',row.owner_time_source==='manual'?row.owner_seconds:null,604800)+
+        number('retakes','Retakes',null,10000)+number('edits','Manual edits',null,10000);
+      return '<details class="business-row"><summary>'+esc(row.title)+' · '+esc(pretty(row.status))+(row.day7_due?' · Week one due':'')+'</summary>'+
+        '<p>'+esc(pretty(row.format_id))+' · '+esc(time)+' · Retakes '+esc(String(row.retakes??'unknown'))+' · Edits '+esc(String(row.edits??'unknown'))+'</p>'+
+        (activity?'<ul>'+activity+'</ul><p>'+esc(counts)+'</p>':'')+
+        (row.seven_day?'<p>First week · '+esc(Object.entries(fields).map(([k,l])=>l+' '+row.seven_day[k]).join(' · '))+'</p>':'')+
+        '<form data-result-id="'+esc(row.candidate_id)+'">'+
+        (row.published_at?'<label>What did you check?<select name="window"><option value="">Effort only</option>'+
+          (row.day7_eligible||row.day7_due?'<option value="seven_day">First seven days</option>':'')+
+          '<option value="latest">Totals through today</option></select></label>'+
+          '<fieldset hidden disabled><legend>Unique people or bookings across all posts of this video</legend><div class="business-fields">'+
+          Object.entries(fields).map(([k,label])=>number(k,label,null,100000000,true)).join('')+'</div>'+
+          '<label>How do you know?<select required name="evidence"><option value="">Choose evidence</option>'+
+          Object.entries(options).map(([k,label])=>'<option value="'+esc(k)+'">'+esc(label)+'</option>').join('')+'</select></label></fieldset>':'')+
+        '<details><summary>Correct effort or draft status</summary><div class="business-fields">'+effort+'</div>'+
+        (!row.published_at?'<label>Draft status<select name="abandoned"><option value="">Keep current</option><option value="true">Abandoned</option><option value="false">Active</option></select></label>':'')+
+        '</details><button type="submit" class="btn">Save changes</button>'+status+'</form></details>';
+    }
+    function formatScore(x){
+      const first=x.week_one;
+      let text=pretty(x.format_id)+' · '+x.measured+' measured · '+x.inquiries+' inquiries · '+x.bookings+' bookings';
+      if(!first?.originals)return '<p>'+esc(text)+'</p>';
+      const rate=n=>Number(n.toPrecision(3)).toString();
+      return '<p><b>'+esc(text)+'</b><br>Week one · '+esc(first.originals+' originals · '+first.totals.qualified_replies+
+        ' qualified replies · '+first.totals.quotes+' quotes · '+rate(first.per_original.inquiries)+' inquiries per original · '+
+        rate(first.per_original.bookings)+' bookings per original')+
+        (first.timed?'<br>'+esc(rate(first.per_minute.inquiries)+' inquiries and '+rate(first.per_minute.bookings)+
+          ' bookings per owner minute across '+first.timed+' with complete time'):'<br>Owner time incomplete')+'</p>';
+    }
+    let resultsPage;
+    function paintResults(d,message){
+      resultsPage=d; const s=d.summary;
+      const checked=s.measured?(' · '+s.measured+' measured · '+s.inquiries+' inquiries · '+s.bookings+' bookings'):' · No checked business results';
+      result.innerHTML='<h3>Business results</h3><p>'+esc(s.published+' published originals · '+s.posts+' posts'+checked)+'</p>'+
+        '<p class="business-source">Count each original once. Report confirmed totals across all posts. Leave unmeasured videos blank.</p>'+
+        (d.by_format||[]).filter(x=>x.measured).map(formatScore).join('')+
+        status+(d.originals.length?d.originals.map(row=>original(row,d.evidence_options)).join(''):'<p>Choose a script to see your first recording here.</p>');
+      say(result,message||'');
+    }
+    result.onchange=e=>{
+      if(e.target.name!=='window')return;
+      const f=e.target.form, group=f.querySelector('fieldset'), w=e.target.value;
+      group.hidden=group.disabled=!w;
+      const row=resultsPage.originals.find(r=>r.candidate_id===f.dataset.resultId), saved=row?.[w];
+      for(const k of [...Object.keys(fields),'evidence'])f.elements[k].value=saved?.[k]??'';
+    };
+    result.onsubmit=async e=>{
+      e.preventDefault();const f=e.target,b=f.querySelector('[type=submit]');if(!b||b.disabled)return;
+      const data={candidate_id:f.dataset.resultId};
+      for(const [k,v] of new FormData(f)){
+        if(!v)continue;
+        data[k]=k==='abandoned'?v==='true':['window','evidence'].includes(k)?v:Number(v);
+      }
+      if(Object.keys(data).length===1)return say(f,'Enter a correction or choose a reporting window.');
+      b.disabled=true;say(f,'Checking the publication and saving your counts.');
+      try{
+        const d=await api('/hooks/business/results',{method:'POST',body:data});
+        paintResults(d,'Saved. Your totals now include this change.');
+        const updated=[...result.querySelectorAll('[data-result-id]')].find(n=>n.dataset.resultId===data.candidate_id);
+        if(updated){updated.closest('.business-row').open=true;say(updated,'Saved.');}
+      }catch(err){say(f,err.message||'Could not save your result.');b.disabled=false;}
+    };
+    const fetchResults=async()=>{
+      result.innerHTML='<p role="status">Matching originals, edits and published posts.</p>';
+      try{paintResults(await api('/hooks/business/results'));}
+      catch(e){result.innerHTML='<p>'+esc(e.message)+'</p>'+btn('results','Retry results');}
+    };
+    result.onclick=e=>{if(e.target.closest('[data-business=results]'))void fetchResults();};
+    result.parentNode.addEventListener('toggle',()=>{if(result.parentNode.open&&!result.hasChildNodes())void fetchResults();});
+    void load();void weekly();
+  };
+})();

@@ -721,4 +721,12 @@ def for_video(ws: uuid.UUID, week: str, candidate_id: str) -> list[dict[str, Any
             "script": entry.get("script"),
         })
         break
+    # An instant script has a permanent per-video choice, without taking
+    # another candidate's slot in the week picker.
+    if not out and active in BY_ID and not PREREQUISITES.get(active):
+        hook = BY_ID[active]
+        out.append({"id": hook.id, "name": hook.name, "what": hook.what,
+                    "record": hook.record, "coach": list(hook.coach) or [hook.record],
+                    "inputs": {}, "why": "Fits this script in a single take.", "ready_read": True,
+                    "chosen_by": "tce", "script": None})
     return out

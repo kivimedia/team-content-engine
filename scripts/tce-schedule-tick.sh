@@ -104,4 +104,15 @@ if [ "$(date -u +%M)" = "15" ] &&
     PYTHONPATH=src flock -n /tmp/tce-hook-study.lock timeout 240 .venv/bin/python -u scripts/tce_weekly_hook_study.py
   ) </dev/null >>"${LOG%.log}-hook-study.log" 2>&1 &
 fi
+
+# The existing cron checks once an hour. Each workspace independently
+# holds successful research and new scripts for seven days. Never delay the tick.
+if [ "$(date -u +%M)" = "00" ] && [ "$(env_value TCE_BUSINESS_TRENDS)" != "0" ] &&
+   [ -x "$APP_DIR/.venv/bin/python" ] && [ -f "$APP_DIR/scripts/business_trends_week.py" ]; then
+  (
+    cd "$APP_DIR" || exit 1
+    export PYTHONPATH="$APP_DIR/src"
+    exec timeout 25m "$APP_DIR/.venv/bin/python" -u scripts/business_trends_week.py
+  ) </dev/null >>"${LOG%.log}-trends.log" 2>&1 &
+fi
 exit "$FAILED"
