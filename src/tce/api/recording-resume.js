@@ -521,7 +521,7 @@
     const takes = (await soloStore("takes", "readonly", (s) => s.getAll())).filter((take) => take.done);
     if (!pieces.length && !takes.length) return;
     const progress = newProgress(pieces.length);
-    paintBar({ kind: "sending", progress: progressView(progress) });
+    showBar({ kind: "sending", progress: progressView(progress) });
     holdScreen();
     let failed = null;
     let told = false;
@@ -538,7 +538,7 @@
       }
       progress.sent += 1;
       progress.times.push(Date.now() - started);
-      paintBar({ kind: "sending", progress: progressView(progress) });
+      showBar({ kind: "sending", progress: progressView(progress) });
     }
     if (!failed) {
       const left = await soloStore("pieces", "readonly", (s) => s.getAll());
@@ -551,7 +551,7 @@
           });
           await soloStore("takes", "readwrite", (s) => s.delete(take.talkId));
           told = true;
-          paintBar({ kind: "sent", saved });
+          showBar({ kind: "sent", saved });
         } catch (error) {
           failed = error;
         }
@@ -559,11 +559,11 @@
     }
     letScreenGo();
     if (failed) {
-      paintBar({ kind: "waiting", error: failed });
+      showBar({ kind: "waiting", error: failed });
       clearTimeout(soloRetryId);
       soloRetryId = setTimeout(soloDrain, RETRY_MS);
     } else if (!told) {
-      paintBar({ kind: "done" });
+      showBar({ kind: "done" });
     }
   }
 
@@ -577,9 +577,25 @@
 
   /* -------------------------------------------------------------- the status */
 
+  // An automatic retry is not progress. Keep the existing warning until the server
+  // accepts a piece or reports an outcome. The studio card and shared page bar
+  // are separate displays. Both queues can report on the same bar.
+  function steadyStatus(publish) {
+    let waiting = false;
+    return (event) => {
+      if (waiting && event.kind === "sending" && !event.progress.sent) return;
+      if (waiting && event.kind === "waiting") return;
+      waiting = event.kind === "waiting";
+      publish(event);
+    };
+  }
+
+  const showBar = steadyStatus(paintBar);
+  const showStudio = steadyStatus((event) => listeners.forEach((listen) => listen(event)));
+
   function tell(event) {
-    if (listeners.length) listeners.forEach((listen) => listen(event));
-    else paintBar(event);
+    if (listeners.length) showStudio(event);
+    else showBar(event);
   }
 
   // The words for a take on its way, shared with the studio's card. Two parts, each its
@@ -613,7 +629,7 @@
       const header = document.querySelector("header.topbar");
       if (header) header.after(bar); else document.body.prepend(bar);
     }
-    const failed = event.kind === "waiting" || event.kind === "lost";
+    const failed = event.kind === "lost";
     bar.style.background = failed ? "#ffe1dc" : "#fff3c4";
     bar.style.color = failed ? "#6b1209" : "#10213b";
     bar.hidden = false;

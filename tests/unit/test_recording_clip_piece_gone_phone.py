@@ -135,3 +135,27 @@ def test_the_old_crash_answer_kept_the_phone_asking(studio, today_on):  # noqa: 
         assert "c1" in _left_on_phone(page)[0]
         context.close()
         browser.close()
+
+
+def test_retries_keep_one_steady_warning_until_upload_recovers(studio, today_on):  # noqa: F811
+    """T-28628: each retry repainted Sending and then a red failure on Today."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        browser, context, page, server = _run(pw, studio["base"], [(503, "offline")])
+        try:
+            page.wait_for_function("() => window.__barTexts.some(t => t.includes('not arrived'))")
+            page.evaluate("() => window.TCEResume.drain()")
+            page.evaluate("() => window.TCEResume.drain()")
+            assert server.finishes() >= 3
+            assert "c1" in _left_on_phone(page)[0]
+            texts = page.evaluate("() => window.__barTexts")
+            waiting = next(i for i, text in enumerate(texts) if "not arrived" in text)
+            assert len(texts[waiting:]) == 1, texts[waiting:]
+            server.answers = [(200, "")]
+            page.evaluate("() => window.TCEResume.drain()")
+            assert page.locator("#tceSavingBar").inner_text().startswith("Your video is on the server.")
+            assert _left_on_phone(page) == ({}, [])
+        finally:
+            context.close()
+            browser.close()
