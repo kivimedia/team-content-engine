@@ -106,7 +106,7 @@
     const next = ctx.format==='progress-series' && ctx.episode>1;
     const lines = (idea.steps || []).map((s,i)=>'<label><b>' + (i+1) + '. ' + esc(s.label) + '</b>' +
       '<span>' + esc(s.line || '') + '</span><textarea data-shot name="' + esc(s.step) + '" maxlength="500" rows="2">' +
-      (next ? '' : esc(s.say || s.line || '')) + '</textarea></label>').join('');
+      (next ? '' : esc(idea.steps.some(row=>Object.hasOwn(row,'say')) ? (s.say || '') : (s.line || ''))) + '</textarea></label>').join('');
     const sources = (idea.sources || []).filter(s => safeWeb(s.url)).map(s=>'<a href="' + esc(safeWeb(s.url)) +
       '" target="_blank" rel="noopener">' + esc(s.title || s.url) + '</a>').join(' · ');
     const asset=ctx.format==='sourced-reaction' ? '<label>Source footage<select data-asset><option value="native">Finish as a credited remix in the original platform</option><option value="owned">Use an image I own or have permission to use</option></select></label><label>Source credit<input data-credit maxlength="180"></label>' : '';

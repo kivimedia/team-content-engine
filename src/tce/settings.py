@@ -167,6 +167,7 @@ class Settings(BaseSettings):
     private_access_key: SecretStr = SecretStr("")
     editor_default_workspace_id: str = ""
     # The seeded, fictional demo creator pilots the studios before clients opt in.
+    trend_pilots: str = "{}"  # Public queries for explicitly enabled studio pilots only.
     studio_pilot_workspaces: str = "6e9faea3-412b-4839-90e7-77b67f654808"
     # A client's own login (comma list of <editor key>:<workspace uuid>). The proxy
     # injects that key for that client's Basic Auth user; the key is bound to its

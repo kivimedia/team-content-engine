@@ -454,7 +454,7 @@ function rebindIdeas(ideas, next) {
     let seen = false;
     try { seen = localStorage.getItem(visualHookSeenKey(asked, model.hooks[0].id)) === "1"; } catch { /* private mode */ }
     // A number hook with no number in its opening asks him once more, even if seen.
-    if ((!seen || model.number?.attention) && !live) openVisualHookSheet();
+    if (((!seen && !model.hooks[0].ready_read) || model.number?.attention) && !live) openVisualHookSheet();
   }
 
   /* 1-Dec (QC call): "we recommend the number is X, it's in the script, would you
@@ -1906,7 +1906,7 @@ function rebindIdeas(ideas, next) {
     state.beatPage = 0;
     state.currentBeat = null;
     renderBeats();
-    setMode(idea.continue_upload_id ? "script" : "points");
+    setMode(idea.continue_upload_id || idea.visual_hooks?.[0]?.ready_read ? "script" : "points");
     updateSessionLabels();
     try {
       // The camera first, so what it actually gave is written into the take set:
