@@ -52,6 +52,17 @@ main { width: min(100%, 980px); margin: 0 auto; }
 .idea-card:disabled { border-style: dashed; box-shadow: none; transform: none; color: var(--ink); }
 .idea-card strong { display: block; font-family: Georgia, serif; font-size: 1.35rem; line-height: 1.2; }
 .idea-card span { display: block; margin-top: 8px; color: #3d4b60; line-height: 1.4; }
+.record-facts { display: flex; align-items: center; gap: 5px 6px; flex-wrap: wrap; margin-top: 10px; }
+.record-facts .record-fact {
+  display: inline-block; max-width: 100%; padding: 4px 9px; border-radius: 7px;
+  margin: 0; font-size: .82rem; font-weight: 750; line-height: 1.35;
+  text-align: start; overflow-wrap: anywhere; background: #e7effb; color: #163d79;
+}
+.record-facts .record-fact span { display: inline; color: inherit; margin: 0; line-height: inherit; }
+.record-facts .record-hook { background: #deefe5; color: #1b533a; }
+.record-facts .record-trend { background: #eee7fb; color: #563384; }
+.record-facts .record-unassigned { background: #eff1f4; color: #455264; font-weight: 600; }
+#finishNext .record-facts { justify-content: center; }
 .idea-meta { margin-top: 12px; color: var(--lake); font-weight: 800; font-size: .9rem; }
 .empty { margin-top: 32px; border: 2px dashed var(--line); padding: 28px; text-align: center; }
 .ideas-section { margin-top: 38px; }

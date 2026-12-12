@@ -311,8 +311,38 @@ def library_json(upload: RecordingUpload, title: str) -> dict[str, Any]:
     }
 
 
+def _assignment_names(ws: uuid.UUID, upload: RecordingUpload) -> dict[str, str | None]:
+    """Show names only. A resumed take must not launch a new opening or coaching step."""
+    from tce.hooks import catalog, edit_open, format_library, formats
+
+    # An explicit no-hook choice must survive later changes to the topic.
+    try:
+        saved = edit_open.frozen(upload)
+    except (OSError, ValueError):
+        saved = {}
+    cache = (getattr(upload, "edit_plan", None) or {}).get("creatorz") or {}
+    if isinstance(saved, dict):
+        hook = catalog.BY_ID.get(saved.get("hook_id"))
+    elif cache.get("studio_receipt"):
+        hook = catalog.BY_ID.get(cache["studio_receipt"].get("id"))
+    else:
+        # Older takes without snapshots follow the same assignments as the editor.
+        hook = edit_open.hook_on(ws, upload.candidate_id)
+    if cache.get("format_receipt"):
+        trend = formats.BY_ID.get(cache["format_receipt"].get("id"))
+    else:
+        match = format_library.format_on(ws, upload.candidate_id, upload.packet_id)
+        trend = match[0] if match else None
+    return {
+        "assigned_visual_hook_name": hook.name if hook else None,
+        "assigned_trend_name": trend.name if trend else None,
+    }
+
+
 async def waiting_list(db: AsyncSession, ws: uuid.UUID) -> list[dict[str, Any]]:
     """The studio's "To continue recording" tab: oldest sent first."""
+    from tce.editorial.recording_length import recording_length
+
     uploads = [
         u
         for u in (
@@ -349,6 +379,8 @@ async def waiting_list(db: AsyncSession, ws: uuid.UUID) -> list[dict[str, Any]]:
                 "big_idea": candidate.lesson,
                 "bullets": packet.bullets or [],
                 "script_phrases": packet.script_phrases or [],
+                "video_length": recording_length(candidate, packet),
+                **_assignment_names(ws, upload),
                 # The opening was already chosen and said: the rest has no hook step.
                 "hook_options": [],
                 "selected_hook_id": packet.selected_hook_id,

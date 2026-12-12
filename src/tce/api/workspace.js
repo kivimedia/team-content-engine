@@ -765,7 +765,8 @@
   }
 
   function topicsStatus(data) {
-    return data.total + " " + plural(data.total, "idea") + " " + esc(data.filter_label).toLowerCase();
+    var label = data.filter_label === "Ideas for any time" ? "for any time" : data.filter_label;
+    return data.total + " " + plural(data.total, "idea") + " " + esc(label).toLowerCase();
   }
 
   function topicsHtml(data, turnedDown) {
@@ -795,6 +796,9 @@
       html += "</div>";
     }
 
+    if (ownerFilters && data.filter === "evergreen") {
+      html += '<p class="section-hint">These ideas are waiting for your decision and don’t depend on current news.</p>';
+    }
     var topics = data.topics || [];
     if (!topics.length) {
       if (data.withheld_note) {

@@ -3,6 +3,21 @@
 /* A Hebrew workspace reads one sentence per line (5-Oct): he films walk and talk,
    one sentence at a time, so each sentence of a point or a phrase is its own line.
    Any other language keeps the item whole, exactly as before. */
+// Recording choices show saved assignments only. A recommended effect and a
+// spoken opening are both different from an assigned visual hook.
+function recordingFacts(idea) {
+  const names = (saved, items) => [...new Set([saved, ...(Array.isArray(items) ? items : [])
+    .filter(item => item?.id).map(item => item.name)]
+    .filter(name => typeof name === "string" && name.trim()).map(name => name.trim()))];
+  const hooks = names(idea.assigned_visual_hook_name, idea.visual_hooks);
+  const trends = names(idea.assigned_trend_name, idea.trend_formats);
+  const length = idea.video_length === "short" ? "Super short" :
+    idea.video_length === "medium" ? "1m video" : "Regular length";
+  const status = hooks.length || trends.length ? "" :
+    idea.no_visual_hook ? "No visual hook" : "No hook assigned";
+  return { length, hooks, trends, status };
+}
+
 function initialReaderMode(idea, preference) {
   const script = Array.isArray(idea?.script_phrases) && idea.script_phrases.some(line => String(line || "").trim());
   if (!script) return "points";
@@ -316,6 +331,7 @@ function rebindIdeas(ideas, next) {
       const status = item.saved ? "Saved" : item.session ? "Awaiting save" :
         (batchQueueReady && !batchIdea(item) ? "Currently unavailable" : "");
       li.textContent = item.title + (status ? " · " + status : "");
+      if (batchQueueReady && !status) addRecordingFacts(li, batchIdea(item));
       return li;
     }));
     const button = $("batchNext");
@@ -1096,6 +1112,33 @@ function rebindIdeas(ideas, next) {
     });
   }
 
+  function addRecordingFacts(host, idea) {
+    if (!idea) return;
+    const facts = recordingFacts(idea);
+    const row = document.createElement("div");
+    row.className = "record-facts";
+    function chip(type, label, names = []) {
+      const tag = document.createElement("span");
+      tag.className = "record-fact record-" + type;
+      const text = document.createElement("span");
+      text.textContent = label;
+      tag.appendChild(text);
+      for (const name of names) {
+        const value = document.createElement("bdi");
+        value.textContent = name;
+        tag.append(" · ", value);
+      }
+      row.appendChild(tag);
+    }
+    chip("length", facts.length);
+    if (facts.trends.length) chip("trend", "Trend", facts.trends);
+    if (facts.hooks.length) chip("hook", "Visual hook", facts.hooks);
+    if (facts.status) chip("unassigned", facts.status);
+    const title = host.querySelector("strong");
+    if (title) title.after(row);
+    else host.appendChild(row);
+  }
+
   function renderContinueQueue() {
     const queue = $("queue");
     queue.replaceChildren();
@@ -1116,6 +1159,7 @@ function rebindIdeas(ideas, next) {
         ? (item.full_retake ? "Preparing the new take for editing" : "Being joined to the first part for editing")
         : item.active_session_id ? "Continue your recording" : "Finish this video";
       card.disabled = building;
+      addRecordingFacts(card, item);
       card.addEventListener("click", () => chooseIdea(item));
       queue.appendChild(card);
     });
@@ -1148,6 +1192,7 @@ function rebindIdeas(ideas, next) {
       else if (idea.active_session_id) meta.textContent = building ? status : "Continue your recording";
       else meta.remove();
       card.disabled = building;
+      addRecordingFacts(card, idea);
       card.addEventListener("click", () => chooseIdea(idea));
       queue.appendChild(card);
     });
@@ -1165,6 +1210,7 @@ function rebindIdeas(ideas, next) {
     button.hidden = !next;
     if (!next) return;
     button.textContent = `Record next: ${next.title}`;
+    addRecordingFacts(button, next);
     button.onclick = () => chooseIdea(next);
   }
 

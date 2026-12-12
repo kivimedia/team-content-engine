@@ -28,7 +28,13 @@ def test_unapproved_software_queue_recovers_plain_english_pitch_and_excludes_new
     idea = saved_build("An AI post drafter that hands over the finished post first",
                        "Send the caption and photos with one word to approve.")
     assert lineup.is_code_topic(idea)
-    assert "software" in inbox.filters_for(OWNER, True)[0]
+    keys, labels = inbox.filters_for(OWNER, True)
+    assert "software" not in keys and "software" in inbox.OWNER_HIDDEN_FILTERS
+    assert "code" not in keys and keys.count("builds") == 1
+    assert labels["builds"] == "From my builds"
+    assert labels["evergreen"] == "Ideas for any time"
+    assert "evergreen" in keys
+    assert inbox._matches("builds", idea, None)
     assert inbox._matches("software", idea, None)
     for decision in ("discuss", "away", "later", "this_week", "improve"):
         assert not inbox._matches("software", idea, SimpleNamespace(decision=decision))
@@ -116,6 +122,8 @@ async def test_code_filter_applies_before_limit_and_excludes_assigned_topics(
     assert response.status_code == 200, response.text
     result = response.json()
     assert (result["filter"], result["total"]) == ("software", 2)
+    assert "software" not in {f["key"] for f in result["filters"]}
+    assert result["filter_label"] == "About software"
     assert [r["title"] for r in result["topics"]] == ["Now review your hook"]
     response = await client.get("/api/v1/editorial/topics?filter=software", headers=headers(uuid4()))
     assert response.status_code == 400

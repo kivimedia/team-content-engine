@@ -42,6 +42,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tce.editorial.recording_length import recording_length
 from tce.api.private_access import refuse_lane_workspace, require_private_workspace, scoped_editor_workspace
 from tce.db.session import get_db
 from tce.db.workspace_filter import workspace_asr_hints, workspace_language
@@ -2744,6 +2745,7 @@ async def recording_queue(
                 "active_session_id": str(active.id) if active else None,
                 "active_session_status": active.status if active else None,
                 "on_the_way": candidate.id in arriving,
+                "video_length": recording_length(candidate, packet),
                 "visual_hooks": visual_hooks,
                 "visual_hook_offer": visual_offer,
                 "no_visual_hook": hook_library.no_visual(ws, str(candidate.id)),

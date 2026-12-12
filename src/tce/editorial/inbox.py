@@ -58,9 +58,10 @@ from tce.models.editorial_workspace import TOPIC_DECISIONS, TopicDecision, Weekl
 FILTERS = ("best", "calls", "code", "news", "evergreen", "later", "away")
 # The owner's last three tabs are his sorting since 18-Nov-2026 (T-22744): Needs
 # AI work, Needs my thinking, Bad. Good is the week itself. "later" stays a filter
-# a saved link can still ask for, but it is no longer a tab he is offered.
-OWNER_FILTERS = ("all", "best", "calls", "builds", "software", "news", "evergreen", "improve", "discuss", "away")
-OWNER_HIDDEN_FILTERS = ("later", "copy")
+# a saved link can still ask for. The software and copywriting workshop links
+# also remain usable without duplicating the source filters in Topics.
+OWNER_FILTERS = ("all", "best", "calls", "builds", "news", "evergreen", "improve", "discuss", "away")
+OWNER_HIDDEN_FILTERS = ("later", "copy", "software")
 
 # A subject for the owner's recording workshop. Provenance is still calls, builds or news.
 _COPY_SUBJECT = re.compile(
@@ -95,7 +96,8 @@ OWNER_FILTER_LABELS = {
     "away": "Bad",
     "calls": "From my calls",
     "builds": "From my builds",
-    "software": "Code ideas",
+    "software": "About software",
+    "evergreen": "Ideas for any time",
     "code": "From my builds",  # alias for saved links
     "news": "From the news",
 }
