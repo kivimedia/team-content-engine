@@ -311,3 +311,59 @@ body.has-player,body.has-player.device-voice { padding-bottom:var(--player-space
   font: inherit; font-size: 1rem; font-weight: 800; cursor: pointer;
 }
 .editor-panel .type-toggle { margin: 0 0 4px; }
+
+/* A continuous reading column. The recap always precedes the chapter it leads into. */
+:root { --paper: #fff; }
+.topbar { padding-inline: max(12px, calc((100vw - 720px) / 2)); }
+.topbar .icon-button { background: #edf3ff; color: var(--lake); border-radius: 10px; }
+.book-mic { width: auto; min-height: 46px; height: auto; padding: 8px 16px; gap: 6px; border: 0;
+  font-size: 18px; border-radius: 9px; font-weight: 700; }
+.book-mic svg { width: 23px; }
+#bookMain { padding: 18px 20px 50px; }
+#lastChapter { border-inline-start: 3px solid #8da6cf; padding-inline-start: 16px; margin: 4px 0 24px; }
+#lastNumber, #reviewContext, #chapterPart { color: #425c80; font-weight: 650; font-size: 16px; }
+#lastTitle { margin: 3px 0 5px; font-size: 20px; line-height: 1.3; }
+#lastRecap { font-size: 17px; line-height: 1.45; color: var(--body); margin: 0; }
+.review-focus, .layout-plan { margin: 0; padding: 0; border: 0; border-radius: 0; }
+.review-focus h1, .chapter-head h1 { margin: 5px 0 12px; font: 700 clamp(29px, 5vw, 38px)/1.1 Georgia, serif; letter-spacing: -.02em; }
+#focusIdea, #planIdea { margin: 0 0 18px; color: var(--body); font-size: 19px; line-height: 1.45; }
+#outlineHeading, .plan-h, #discussionTitle { margin: 0 0 7px; font-size: 18px; line-height: 1.35; }
+#outlineHeading, .plan-h { margin-top: 18px; }
+.plan-covers { gap: 7px; line-height: 1.45; font-size: 18px; padding-inline-start: 1.55em; }
+.plan-covers li { padding-inline-start: 5px; }
+.plan-covers li::marker { color: #2e579c; font-weight: 700; }
+#discussion, .plan-question { margin: 20px 0 0; padding: 16px 18px; background: #edf4ff; border: 0; border-radius: 10px; }
+#discussionTitle, .plan-question h2 { color: #244f96; margin-top: 0; }
+#focusQuestion, #planQuestion { font-size: 18px; line-height: 1.45; margin: 0; }
+#keyboardSlot, #planKeyboard { margin-top: 8px; }
+#listTalk { font-size: 17px; font-weight: 650; border: 0; padding-inline: 0; background: transparent; color: #1642aa; }
+.reading-links { margin: 14px 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.reading-links .review-link, .reading-links .btn, .plan-actions .btn { border-radius: 8px; min-height: 46px; font-size: 17px; }
+.reading-links .review-link { margin: 0; background: var(--lake); color: #fff; }
+.reading-links .review-link:hover, .book-mic:not(.on):hover { background: #153c99; }
+#writingNext { display: flex; align-items: center; padding: 15px 0; color: #1746b0; text-decoration: none;
+  border-top: 1px solid var(--line); font-weight: 650; font-size: 17px; line-height: 1.4; }
+#writingNext::after { content: "›"; font-size: 26px; margin-left: auto; padding-left: 12px; }
+#writingNext:hover, #listTalk:hover { text-decoration: underline; }
+#everythingSummary { font-size: 17px; }
+#lastChapter, #reviewFocus, #writingNext, #layoutPlan { overflow-wrap: anywhere; }
+#editorPanel { scroll-margin-top: 100px; }
+#chapterView:has(#layoutPlan:not([hidden])) .chapter-meta { display: none; }
+#chapterView:has(#layoutPlan:not([hidden])) #paragraphs { display: none; }
+#layoutApprovedLine, #writeAskedLine, #versionProgress, #planLead { font-size: 16px; line-height: 1.45; }
+#versionProgress { color: var(--moss); }
+@media (max-width: 520px) {
+  #bookMain { padding: 12px 16px 32px; }
+  #lastChapter { margin-bottom: 18px; padding-inline-start: 12px; }
+  #lastRecap, #lastNumber, #reviewContext, #chapterPart { font-size: 16px; }
+  #focusIdea, #planIdea, .plan-covers, #focusQuestion, #planQuestion { font-size: 17px; }
+  .topbar { grid-template-columns: 44px minmax(0,1fr) auto; gap: 6px; padding-inline: 9px; }
+  .book-mic { padding-inline: 10px; gap: 4px; font-size: 16px; }
+  .topbar .film-button { font-size: 15px; max-width: 76px; padding: 4px; border-radius: 8px; }
+  .reading-links > * { width: 100%; justify-content: center; }
+  .chapter-head h1 { font-size: 27px; }
+}
+
+.plan-covers li[aria-current] { color: #163e91; font-weight: 700; }
+#noteHistory summary { font-size: 17px; }
+#discussion + #outlineHeading { margin-top: 18px; }
