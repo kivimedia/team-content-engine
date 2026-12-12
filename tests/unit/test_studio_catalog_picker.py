@@ -96,13 +96,16 @@ def test_catalog_picker_and_direct_link_reach_the_last_card(
                 last_name = "מרוץ נגד השעון"
             else:
                 hebrew_prompt = "כל 12 הפורמטים לטרנדים"
-                last_name = "עורכים השוואה עיוורת בין שתי אפשרויות"
+                assert expected_id == "format-book-alphabet"
+                last_name = "ספר לכל אות"
             localized = page.get_by_role("combobox", name=hebrew_prompt)
             localized.wait_for()
             assert page.locator('html[lang="he"][dir="rtl"]').count() == 1
             assert localized.locator("option").first.text_content() == hebrew_prompt
             option_labels = localized.locator("option").all_text_contents()[1:]
             assert option_labels[-1] == last_name
+            if path == "trends":
+                assert "עורכים השוואה עיוורת בין שתי אפשרויות" in option_labels
             assert all(any("א" <= char <= "ת" for char in name) for name in option_labels)
             assert localized.input_value() == expected_id
             if proof_dir:
