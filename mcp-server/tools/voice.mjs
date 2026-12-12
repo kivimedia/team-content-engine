@@ -557,6 +557,29 @@ export function register(server, call, { reply, failure, shortId }) {
     return { review, text: lines.join('\n') };
   }
 
+  // Only the owner's opt-in creative brief asks for this context. Never put
+  // private notes into the speakable answer. Missing, denied or slow context
+  // must leave the original answer intact, even during a mixed-version release.
+  const studioOption = { type: 'boolean', description: 'Only for owner studio calls when the brief explicitly requests it.' };
+  async function studioContext(enabled, topic) {
+    if (enabled !== true) return {};
+    let timer;
+    try {
+      const path = '/hooks/studio-memory' + (topic ? '?topic=' + encodeURIComponent(topic) : '');
+      const result = await Promise.race([
+        call('GET', path),
+        new Promise((resolve) => { timer = setTimeout(() => resolve(null), 400); }),
+      ]);
+      const data = result?.data;
+      if (!result?.ok || !Array.isArray(data?.preferences) || !Array.isArray(data?.decisions)) return {};
+      return { studio_memory: { preferences: data.preferences, decisions: data.decisions } };
+    } catch {
+      return {};
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   server.tool(
     'tce_week',
     'This week at a glance: the recording list in order with each script\'s state (or that he '
@@ -568,6 +591,7 @@ export function register(server, call, { reply, failure, shortId }) {
       + 'a change to one of them takes the id listed here. For weekly planning or brainstorming '
       + 'openings and trends, set workshop=true to see build, copywriting and news pitches, visual formats and dated observations.',
     { type: 'object', properties: {
+      studio: studioOption,
       subject: { type: 'string', enum: ['code'], description: 'Review software topics awaiting a decision and evidenced build demos.' },
       workshop: { type: 'boolean', description: 'Discuss ideas, hooks, trends or the weekly mix.' },
       count: { type: 'integer', description: 'How many distinct titles the creator asked for, up to 15.' },
@@ -575,11 +599,12 @@ export function register(server, call, { reply, failure, shortId }) {
         properties: { build: { type: 'integer' }, copy: { type: 'integer' }, news: { type: 'integer' } },
         required: ['build', 'copy', 'news'] },
     } },
-    async ({ subject, workshop = false, mix, count: requestedCount } = {}) => {
+    async ({ subject, workshop = false, mix, count: requestedCount, studio: recall } = {}) => {
+      const studioRead = studioContext(recall);
       if (subject === 'code') {
         const limit = Number.isInteger(requestedCount) ? Math.min(15, Math.max(1, requestedCount)) : 15;
         const { review, text } = await readCodeReview(limit, requestedCount !== undefined);
-        return reply(text, { code_review: review });
+        return reply(text, { code_review: review, ...await studioRead });
       }
       workshop = workshop || Boolean(mix) || requestedCount !== undefined;
       const today = await call('GET', '/editorial/today');
@@ -696,6 +721,7 @@ export function register(server, call, { reply, failure, shortId }) {
           + 'A null list is unavailable; an empty list means there were no matching candidates.');
       }
       return reply(lines.join('\n'), {
+        ...await studioRead,
         ...(codePreview ? { code_review: codePreview.review } : {}),
         ...(workshop ? { workshop: workshopData } : {}),
         trend_ideas: trends,
@@ -717,10 +743,10 @@ export function register(server, call, { reply, failure, shortId }) {
       + 'aloud only the part he asked about.',
     {
       type: 'object',
-      properties: { topic: { type: 'string', description: 'Id, short id, or words from the title.' } },
+      properties: { studio: studioOption, topic: { type: 'string', description: 'Id, short id, or words from the title.' } },
       required: ['topic'],
     },
-    async ({ topic }) => {
+    async ({ topic, studio }) => {
       // Reading: the only close title may be read back; he hears which one it is.
       const found = await resolve(topic);
       if (found.stop) return found.stop;
@@ -782,7 +808,7 @@ export function register(server, call, { reply, failure, shortId }) {
         }
       }
       if (t.research?.state === 'done' && t.research.summary) lines.push(t.research.summary);
-      return reply(lines.join('\n'), t);
+      return reply(lines.join('\n'), { ...t, ...await studioContext(studio, t.candidate_id) });
     },
   );
 

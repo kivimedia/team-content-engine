@@ -4447,3 +4447,55 @@ def test_while_reviewing_code_a_news_job_does_not_interrupt_or_consume_the_next_
     }})
     assert "Found a build" in result["texts"][2] and "Found news" not in result["texts"][2]
     assert "Found news" in result["texts"][3] and "Found a build" not in result["texts"][3]
+
+
+def test_owner_studio_reads_only_when_opted_in_and_returns_evidence_to_the_brain():
+    memory = {
+        "preferences": [{"scope": "angle", "title": "Proof", "note": "Show the inbox first"}],
+        "decisions": [{"decision": "away", "title": "Twelve tips"}],
+    }
+    out = run({
+        "steps": [
+            step("tce_week"),
+            step("tce_topic", topic=SID),
+            step("tce_week", studio=True),
+            step("tce_topic", topic=SID, studio=True),
+        ],
+        "responses": {
+            "GET /editorial/today": {"ok": True, "data": {"week": {"source_counts": {}}}},
+            "GET /editorial/voice/topic": FOUND,
+            "GET /hooks/studio-memory": {"ok": True, "data": memory},
+        },
+    })
+    for tool in ("tce_week", "tce_topic"):
+        assert out["schemas"][tool]["properties"]["studio"]["type"] == "boolean"
+    reads = [r["key"] for r in out["sent"] if "studio-memory" in r["key"]]
+    assert reads == ["GET /hooks/studio-memory", f"GET /hooks/studio-memory?topic={CID}"]
+    for i in (0, 1):
+        assert "Show the inbox first" not in out["seen"][i]
+    for i in (2, 3):
+        assert "Show the inbox first" in out["seen"][i]
+        assert "Twelve tips" in out["seen"][i]
+    assert "Nobody opens the report" in out["seen"][3]
+    assert all(row["key"].startswith("GET ") for row in out["sent"])
+
+
+def test_studio_memory_unavailable_or_denied_keeps_the_normal_answer():
+    out = run({
+        "steps": [
+            step("tce_topic", topic=SID),
+            step("tce_topic", topic=SID, studio=True),
+            step("tce_topic", topic=SID, studio=True),
+            step("tce_topic", topic=SID, studio="true"),
+        ],
+        "responses": {
+            "GET /editorial/voice/topic": FOUND,
+            "GET /hooks/studio-memory": [
+                {"ok": False, "status": 403, "data": {"detail": "private owner material"}},
+                {"ok": False, "status": 503, "data": {"detail": "offline"}},
+            ],
+        },
+    })
+    assert out["seen"] == [out["seen"][0]] * 4
+    assert out["texts"] == [out["texts"][0]] * 4
+    assert len([r for r in out["sent"] if "studio-memory" in r["key"]]) == 2

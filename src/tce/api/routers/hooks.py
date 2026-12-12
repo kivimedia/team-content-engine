@@ -49,7 +49,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, 
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from tce.api.private_access import require_private_workspace, scoped_editor_workspace, studio_pilot
+from tce.api.private_access import require_private_access, require_private_workspace, scoped_editor_workspace, studio_pilot
 from tce.api.routers.editorial import get_editorial_sessionmaker
 from tce.editorial import lineup as lineup_service
 from tce.editorial.common import open_session
@@ -398,6 +398,26 @@ async def decide_format(
                 background.add_task(trend_idea.think, sm, ws, format_id, generation)
     lineup = await _lineup(sm, ws)
     return await _page(ws, _week_key(), lineup, editor_key)
+
+
+@router.get("/studio-memory", dependencies=[Depends(require_private_access)])
+async def get_studio_memory(
+    response: Response,
+    topic: uuid.UUID | None = None,
+    ws: uuid.UUID = Depends(require_private_workspace),
+    sm: Any = Depends(get_editorial_sessionmaker),
+) -> dict[str, Any]:
+    """Owner voice pilot only. Scoped studio clients cannot read these notes."""
+    from tce.editorial.news_rules import owner_policy
+    from tce.editorial.studio_memory import studio_memory
+
+    # require_owner permits studio pilot clients. Require the owner's private
+    # principal above AND a configured owner workspace, even for service keys.
+    if not owner_policy(ws):
+        raise HTTPException(status_code=403, detail="Not available for this workspace")
+    response.headers["Cache-Control"] = "private, no-store"
+    async with open_session(sm) as db:
+        return await studio_memory(db, ws, topic)
 
 
 @router.get("/trend-ideas")
