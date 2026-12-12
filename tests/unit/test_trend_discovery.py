@@ -75,7 +75,7 @@ def test_success_refresh_review_and_expiration(setup, monkeypatch):
     result = d.refresh(focus)
     assert result["state"] == "ok" and result["videos"] == 8
     assert not result["patterns"]
-    assert d.refresh(focus)["skipped"] and calls == [ws]
+    assert d.refresh(focus)["skipped"] and calls == [ws, ws]
     assert not library.store_path(ws).exists()  # no API writer collision
     assert d.summary(uuid.uuid4())["videos"] == 0
 
@@ -101,7 +101,7 @@ def test_success_refresh_review_and_expiration(setup, monkeypatch):
     with pytest.raises(ValueError):
         d.review(ws, [first])
     d.refresh(focus)
-    assert calls == [ws, ws]
+    assert calls == [ws] * 4
 
 
 def test_bad_review_is_atomic_and_no_titles_or_views_become_patterns(setup, monkeypatch):
@@ -156,7 +156,7 @@ def test_failure_retries_without_redating_old_samples(setup, monkeypatch):
     assert result["state"] == "failed" and result["observed_at"] == first
     assert result["videos"] == 0 and not d.signals(ws)
     assert d.refresh(scope)["skipped"]
-    at[0] += timedelta(days=15)
+    at[0] += timedelta(days=22)
     d.refresh(scope)
     assert d._read(ws)["samples"] == []
 

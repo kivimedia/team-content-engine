@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from tce.api.routers.editorial import get_editorial_sessionmaker
+from tce.hooks.discovery_trials import trial_scripts
 from tce.hooks import business_results, discovery, library, ready_scripts, studio_drafts
 
 
@@ -65,8 +66,12 @@ async def _write(sm, ws):
 
 
 async def start(sm, ws, body: Start):
-    data = await ready_scripts.page(sm, ws)
-    script = next((s for s in data["scripts"] if s["id"] == body.script_id), None)
+    choices = (
+        trial_scripts(ws, discovery.summary(ws))
+        if body.script_id.startswith("trial-")
+        else (await ready_scripts.page(sm, ws))["scripts"]
+    )
+    script = next((s for s in choices if s["id"] == body.script_id), None)
     if not script:
         raise library.HookError(
             "stale_script", "The available scripts changed. Reload and review this one again.", 409
@@ -148,7 +153,8 @@ def routes(access):
 
     @router.get("/discovery")
     async def research(ws: uuid.UUID = Depends(access)):
-        return discovery.summary(ws)
+        report = discovery.summary(ws)
+        return {**report, "trials": trial_scripts(ws, report)}
 
     @router.get("/results")
     async def results(

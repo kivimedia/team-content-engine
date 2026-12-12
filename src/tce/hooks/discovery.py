@@ -18,12 +18,13 @@ import uuid
 import httpx
 
 from tce.hooks import formats, library, trending
-from tce.hooks.discovery_feed import Focus, YouTube
+from tce.hooks.discovery_feed import Focus, collect_week
+from tce.hooks.discovery_trials import experiments, reason, shortlist, spoken_example
 
 WEEK = timedelta(days=7)
 MIN_REVIEW_VIEWS = 100  # Keep very small samples out of the recommendation queue.
 RETRY = timedelta(hours=12)
-KEEP = timedelta(days=21)
+KEEP = timedelta(days=28)
 
 
 def _now() -> datetime:
@@ -124,6 +125,7 @@ def _peers(data: dict, row: dict) -> list[dict]:
             sample["channel_id"] != row["channel_id"]
             or sample["video_id"] == row["video_id"]
             or sample["published_at"] >= row["published_at"]
+            or sample["observed_at"] > row["observed_at"]
             or (sample["seconds"] <= 60) != (row["seconds"] <= 60)
         ):
             continue
@@ -134,15 +136,37 @@ def _peers(data: dict, row: dict) -> list[dict]:
     return [s for _, s in sorted(pool.values(), key=lambda x: (x[0], x[1]["video_id"]))[:3]]
 
 
-def _candidates(data: dict, at: datetime) -> list[dict]:
+def _observations(data: dict, at: datetime, *, historical: bool) -> list[dict]:
+    """One eligible measurement per upload. Older evidence may only corroborate a fresh hit."""
     if not _fresh(data, at):
         return []
-    found = []
-    for row in data["samples"]:
-        if not row["fits"] or row["observed_at"] != data["observed_at"] or _age(row) > WEEK:
+    samples = data["samples"]
+    early = {(s["video_id"], s["published_at"]) for s in samples if _age(s) < timedelta(hours=12)}
+    latest = {}
+    for row in samples:
+        elapsed = at - datetime.fromisoformat(row["observed_at"])
+        if not timedelta(0) <= elapsed < KEEP or historical != (elapsed >= WEEK):
             continue
+        vid = row["video_id"]
+        if not row["fits"] or historical and vid not in data.get("reviews", {}):
+            continue
+        # A first look before 12h cannot be compared. Permit its next weekly
+        # measurement only if the earlier snapshot of the same upload exists.
+        age = _age(row)
+        if age > WEEK and (age > timedelta(days=8) or (vid, row["published_at"]) not in early):
+            continue
+        if vid not in latest or row["observed_at"] > latest[vid]["observed_at"]:
+            latest[vid] = row
+    found = []
+    for row in latest.values():
+        review = data.get("reviews", {}).get(row["video_id"])
         peers = _peers(data, row)
         qualifies = len(peers) == 3 and all(row["views"] > p["views"] for p in peers)
+        # Once weekly creators can lose the oldest baseline by the next scan.
+        # Keep the exact qualified observation date, never extend its lifetime
+        # or carry that decision over to a newer measurement of the same clip.
+        if historical and review and review.get("qualified_at") == row["observed_at"]:
+            qualifies = True
         found.append(
             {
                 **_receipt(row),
@@ -150,10 +174,19 @@ def _candidates(data: dict, at: datetime) -> list[dict]:
                 "comparisons": [_receipt(p) for p in peers],
                 "exceeds_comparisons": qualifies,
                 "eligible_for_review": qualifies and row["views"] >= MIN_REVIEW_VIEWS,
-                "review": data.get("reviews", {}).get(row["video_id"]),
+                "review": review,
+                "historical": historical,
             }
         )
     return sorted(found, key=lambda x: (x["exceeds_comparisons"], x["views"]), reverse=True)
+
+
+def _candidates(data: dict, at: datetime) -> list[dict]:
+    return _observations(data, at, historical=False)
+
+
+def _history(data: dict, at: datetime) -> list[dict]:
+    return _observations(data, at, historical=True) if data.get("reviews") else []
 
 
 def _candidate(item: dict) -> bool:
@@ -168,14 +201,17 @@ def _candidate(item: dict) -> bool:
     )
 
 
-def _patterns(rows: list[dict]) -> list[dict]:
+def _patterns(rows: list[dict], history: list[dict] | None = None) -> list[dict]:
     groups: dict[str, dict[str, dict]] = {}
-    for v in rows:
+    current_ids = {v.get("video_id") for v in rows}
+    for v in [*rows, *(history or [])]:
         review = v["review"]
         if v["views"] < MIN_REVIEW_VIEWS or not v["exceeds_comparisons"] or not review:
             continue
         fid = review["format_id"]
         if fid not in formats.BY_ID and not _candidate(review):
+            continue
+        if v.get("historical") and (fid not in groups or v.get("video_id") in current_ids):
             continue
         group = groups.setdefault(fid, {})
         group.setdefault(
@@ -201,7 +237,7 @@ def _status(data: dict, at: datetime) -> dict:
     if state in {"ok", "partial"} and not _fresh(data, at):
         state = "stale"
     rows = _candidates(data, at)
-    patterns = _patterns(rows)
+    patterns = _patterns(rows, _history(data, at))
     detail = data.get("detail") or "No weekly observations yet."
     if state == "stale":
         detail = "These observations expired. A fresh search is due."
@@ -221,6 +257,9 @@ def _status(data: dict, at: datetime) -> dict:
         "next_due_at": data.get("next_due_at"),
         "channels": data.get("channels", 0) if _fresh(data, at) else 0,
         "videos": len(rows),
+        "matched_channels": len({v["channel_id"] for v in rows}),
+        "shortlisted": len(shortlist(rows)),
+        "experiments": experiments(rows, patterns),
         "patterns": patterns,
         "detail": detail,
         "reviewed": sum(bool(r["review"]) for r in rows),
@@ -243,8 +282,11 @@ def signals(ws: uuid.UUID) -> list[dict]:
     """Dated source cards. Keep unreviewed examples clearly separated from patterns."""
     try:
         data = _read(ws)
-        rows = _candidates(data, _now())
-        verified = {e["video_id"] for p in _patterns(rows) for e in p["examples"]}
+        at = _now()
+        rows = _candidates(data, at)
+        verified = {
+            e["video_id"] for p in _patterns(rows, _history(data, at)) for e in p["examples"]
+        }
     except (ValueError, TypeError, KeyError, OSError):
         return []
     signals = []
@@ -277,7 +319,12 @@ def signals(ws: uuid.UUID) -> list[dict]:
 
 
 def review_queue(ws: uuid.UUID) -> list[dict]:
-    return [v for v in _candidates(_read(ws), _now()) if not v["review"]]
+    rows = [v for v in _candidates(_read(ws), _now()) if not v["review"]]
+    first = shortlist(rows)
+    for v in rows:
+        v["shortlisted"] = v["video_id"] in first
+        v["research_reason"] = reason(v)
+    return sorted(rows, key=lambda v: first.index(v["video_id"]) if v["shortlisted"] else len(first))
 
 
 def review(ws: uuid.UUID, items: list[dict]) -> dict:
@@ -322,8 +369,15 @@ def review(ws: uuid.UUID, items: list[dict]) -> dict:
                 raise ValueError(
                     "Describe the opening, visible proof and next step in your own words."
                 )
+            trial = spoken_example(item["trial_lines"]) if "trial_lines" in item else None
             reviews[vid] = {
+                **({"trial_lines": trial} if trial else {}),
                 "reviewed_at": at.isoformat(),
+                **(
+                    {"qualified_at": available[vid]["observed_at"]}
+                    if available[vid]["eligible_for_review"]
+                    else {}
+                ),
                 "format_id": item["format_id"],
                 **({"format_name": item["format_name"].strip()} if _candidate(item) else {}),
                 **{k: item[k].strip() for k in fields},
@@ -348,17 +402,16 @@ def refresh(focus: Focus) -> dict:
             next_due_at=(at + RETRY).isoformat(),
         )
         _save(ws, data)
-        client = None
+        calls = searches = 0
         try:
             key = trending.youtube_key()
             if key:
                 with httpx.Client(timeout=12) as http:
-                    client = YouTube(http, key)
-                    samples, channels = client.collect(focus, at)
+                    samples, channels, calls, searches, partial = collect_week(http, key, focus, at)
                 data["samples"].extend(samples)
                 data.update(
-                    state="ok",
-                    detail="",
+                    state="partial" if partial else "ok",
+                    detail="Only part of the weekly search finished." if partial else "",
                     observed_at=at.isoformat(),
                     channels=channels,
                     next_due_at=(at.replace(minute=0, second=0) + WEEK).isoformat(),
@@ -376,6 +429,6 @@ def refresh(focus: Focus) -> dict:
         _save(ws, data)
         return {
             **_status(data, at),
-            "calls": client.calls if client else 0,
-            "searches": client.searches if client else 0,
+            "calls": calls,
+            "searches": searches,
         }

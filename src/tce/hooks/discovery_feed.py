@@ -162,6 +162,7 @@ class YouTube:
         self.http = http
         self.key = key
         self.calls = self.searches = 0
+        self.tracked_playlists = set()
 
     def get(self, endpoint: str, **params) -> list[dict]:
         if self.calls >= MAX_CALLS or endpoint == "search" and self.searches >= MAX_SEARCHES:
@@ -204,9 +205,9 @@ class YouTube:
                 q=term,
                 order="viewCount",
                 relevanceLanguage=workspace_language(focus.workspace),
-                maxResults=15,
+                maxResults=50,
             )
-            for s in items[:15]:
+            for s in items[:50]:
                 vid = (s.get("id") or {}).get("videoId", "")
                 if isinstance(vid, str) and VIDEO_ID.fullmatch(vid):
                     ids[vid] = None
@@ -257,4 +258,41 @@ class YouTube:
                 if isinstance(vid, str) and VIDEO_ID.fullmatch(vid) and vid not in ids:
                     wanted[vid] = None
         include(self.videos(list(wanted)))
+        self.tracked_playlists.update(uploads)
         return list(samples.values()), len(uploads)
+
+
+def batches(focus: Focus, at: datetime) -> list[Focus]:
+    """Cover four public topics a week, first following seeds, then finding new channels."""
+    terms = focus.queries
+    if len(terms) > 4:
+        offset = ((at.date().toordinal() // 7) * 4) % len(terms)
+        terms = (terms[offset:] + terms[:offset])[:4]
+    return [
+        Focus(focus.workspace, terms[i : i + 2], focus.seeds if i == 0 else (), focus.owner)
+        for i in range(0, len(terms), 2)
+    ]
+
+
+def collect_week(http, key, focus: Focus, at: datetime) -> tuple:
+    samples, channels = {}, set()
+    calls = searches = 0
+    partial = False
+    for part in batches(focus, at):
+        client = YouTube(http, key)
+        try:
+            rows, _ = client.collect(part, at)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, RuntimeError):
+            if not samples:
+                raise
+            partial = True
+            break
+        finally:
+            calls += client.calls
+            searches += client.searches
+        channels.update(client.tracked_playlists)
+        for row in rows:
+            prior = samples.get(row["video_id"])
+            if prior is None or (row["fits"] and not prior["fits"]):
+                samples[row["video_id"]] = row
+    return list(samples.values()), len(channels), calls, searches, partial
