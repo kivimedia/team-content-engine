@@ -31,6 +31,7 @@ from sqlalchemy.pool import NullPool
 from tce.api import dashboard
 from tce.api.routers import content_runs as content_runs_router
 from tce.api.routers import editorial as editorial_router
+from tce.api.routers import hooks as hooks_router
 from tce.api.routers import production as prod
 from tce.db.session import get_db
 from tce.editorial.lineup import week_start_for
@@ -133,6 +134,7 @@ def studio(monkeypatch, tmp_path):
     app = FastAPI()
     app.include_router(dashboard.router)
     app.include_router(prod.router, prefix="/api/v1")
+    app.include_router(hooks_router.router, prefix="/api/v1")
     app.include_router(editorial_router.router, prefix="/api/v1")
     # The page asks whether a worker is running before he presses anything, so the
     # harness serves that route too rather than letting it 404 into the console.
@@ -225,6 +227,9 @@ def test_phone_hook_chooser_selects_a_new_version_and_locks_after_a_clip(studio,
         # Choosing the opening is its own step now, before the studio opens.
         chooser = page.locator("#hookView")
         chooser.wait_for(state="visible")
+        assert page.locator("#hookView .hook-option:visible").count() == 1
+        assert page.locator("#hookView .hook-why:visible").count() == 0
+        page.click("#hookView .hook-alternatives > summary")
         layout = page.evaluate(LAYOUT_JS)
         assert layout["overflowX"] is False, layout
         assert layout["cardCount"] == 3
@@ -242,6 +247,8 @@ def test_phone_hook_chooser_selects_a_new_version_and_locks_after_a_clip(studio,
         with page.expect_response(
             lambda r: "/choose-hook" in r.url and r.request.method == "POST"
         ) as chosen:
+            if not page.locator("#hookView .hook-alternatives").evaluate("el => el.open"):
+                page.click("#hookView .hook-alternatives > summary")
             page.locator("#hookView .hook-option").nth(1).locator(".hook-use").click()
         assert chosen.value.status == 200
         chooser.wait_for(state="hidden")
@@ -370,6 +377,8 @@ def test_a_flagged_opening_keeps_the_studio_closed_and_says_why(studio, tmp_path
         with page.expect_response(
             lambda r: "/choose-hook" in r.url and r.request.method == "POST"
         ) as chosen:
+            if not page.locator("#hookView .hook-alternatives").evaluate("el => el.open"):
+                page.click("#hookView .hook-alternatives > summary")
             page.locator("#hookView .hook-option").nth(1).locator(".hook-use").click()
         assert chosen.value.status == 200
         flagged = chosen.value.json()
@@ -399,6 +408,7 @@ def test_a_flagged_opening_keeps_the_studio_closed_and_says_why(studio, tmp_path
             timeout=60000,
         ) as take_set:
             # By id: his pick (the flagged one) is now the recommended, first card.
+            page.click("#hookView .hook-alternatives > summary")
             page.locator("#hookView .hook-option[data-hook-id='hook-1'] .hook-use").click()
         assert fixed.value.status == 200
         assert (fixed.value.json()["version"], fixed.value.json()["status"]) == (3, "ready")
@@ -949,6 +959,8 @@ def test_a_pick_waits_for_its_whole_script_with_a_progress_line(studio, tmp_path
         hint = page.locator("#hookView .hook-view-hint").text_content()
         assert "whole script" in hint and "stays the same" not in hint, hint
 
+        if not page.locator("#hookView .hook-alternatives").evaluate("el => el.open"):
+            page.click("#hookView .hook-alternatives > summary")
         page.locator("#hookView .hook-option").nth(2).locator(".hook-use").click()
         page.wait_for_function(
             "() => document.querySelector('#hookView .hook-option[data-hook-id=\"hook-3\"] .hook-use')"
@@ -998,6 +1010,8 @@ def test_no_writer_capacity_keeps_the_opening_and_says_so(studio, tmp_path, monk
         page.wait_for_selector(".idea-card")
         page.click(".idea-card")
         page.locator("#hookView").wait_for(state="visible")
+        if not page.locator("#hookView .hook-alternatives").evaluate("el => el.open"):
+            page.click("#hookView .hook-alternatives > summary")
         page.locator("#hookView .hook-option").nth(1).locator(".hook-use").click()
         page.wait_for_selector("#hookView .hook-option[data-hook-id='hook-2'] .hook-note")
         after = page.evaluate(PROGRESS_JS, "hook-2")
@@ -1054,6 +1068,9 @@ def test_phone_opening_is_asked_again_on_a_video_answered_before(studio, tmp_pat
         page.wait_for_selector(".idea-card")
         page.click(".idea-card")
         page.locator("#hookView").wait_for(state="visible", timeout=10000)
+        assert page.locator("#hookView .hook-option:visible").count() == 1
+        assert page.locator("#hookView .hook-why:visible").count() == 0
+        page.click("#hookView .hook-alternatives > summary")
         layout = page.evaluate(LAYOUT_JS)
         assert layout["overflowX"] is False, layout
         assert layout["cardCount"] == 3 and layout["smallTargets"] == 0, layout
@@ -1133,6 +1150,7 @@ def test_phone_he_writes_his_own_opening_and_the_script_follows_it(studio, tmp_p
         page.wait_for_selector(".idea-card")
         page.click(".idea-card")
         page.locator("#hookView").wait_for(state="visible")
+        page.click("#hookView .hook-alternatives > summary")
         before = page.evaluate(OWN_JS)
         assert not before["overflowX"] and before["fits"] and before["belowTheOpenings"], before
         assert before["inputFontPx"] >= 16 and before["buttonHeight"] >= 44, before

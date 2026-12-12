@@ -104,7 +104,7 @@ def make_preview(source, output, duration, hook, inputs, plan, transcript, pictu
     def mask(t):
         return foreground.read(frame(t))
 
-    files = {p["id"]: reels.pictures_dir(source) / Path(p["file"]).name for p in pictures}
+    files = {p["id"]: p["_approved"] if isinstance(p.get("_approved"), Path) else reels.pictures_dir(source) / Path(p["file"]).name for p in pictures}
     renderer = OpeningRenderer(recipe, SIZE, frame, mask, files, (plan.get("overrides") or {}).get("accent"))
     output.parent.mkdir(exist_ok=True, parents=True)
     with ForegroundMasks() as foreground, tempfile.TemporaryDirectory(dir=output.parent) as folder:

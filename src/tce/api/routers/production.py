@@ -1353,7 +1353,15 @@ async def _render_creatorz(
         reuse_moments = saved.get("key") == key and saved.get("moments")
         shots = await asyncio.to_thread(creatorz_reels.shots_for, tight, words) if hook or fmt or not reuse_moments else []
         inputs = (plan.get("overrides") or {}).get("studio_inputs") or (plan.get("studio_opening") or {}).get("inputs") or {}
-        recipe = edit_open.recipe(hook, shots, pictures, inputs) if hook is not None else None
+        from tce.hooks import auto_inputs
+        assets = list(pictures)
+        approved = auto_inputs.studio_proof(
+            ws, (plan.get("studio_opening") or {}).get("candidate_id"),
+            hook.id if hook else None, inputs, assets,
+        )
+        if approved:
+            assets.append({"id": approved.stem, "file": approved.name})
+        recipe = edit_open.recipe(hook, shots, assets, inputs) if hook is not None else None
         if recipe and fmt:
             from tce.hooks import format_edit
             recipe["format_labels"] = format_edit.ensure_beats([], shots, fmt)[2]
@@ -1388,7 +1396,8 @@ async def _render_creatorz(
         made = await creatorz_reels.render_reel(
             src=src, words=words, keep=tight, lang=lang, work=work, moments=moments,
             **({"studio_opening":recipe, "studio_pictures":{
-                str(p["id"]):str(creatorz_reels.pictures_dir(src) / Path(str(p["file"])).name) for p in pictures
+                str(p["id"]): str(approved if approved and p["id"] == approved.stem else
+                                  creatorz_reels.pictures_dir(src) / Path(str(p["file"])).name) for p in assets
             }} if recipe else {}),
             punchline=chosen["punchline"], bed=None if fmt and fmt.id=="beat-montage" else creatorz_reels.bed_for(upload_id), on_status=report,
             caption_gap_s=caption_gap_s(plan.get("overrides")),
@@ -1523,6 +1532,13 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
                 from tce.production.creatorz.engine.creatorz_reel.opening import overlay_encoded
                 pictures = creatorz_reels.pictures_of(plan)
                 files = {str(p["id"]):creatorz_reels.pictures_dir(src)/Path(str(p["file"])).name for p in pictures}
+                from tce.hooks import auto_inputs
+                approved = auto_inputs.studio_proof(
+                    ws, requested_opening.get("candidate_id"), hook.id, requested_opening.get("inputs"), pictures,
+                )
+                if approved:
+                    files[approved.stem] = approved
+                    pictures.append({"id": approved.stem, "file": approved.name})
                 recipe = edit_open.recipe(hook, creatorz_reels.shots_for(keep, []), pictures, requested_opening.get("inputs"))
                 if hook.id == "hands-sound-first" and (not source_media.get("has_audio") or silent_montage):
                     recipe.update(state="needs_input", reason="Use an edit that keeps the recorded action sound.")
@@ -1683,6 +1699,12 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
             revisions = dict((row.edit_plan or {}).get("studio_revisions") or {})
             revisions[delivered_ref] = {
                 **requested_opening, "render_ref": delivered_ref, "requested_hook_id":requested_opening.get("hook_id"),
+                "rendered_at": _utcnow().isoformat(),
+                # Comparisons require the same source take, kept frames, captions, speed, style and format.
+                "body_signature": hashlib.sha256(json.dumps([
+                    str(upload_id), frame_keep(keep), srt_text, speed, row.edit_plan["rendered_style"],
+                    fmt.id if fmt else None,
+                ], separators=(",", ":")).encode()).hexdigest(),
                 "hook_id":actual_opening.get("id") if actual_opening.get("state")=="applied" else None,
                 "state": actual_opening.get("state") or ("needs_input" if requested_opening.get("hook_id") else "none"),
                 "reason": actual_opening.get("reason") or (style_failure or ""),
@@ -1691,7 +1713,7 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
             }
             if sidecar.get("backdrop") or "backdrop_delivery" in (row.edit_plan or {}):
                 row.edit_plan = {**(row.edit_plan or {}), "backdrop_delivery": sidecar.get("backdrop")}
-            if studio_revision:
+            if studio_revision or actual_opening.get("state") == "applied":
                 row.edit_plan = {**(row.edit_plan or {}), "studio_opening":requested_opening, "studio_revisions":revisions}
             kept_s = sum(e - b for b, e in keep)
             what = (
@@ -2695,7 +2717,10 @@ async def recording_queue(
         # hook pick can reach (this week's, not filmed) gets the offer.
         visual_offer = None
         if not visual_hooks and str(candidate.id) in pickable:
-            script_text = " ".join([hook_number.opening_text(packet), *map(str, packet.script_phrases or [])])
+            script_text = " ".join(map(str, packet.script_phrases or [])).strip()
+            opening = hook_number.opening_text(packet).strip()
+            if opening and not script_text.startswith(opening):
+                script_text = f"{opening} {script_text}".strip()
             visual_offer = hook_library.recommend(ws, str(candidate.id), script_text, has_format=bool(trend_formats))
             if visual_offer is not None:
                 visual_offer["preview_url"] = f"hooks/{visual_offer['id']}/preview"
@@ -6378,8 +6403,18 @@ async def publish_video(
         async with rows:
             async with session_factory()() as s:
                 pub = (await _publications(s, ws, upload_id))[platform]
+                sent_ref = fields.pop("_submitted_render", None)
                 for k, v in fields.items():
                     setattr(pub, k, v)
+                if sent_ref:
+                    # Pin at scheduler handoff, before a later edit can replace render_ref.
+                    # A scheduled row contributes nothing until a public permalink is confirmed.
+                    from tce.hooks.studio_outcomes import pin
+                    current = (await s.execute(select(RecordingUpload).where(
+                        RecordingUpload.workspace_id == ws, RecordingUpload.id == upload_id
+                    ).with_for_update())).scalar_one_or_none()
+                    if current is not None and current.render_ref == sent_ref:
+                        pin(current, pub, sent_ref)
                 await s.commit()
 
     # Review 5-Oct: the schedule-* skills post to the owner's accounts. A client's post
@@ -6477,6 +6512,9 @@ async def _publish_side_by_side(
             return
         if at:
             await mark(platform, status="scheduled", scheduled_for=at, external_id=result["row_id"],
+                       # LinkedIn retrieves a mutable URL asynchronously. Without a file
+                       # acknowledgement the upload cannot be credited to a particular cut.
+                       _submitted_render=opening_sent["render_ref"] if opening_sent and platform != "linkedin" else None,
                        detail=f"Scheduled for {at_iso}")
             return
         url = result["url"]

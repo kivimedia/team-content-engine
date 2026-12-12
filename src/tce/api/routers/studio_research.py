@@ -47,6 +47,7 @@ class Result(BaseModel):
     value: float = Field(ge=0, allow_inf_nan=False)
     exposures: int | None = Field(default=None, gt=0)
     organic: bool = True
+    confirmed_version: bool = False
 
 
 class Retry(BaseModel):

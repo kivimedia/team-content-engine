@@ -26,7 +26,7 @@
       window.TCE_EARLY_QUEUE.response.catch(function () {});
     })();
   </script>
-  <link rel="stylesheet" href="recording.css">
+  <link rel="stylesheet" href="recording.css?v=20261212-hooks">
 </head>
 <body>
   <header class="topbar">
@@ -96,9 +96,17 @@
     <section id="hookView" class="hook-view" hidden aria-labelledby="hookViewTitle">
       <div class="hook-view-head">
         <p class="kicker">Step 1 of 2</p>
-        <h1 id="hookViewTitle">Choose how it opens</h1>
+        <h1 id="hookViewTitle">Your opening</h1>
         <p id="hookViewIdea" class="hook-view-idea"></p>
-        <p class="hook-view-hint">How it opens. The whole script, points and lines, is written to follow from the opening you pick.</p>
+        <p class="hook-view-hint">The whole script follows the opening you choose.</p>
+        <div id="openingPreview" hidden>
+          <div class="opening-preview-line">
+            <strong id="openingPreviewName"></strong>
+            <button type="button" id="openingPreviewPlay" class="visual-hook-how">Play preview</button>
+          </div>
+          <video id="openingPreviewClip" muted playsinline preload="none" hidden></video>
+          <span id="openingPreviewStatus" role="status"></span>
+        </div>
         <!-- Filled when the version he chose cannot be recorded (28-Sep review). -->
         <div id="hookViewFlags" class="hook-flags" role="alert" hidden></div>
         <!-- T-28433: the visual hook TCE recommends for this video, before he records. -->
@@ -231,8 +239,8 @@
         <nav id="beatRail" class="beat-rail" aria-label="Jump to a point"></nav>
         <div class="reader-main">
           <div class="tabs" role="tablist" aria-label="Reader mode">
-            <button id="pointsTab" class="tab is-active" type="button" role="tab" aria-selected="true">Points</button>
-            <button id="scriptTab" class="tab" type="button" role="tab" aria-selected="false">Full script</button>
+            <button id="pointsTab" class="tab" type="button" role="tab" aria-selected="false">Points</button>
+            <button id="scriptTab" class="tab is-active" type="button" role="tab" aria-selected="true">Full script</button>
             <!-- At the right end of this bar, not on the rail: in a split-screen
                  half the rail is too short for five buttons and pushed A+ under
                  the header. Swap words and video; words over the video. -->
@@ -371,6 +379,6 @@
 </script>
   <script src="take-reward.js" defer></script>
   <script src="recording-resume.js" defer></script>
-  <script src="recording.js" defer></script>
+  <script src="recording.js?v=20261212-hooks" defer></script>
 </body>
 </html>

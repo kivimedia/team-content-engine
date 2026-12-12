@@ -616,3 +616,14 @@ body.solo-page { min-height: 100dvh; display: grid; grid-template-rows: auto 1fr
 .hook-view-visual p:empty { display: none; }
 .hook-view-visual-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .hook-view-visual-actions [hidden] { display: none; }
+
+/* Show the line first, keeping alternatives and editorial notes available. */
+.hook-alternatives, .hook-reason { min-width: 0; }
+.hook-alternatives > summary, .hook-reason > summary { cursor: pointer; font-size: 1rem; color: var(--lake); font-weight: 750; min-height: 44px; padding-block: 11px; }
+.hook-alternatives > article { margin-block-end: 12px; }
+#openingPreview { margin-top: 12px; }
+.opening-preview-line { display: flex; gap: 10px; justify-content: space-between; align-items: center; }
+.opening-preview-line strong { font-size: 1rem; min-width: 0; overflow-wrap: anywhere; }
+#openingPreviewStatus { font-size: .95rem; color: #34435a; }
+#openingPreviewClip:not([hidden]) { display: block; margin: 8px auto; max-height: min(32dvh, 300px); max-width: 100%; border-radius: 10px; }
+#hookView .hook-options > .hook-option .hook-text { font-size: 1.4rem; }

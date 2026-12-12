@@ -131,3 +131,45 @@ def test_phone_recommends_a_visual_hook_before_recording(studio, tmp_path, monke
         assert page.locator("#hookOfferSheet").is_hidden() and page.locator("#visualHook").is_hidden()
         assert not errors, errors
         browser.close()
+
+
+def test_one_tap_uses_the_previewed_opening_and_keeps_reader_preference(studio, tmp_path):  # noqa: F811
+    """Accepting the prepared visual cannot launch a rewrite or lose the chosen line."""
+    from playwright.sync_api import sync_playwright
+
+    cid = studio["candidate_id"]
+    with sync_playwright() as pw:
+        browser = _launch(pw)
+        page = browser.new_page(viewport=PHONE, is_mobile=True, has_touch=True, permissions=["camera", "microphone"])
+        _to_step(page, studio["base"])
+        assert page.locator("#hookView .hook-option:visible").count() == 1
+        assert page.locator("#hookView .hook-why:visible").count() == 0
+        assert page.locator("#hookView .hook-own:visible").count() == 0
+        line = page.locator("#hookView .hook-option:visible .hook-text").inner_text()
+        preview = page.locator("#openingPreviewName").inner_text()
+        page.click("#openingPreviewPlay")
+        page.wait_for_function("document.getElementById('openingPreviewClip').currentTime > 0.01")
+        page.wait_for_function("document.getElementById('openingPreviewClip').paused", timeout=7500)
+        assert page.locator("#openingPreviewClip").evaluate("v => v.currentTime") <= 3.6
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.screenshot(path=str(tmp_path / "one-opening.png"), full_page=True)
+        with page.expect_response(lambda r: r.url.endswith("/pick")) as applied:
+            page.locator("#hookView .hook-option:visible .hook-use").click()
+        assert applied.value.status == 200, applied.value.text()[:260]
+        page.wait_for_selector("#studioView:not([hidden])")
+        assert page.locator("#scriptTab").get_attribute("aria-selected") == "true"
+        assert line in page.locator("#reader").inner_text()
+        assert page.locator("#visualHookTitle").inner_text() == preview
+        assert page.locator("#visualHookSheet").is_hidden()
+        assignments = library.for_video(WS, hooks_router._week_key(), cid)
+        assert assignments[0]["script"]["state"] == "fitted"
+        page.click("#pointsTab")
+        page.reload()
+        _to_step(page, studio["base"])
+        page.locator("#hookView .hook-option:visible .hook-use").click()
+        page.wait_for_selector("#studioView:not([hidden])")
+        assert page.locator("#pointsTab").get_attribute("aria-selected") == "true"
+        page.click("#scriptTab")
+        assert line in page.locator("#reader").inner_text()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        browser.close()

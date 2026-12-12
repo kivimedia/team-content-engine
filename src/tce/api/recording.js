@@ -3,6 +3,13 @@
 /* A Hebrew workspace reads one sentence per line (5-Oct): he films walk and talk,
    one sentence at a time, so each sentence of a point or a phrase is its own line.
    Any other language keeps the item whole, exactly as before. */
+function initialReaderMode(idea, preference) {
+  const script = Array.isArray(idea?.script_phrases) && idea.script_phrases.some(line => String(line || "").trim());
+  if (!script) return "points";
+  if (idea.continue_upload_id || !idea.bullets?.length) return "script";
+  return preference === "points" ? "points" : "script";
+}
+
 function readerSentences(text, lang) {
   const value = String(text || "");
   if (lang !== "he") return [value];
@@ -454,7 +461,7 @@ function rebindIdeas(ideas, next) {
     let seen = false;
     try { seen = localStorage.getItem(visualHookSeenKey(asked, model.hooks[0].id)) === "1"; } catch { /* private mode */ }
     // A number hook with no number in its opening asks him once more, even if seen.
-    if ((!seen || model.number?.attention) && !live) openVisualHookSheet();
+    if ((model.number?.attention || (!seen && model.number)) && !live) openVisualHookSheet();
   }
 
   /* 1-Dec (QC call): "we recommend the number is X, it's in the script, would you
@@ -514,9 +521,10 @@ function rebindIdeas(ideas, next) {
       const response = await fetch(`${apiV1}/hooks/for/${encodeURIComponent(idea.candidate_id)}`, { credentials: "same-origin" });
       const result = await answer(response);
       const pick = result.hooks?.find((item) => item.id === hookId);
-      if (state.idea !== idea || !pick) return;
+      if (state.idea !== idea) return;
+      if (!pick) throw new Error("The opening changed elsewhere. Refresh to see the current one.");
       const script = pick.script;
-      if (script?.state && script.state !== "writing") {
+      if (script?.state !== "writing") {
         const data = await api(`/recording-queue?candidate=${encodeURIComponent(idea.candidate_id)}`);
         if (state.idea !== idea) return;
         const fresh = data.ideas?.find((row) => row.candidate_id === idea.candidate_id);
@@ -539,7 +547,7 @@ function rebindIdeas(ideas, next) {
         renderHookPanel(idea);
         renderBeats();
         setMode(state.mode);
-        showNotice(script.detail || "The opening is ready.", 6500);
+        showNotice(script?.detail || "The opening is ready.", 6500);
         return;
       }
       const seconds = Math.round((Date.now() - started) / 1000);
@@ -603,9 +611,52 @@ function rebindIdeas(ideas, next) {
     return model;
   }
 
+  function paintOpeningPreview(idea, offer) {
+    const preview = $("openingPreview");
+    const clip = $("openingPreviewClip");
+    const active = visualHookModel({hooks: idea?.visual_hooks}, apiV1);
+    const id = active.show ? active.hooks[0].id : offer?.id;
+    const url = active.clip || offer?.clip;
+    preview.hidden = !id || !url || (window.TCE_SCOPED && !window.TCE_STUDIO_PILOT);
+    clip.pause();
+    clip.removeAttribute("src");
+    clip.load();
+    if (preview.hidden) return;
+    $("openingPreviewName").textContent = active.title || offer.name;
+    $("openingPreviewStatus").textContent = "Example of the first 3 seconds";
+    $("openingPreviewPlay").textContent = "Play preview";
+    clip.onerror = () => {
+      if (!clip.hasAttribute("src")) return;
+      const demo = apiV1 + "/hooks/" + encodeURIComponent(id) + "/demo";
+      if (clip.getAttribute("src") !== demo) {
+        clip.src = demo;
+        $("openingPreviewStatus").textContent = "Practice example";
+        clip.play().catch(() => {});
+      } else {
+        $("openingPreviewStatus").textContent = "This example is unavailable. You can still read your script.";
+        $("openingPreviewPlay").hidden = true;
+      }
+    };
+    clip.ontimeupdate = () => {
+      if (clip.currentTime >= 3 && !clip.paused) clip.pause();
+    };
+    clip.onpause = clip.onended = () => { $("openingPreviewPlay").textContent = "Replay preview"; };
+    clip.onplay = () => { $("openingPreviewPlay").textContent = "Pause preview"; };
+    $("openingPreviewPlay").hidden = false;
+    $("openingPreviewPlay").onclick = () => {
+      if (!clip.paused) { clip.pause(); return; }
+      if (!clip.hasAttribute("src")) clip.src = url;
+      clip.hidden = false;
+      clip.currentTime = 0;
+      clip.play().catch(() => {});
+    };
+    clip.hidden = true;
+  }
+
   function paintHookViewOffer(idea) {
     const box = $("hookViewVisual");
     const model = paintHookOffer(idea);
+    paintOpeningPreview(idea, model);
     box.hidden = !model.show && !model.off;
     if (box.hidden) return;
     $("hookViewVisualLabel").textContent = model.off ? "Visual hook" : "Visual hook, recommended";
@@ -625,6 +676,7 @@ function rebindIdeas(ideas, next) {
     $("hookOfferWhat").textContent = model.what;
     $("hookOfferWhy").textContent = model.why;
     $("hookOfferState").textContent = "";
+    $("openingPreviewClip").pause();
     const clip = $("hookOfferClip");
     if (clip.getAttribute("src") !== model.clip) clip.src = model.clip;
     clip.play().catch(() => { /* a muted loop; the still frame is enough */ });
@@ -658,6 +710,13 @@ function rebindIdeas(ideas, next) {
   // His yes to a recommended hook (or one of the others) is the same pick as the
   // Hook Studio and the swap menu: the hook goes on this video and the opening is
   // rewritten for it.
+  function offeredInputs(idea, hookId) {
+    const offer = idea.visual_hook_offer;
+    const selected = [offer, ...(offer?.others || [])].find(item => item?.id === hookId);
+    const comment = selected?.inputs?.comment;
+    return hookId === "comment-answer" && comment ? { inputs: { comment } } : {};
+  }
+
   async function useOfferedHook(hookId, button, status) {
     const idea = state.idea;
     if (!idea || (state.recorder && state.recorder.state !== "inactive")) return;
@@ -666,7 +725,8 @@ function rebindIdeas(ideas, next) {
     button.textContent = "Switching";
     status.textContent = "";
     try {
-      await hooksApi(`/${encodeURIComponent(hookId)}/pick`, { candidate_id: idea.candidate_id });
+      await hooksApi(`/${encodeURIComponent(hookId)}/pick`, { candidate_id: idea.candidate_id, ...offeredInputs(idea, hookId) });
+      if (state.idea !== idea) return;
       // He has just seen it here: its own coaching sheet does not open over him again.
       try { localStorage.setItem(visualHookSeenKey(idea.candidate_id, hookId), "1"); } catch { /* private mode */ }
       closeHookOfferSheet();
@@ -676,7 +736,7 @@ function rebindIdeas(ideas, next) {
         $("hookViewVisualName").textContent = `${state.hookOffer?.id === hookId ? state.hookOffer.name : "Your pick"}: on this video`;
       }
       await refreshFittedOpening(idea, hookId, onStep ? $("hookViewVisualState") : status);
-      if (onStep && state.idea === idea) repaintOpenings(idea);
+      if (onStep && state.idea === idea && !$("hookView").hidden) repaintOpenings(idea);
     } catch (error) {
       button.disabled = false;
       button.textContent = label;
@@ -1331,6 +1391,17 @@ function rebindIdeas(ideas, next) {
     }
   }
 
+  function readerPreference() {
+    try { return localStorage.getItem("tce-reader-preference" + pathPrefix); }
+    catch { return null; }
+  }
+
+  function preferMode(mode) {
+    try { localStorage.setItem("tce-reader-preference" + pathPrefix, mode); }
+    catch { /* storage may be disabled */ }
+    setMode(mode);
+  }
+
   function setMode(mode) {
     state.mode = mode;
     $("pointsTab").classList.toggle("is-active", mode === "points");
@@ -1458,6 +1529,12 @@ function rebindIdeas(ideas, next) {
     // The recommended opening is always the first card (his own pick or line
     // included, T-27344); the rest keep their order.
     const ordered = [...model.options].sort((a, b) => Number(b.recommended) - Number(a.recommended));
+    const compact = list === $("hookViewOptions");
+    const alternatives = document.createElement("details");
+    alternatives.className = "hook-alternatives";
+    const summary = document.createElement("summary");
+    summary.textContent = "Other openings or write my own";
+    alternatives.append(summary);
     ordered.forEach((option) => {
       const card = document.createElement("article");
       card.className = `hook-option${option.current ? " is-current" : ""}`;
@@ -1482,11 +1559,27 @@ function rebindIdeas(ideas, next) {
       if (option.current && labels.recordLabel) use.classList.add("hook-record");
       use.addEventListener("click", () => onChoose(option.id));
       card.append(rank, text);
-      if (!option.own) card.append(question, why);
+      if (!option.own) {
+        const reason = document.createElement("details");
+        reason.className = "hook-reason";
+        const summary = document.createElement("summary");
+        summary.textContent = "Why this opening";
+        reason.append(summary, question, why);
+        card.append(reason);
+      }
       card.append(use);
-      list.appendChild(card);
+      if (compact && option.recommended && option.current) {
+        use.textContent = state.hookOffer ? "Read with this visual" : "Open my script";
+      }
+      if (compact && !option.recommended) alternatives.append(card);
+      else list.appendChild(card);
     });
-    list.appendChild(ownHookBox());
+    if (compact) {
+      alternatives.append(ownHookBox());
+      list.appendChild(alternatives);
+    } else {
+      list.appendChild(ownHookBox());
+    }
   }
 
   /* T-27344 (Ziv, 3-Dec call): "you show me the recommended hook, and then you
@@ -1597,6 +1690,8 @@ function rebindIdeas(ideas, next) {
       buttons.forEach((button) => { button.disabled = false; });
       // Painted again or not, the box on screen keeps his words and says why.
       const shown = [...document.querySelectorAll(".hook-own")].find((el) => !el.closest("[hidden]")) || box;
+      const alternatives = shown.closest("details");
+      if (alternatives) alternatives.open = true;
       const input = shown.querySelector(".hook-own-input");
       input.readOnly = false;
       if (!input.value) input.value = line;
@@ -1642,6 +1737,7 @@ function rebindIdeas(ideas, next) {
     try {
       const response = await fetch(`${apiV1}/editorial/packets/${idea.packet_id}/more-hooks-status`, { credentials: "same-origin" });
       const data = await response.json().catch(() => ({}));
+      if (state.idea !== idea || $("hookView").hidden) return;
       const activity = data.current_activity || "Working";
       if (data.state === "done") {
         const packet = data.result?.packet;
@@ -1694,6 +1790,27 @@ function rebindIdeas(ideas, next) {
     if (state.idea) renderHookPanel(state.idea);
   }
 
+  // A recommended visual already works with the current words. Recheck it on
+  // the server, rather than silently rewriting a line the owner has just read.
+  async function acceptPreparedVisual(idea, offer) {
+    const status = $("hookViewVisualState");
+    status.textContent = "Preparing the visual for these words…";
+    await hooksApi(`/${encodeURIComponent(offer.id)}/pick`, {
+      candidate_id: idea.candidate_id, keep_packet_id: idea.packet_id, ...offeredInputs(idea, offer.id),
+    });
+    if (state.idea !== idea) return;
+    const data = await api(`/recording-queue?candidate=${encodeURIComponent(idea.candidate_id)}`);
+    const fresh = data.ideas?.find(row => row.candidate_id === idea.candidate_id);
+    if (state.idea !== idea) return;
+    if (!fresh || fresh.packet_id !== idea.packet_id || fresh.visual_hooks?.[0]?.id !== offer.id) {
+      throw new Error("This script or visual changed. Reload before recording.");
+    }
+    Object.assign(idea, fresh);
+    state.ideas = rebindIdeas(state.ideas, idea);
+    state.hookOffer = null;
+    status.textContent = "";
+  }
+
   async function applyHookChoice(hookId) {
     const idea = state.idea;
     if (!idea) return;
@@ -1706,6 +1823,11 @@ function rebindIdeas(ideas, next) {
       let next = idea;
       const currentId = idea.selected_hook_id || idea.hook_options?.[0]?.id;
       document.querySelectorAll(".hook-option .hook-note").forEach((note) => note.remove());
+      if (hookId === currentId && state.hookOffer && !$("hookView").hidden
+          && hookChooserModel(idea).options.some(item => item.id === hookId && item.recommended)) {
+        await acceptPreparedVisual(idea, state.hookOffer);
+        if (state.idea !== idea) return;
+      }
       if (hookId !== currentId) {
         hookProgress("Switching to this opening and its whole script", hookId);
         const response = await fetch(`${apiV1}/editorial/packets/${idea.packet_id}/choose-hook`, {
@@ -1717,6 +1839,7 @@ function rebindIdeas(ideas, next) {
         // 202: the whole script for this opening is being written. The recorder
         // stays shut until it is there; the old script never shows under it.
         if (response.status === 202) data = await waitForHookScript(idea);
+        if (state.idea !== idea) return;
         next = packetToIdea(idea, data);
         state.ideas = rebindIdeas(state.ideas, next);
         state.idea = next;
@@ -1749,8 +1872,11 @@ function rebindIdeas(ideas, next) {
       buttons.forEach((button) => { button.disabled = false; });
       hookNote(hookId, error.message);
       $("hookChooserHint").textContent = error.message;
-      const state = $("moreHooksState");
-      if (state && !$("hookView").hidden) state.textContent = error.message;
+      const note = $("moreHooksState");
+      if (note && !$("hookView").hidden) {
+        note.textContent = error.message;
+        $("hookViewVisualState").textContent = error.message;
+      }
     }
   }
 
@@ -1879,6 +2005,7 @@ function rebindIdeas(ideas, next) {
   }
 
   async function enterStudio(idea, lockNote = "") {
+    $("openingPreviewClip").pause();
     $("queueView").hidden = true;
     $("hookView").hidden = true;
     $("studioView").hidden = false;
@@ -1906,7 +2033,7 @@ function rebindIdeas(ideas, next) {
     state.beatPage = 0;
     state.currentBeat = null;
     renderBeats();
-    setMode(idea.continue_upload_id ? "script" : "points");
+    setMode(initialReaderMode(idea, readerPreference()));
     updateSessionLabels();
     try {
       // The camera first, so what it actually gave is written into the take set:
@@ -3196,8 +3323,8 @@ function rebindIdeas(ideas, next) {
   ["wheel", "keydown"].forEach((type) => $("reader").addEventListener(type, () => holdAutoScroll(SCROLL_HOLD_MS), { passive: true }));
   // Swapping, words over the video, turning the phone: the words take new room.
   if (window.ResizeObserver) new ResizeObserver(() => { scroller.measure = null; }).observe($("reader"));
-  $("pointsTab").addEventListener("click", () => setMode("points"));
-  $("scriptTab").addEventListener("click", () => setMode("script"));
+  $("pointsTab").addEventListener("click", () => preferMode("points"));
+  $("scriptTab").addEventListener("click", () => preferMode("script"));
   $("recordButton").addEventListener("click", startRecording);
   $("pauseButton").addEventListener("click", pauseResume);
   $("finishClipButton").addEventListener("click", () => finishClip());

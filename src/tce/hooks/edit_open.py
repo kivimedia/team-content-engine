@@ -14,7 +14,7 @@ from tce.hooks.hook_number import _clean
 from tce.hooks.catalog import BY_ID, Hook
 
 DRAWN = tuple(BY_ID)
-RECIPE_VERSION = 2
+RECIPE_VERSION = 3
 OPENING_S = 4.0
 EARLY_LINES = 3
 SPEECH_OPTIONAL = {
@@ -50,6 +50,7 @@ def hook_on(ws, candidate_id) -> Hook | None:
 
 
 def binding(ws, candidate_id, packet_id):
+    from tce.hooks.auto_inputs import attach_choice
     hook_id = selected(ws, candidate_id)
     data = library.read_store(ws)
     for week in sorted(data["weeks"], reverse=True):
@@ -62,8 +63,8 @@ def binding(ws, candidate_id, packet_id):
             None,
         )
         if hit is not None:
-            return version(hook_id, candidate_id, packet_id, hit.get("inputs") or {})
-    return version(hook_id, candidate_id, packet_id, {})
+            return version(hook_id, candidate_id, packet_id, attach_choice(ws, candidate_id, hook_id, hit.get("inputs") or {}))
+    return version(hook_id, candidate_id, packet_id, attach_choice(ws, candidate_id, hook_id, {}))
 
 
 def version(hook_id, candidate_id, packet_id, inputs):
@@ -143,7 +144,9 @@ def _timed_words(shots):
 
 def recipe(hook: Hook, shots, pictures=(), inputs=None):
     """Build an output-timeline opening. Only the creator's words, pictures and marked beats are used."""
-    inputs = dict(inputs or {})
+    from tce.hooks.auto_inputs import prepare
+
+    inputs = prepare(hook.id, shots, pictures, inputs)
     all_words = _timed_words(shots)
     words = [w for w in all_words if w["s"] < OPENING_S][:14]
     duration = max((float(s.get("out_out", 0)) for s in shots), default=0.0)

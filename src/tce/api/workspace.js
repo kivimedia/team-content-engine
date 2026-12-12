@@ -1211,6 +1211,10 @@
       }).join('') + '</ul></details>';
   }
 
+  function hookAssignments(hook) {
+    return Array.isArray(hook.picks) ? hook.picks : (hook.pick ? [hook.pick] : []);
+  }
+
   function paintHooks(data) {
     state.hooks = data;
     var html = '<div class="page">';
@@ -1219,12 +1223,18 @@
     html += studioPicker('recipe', 'hook recipes', data.hooks);
     html += '<p class="lede">Choose an opening and try it on your clip. <a href="week" data-go="/week">Back to this week</a></p></div>';
     html += ownerProofIndex(data.hooks, false);
+    if (!window.TCE_SCOPED) html += '<p><a href="trends#opening-results">Compare published openings</a></p>';
     html += '<p class="hooks-tally" id="hooksTally">' + esc(hookTally(data)) + "</p>";
     var nextVideo = (data.videos || [])[0];
-    var best = data.hooks.find(function (h) { return h.pick && nextVideo && h.pick.candidate_id === nextVideo.candidate_id; }) || data.hooks.find(function (h) { return h.id === 'whip-in'; });
+    var best = data.hooks.find(function (h) {
+      return h.id === data.featured_hook_id || (nextVideo && hookAssignments(h).some(function (p) {
+        return p.candidate_id === nextVideo.candidate_id;
+      }));
+    });
     var nextOpening = best && 'make?hook=' + encodeURIComponent(best.id) + (nextVideo ? '&amp;candidate=' + encodeURIComponent(nextVideo.candidate_id) : '');
     if (best) html += '<section class="studio-next"><h2>' + esc(nextVideo ? nextVideo.title : 'Make your first video') + '</h2><p>' + esc(nextVideo ? best.name + '. ' + best.record : 'Start from a recording or one sentence about your topic.') + '</p><a class="btn primary" href="' + nextOpening + '" data-go="/' + nextOpening + '">Try this opening</a></section>';
     if (!data.videos.length) {
+      html += '<a class="btn primary" href="make" data-go="/make">Make your first video</a>';
       html += '<div class="empty"><strong>No videos this week yet</strong>'
             + "You can star hooks now. Picking one needs a topic in this week first.</div>";
     }
@@ -1321,6 +1331,7 @@
         window.TCEStudioResearch(research, { api: api, esc: esc, go: go, status: status, formats: list });
       }
     };
+    if (location.hash === "#opening-results" && research.hidden) toggle.click();
     startOwnerPreviews();
     refreshStudioWriting('trends', data);
     status(ideas.length ? ideas.length + " " + plural(ideas.length, "trend") + " on your big ideas list" : "Trends");
@@ -1329,7 +1340,7 @@
   var studioPoll = null;
   function refreshStudioWriting(route, data) {
     clearTimeout(studioPoll);
-    var waiting = route === 'hooks' ? (data.hooks || []).some(function (h) { return h.pick && h.pick.script && h.pick.script.state === 'writing'; }) : (data.big_ideas || []).some(function (i) { return i.idea_state === 'writing'; });
+    var waiting = route === 'hooks' ? (data.hooks || []).some(function (h) { return hookAssignments(h).some(function (p) { return p.script && p.script.state === 'writing'; }); }) : (data.big_ideas || []).some(function (i) { return i.idea_state === 'writing'; });
     if (!waiting) return;
     studioPoll = setTimeout(async function check() {
       if (state.route !== route) return;
@@ -1733,27 +1744,31 @@
            + esc(apiV1 + '/hooks/' + encodeURIComponent(hook.id) + '/demo?v=pinwheel2') + '"></video></details>';
     }
     html += '<p class="hook-record"><strong>On camera: </strong>' + esc(hook.record) + "</p>";
-    html += '<a class="btn" href="make?hook=' + encodeURIComponent(id) + (hook.pick && hook.pick.candidate_id ? '&amp;candidate=' + encodeURIComponent(hook.pick.candidate_id) : '') + '">' + (hook.pick ? 'Open my video' : 'Try on my clip') + '</a>';
     if (hook.pick) {
-      html += '<p class="hook-placed"><span class="tag is-ready">This week</span> '
-           + (hook.pick.title ? "On “" + esc(hook.pick.title) + "”. " : "")
-           + esc(hook.pick.why) + "</p>";
-      if (hook.pick.script && hook.pick.script.detail) {
-        html += '<p class="hook-script" data-hook-script="' + esc(hook.pick.script.state || "") + '">'
-             + '<strong>Script: </strong>' + esc(hook.pick.script.detail) + "</p>";
-      }
-      if (data.videos.length > 1) {
-        html += '<label class="hook-move"><span>Put it on another video</span><select data-hook-move="' + id + '">';
-        data.videos.forEach(function (video) {
-          html += '<option value="' + esc(video.candidate_id) + '"'
-               + (video.candidate_id === hook.pick.candidate_id ? " selected" : "") + ">"
-               + esc(video.title) + "</option>";
-        });
-        html += "</select></label>";
-      }
-      html += '<div class="actions"><button class="btn quiet" type="button" data-hook-unpick="' + id
-           + '">Not this week</button></div>';
+      hookAssignments(hook).forEach(function (pick) {
+        var cid = pick.candidate_id || "";
+        html += '<div class="hook-assignment"><p class="hook-placed"><span class="tag is-ready">This week</span> '
+             + (pick.title ? "On “" + esc(pick.title) + "”. " : "") + esc(pick.why) + "</p>";
+        if (pick.script && pick.script.detail) {
+          html += '<p class="hook-script" data-hook-script="' + esc(pick.script.state || "") + '">'
+               + '<strong>Script: </strong>' + esc(pick.script.detail) + "</p>";
+        }
+        html += '<a class="btn" href="make?hook=' + encodeURIComponent(id) + (cid ? '&amp;candidate=' + encodeURIComponent(cid) : '') + '">Open my video</a>';
+        if (data.videos.length && (!cid || data.videos.some(function (v) { return v.candidate_id === cid; }))) {
+          html += '<label class="hook-move"><span>Move to another video</span><select data-hook-move="' + id + '" data-from="' + esc(cid) + '">';
+          if (!cid) html += '<option selected disabled value="">Choose a video</option>';
+          data.videos.forEach(function (video) {
+            html += '<option value="' + esc(video.candidate_id) + '"'
+                 + (video.candidate_id === cid ? " selected" : "") + ">"
+                 + esc(video.title) + "</option>";
+          });
+          html += "</select></label>";
+        }
+        html += '<div class="actions"><button class="btn quiet" type="button" data-hook-unpick="' + id
+             + '" data-candidate="' + esc(cid) + '">Remove from this video</button></div></div>';
+      });
     } else {
+      html += '<a class="btn" href="make?hook=' + encodeURIComponent(id) + '">Try on my clip</a>';
       html += '<div class="actions"><button class="btn primary" type="button" data-hook-pick="' + id + '"'
            + (data.videos.length ? "" : " disabled") + ">Use it this week</button></div>";
     }
@@ -1815,7 +1830,7 @@
       hookAction("/hooks/" + encodeURIComponent(d.hookPick) + "/pick", "POST", {},
                  "Finding the video this hook fits best");
     } else if (d.hookUnpick !== undefined) {
-      hookAction("/hooks/" + encodeURIComponent(d.hookUnpick) + "/pick", "DELETE", undefined,
+      hookAction("/hooks/" + encodeURIComponent(d.hookUnpick) + "/pick" + (d.candidate ? "?candidate_id=" + encodeURIComponent(d.candidate) : ""), "DELETE", undefined,
                  "Taking it out of this week");
     }
   });
@@ -1824,7 +1839,7 @@
     var select = event.target.closest("[data-hook-move]");
     if (!select || state.route !== "hooks") return;
     hookAction("/hooks/" + encodeURIComponent(select.dataset.hookMove) + "/pick", "POST",
-               { candidate_id: select.value }, "Moving the hook to that video");
+               { candidate_id: select.value, move_from: select.dataset.from || null }, "Moving the hook to that video");
   });
 
   /* This week: how many hooks are picked, a way into the library, and on each video
@@ -1837,9 +1852,9 @@
       if (!box.isConnected) return;
       var names = {};
       data.hooks.forEach(function (hook) {
-        if (hook.pick && hook.pick.candidate_id) {
-          (names[hook.pick.candidate_id] = names[hook.pick.candidate_id] || []).push(hook.name);
-        }
+        hookAssignments(hook).forEach(function (pick) {
+          if (pick.candidate_id) (names[pick.candidate_id] = names[pick.candidate_id] || []).push(hook.name);
+        });
       });
       var formatNames = {};  // T-25834: the trend format on each video
       (data.formats || []).forEach(function (fmt) {
@@ -1906,7 +1921,10 @@
       if (!box.isConnected) return;
       state.roomHooks = lib;
       var inWeek = (lib.videos || []).some(function (v) { return v.candidate_id === candidateId; });
-      var on = (lib.hooks || []).filter(function (h) { return h.pick && h.pick.candidate_id === candidateId; });
+      var on = (lib.hooks || []).map(function (h) {
+        var pick = hookAssignments(h).find(function (p) { return p.candidate_id === candidateId; });
+        return pick && Object.assign({}, h, {pick: pick});
+      }).filter(Boolean);
       var html = "<h2>Visual hook</h2>";
       if (on.length) {
         on.forEach(function (hook) {
@@ -1931,7 +1949,7 @@
         if (roomHookOpen) {
           html += '<ul class="room-hook-list" aria-label="Visual hooks to choose from">';
           (lib.hooks || []).forEach(function (hook) {
-            var here = hook.pick && hook.pick.candidate_id === candidateId;
+            var here = on.some(function (h) { return h.id === hook.id; });
             html += '<li class="room-hook-item"><div><strong>' + esc(hook.name) + (hook.favorite ? " &#9733;" : "")
                  + "</strong><span>" + esc(hook.what) + "</span></div>"
                  + (here ? '<span class="tag is-ready">On this video</span>'

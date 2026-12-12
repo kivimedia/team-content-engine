@@ -76,6 +76,8 @@ class FavoriteRequest(BaseModel):
 
 class PickRequest(BaseModel):
     candidate_id: str | None = None
+    move_from: str | None = None
+    keep_packet_id: uuid.UUID | None = None
     inputs: dict[str, Any] | None = None
 
 
@@ -624,10 +626,24 @@ async def pick_hook(
 ) -> dict[str, Any]:
     lineup = await _lineup(sm, ws)
     week = _week_key()
+    keep_words = body.keep_packet_id is not None
+    inputs = _opening_inputs(hook_id, body.inputs) if body.inputs is not None else None
+    if keep_words:
+        if not body.candidate_id or body.move_from:
+            raise HTTPException(422, "Choose the video to use with this script.")
+        packet = await script_fit._current_packet(sm, ws, body.candidate_id)
+        if not packet or packet.id != body.keep_packet_id or packet.status != "ready":
+            raise HTTPException(409, "The script changed. Refresh before recording.")
+        text = " ".join(map(str, packet.script_phrases or [])).strip()
+        opening = hook_number.opening_text(packet).strip()
+        if opening and not text.startswith(opening):
+            text = f"{opening} {text}".strip()
+        offer = library.recommend(ws, body.candidate_id, text)
+        if not offer or offer["id"] != hook_id or (offer.get("inputs") or {}) != (inputs or {}):
+            raise HTTPException(409, "The visual recommendation changed. Refresh before recording.")
     try:
-        entry = await library.pick(ws, week, hook_id, lineup, body.candidate_id,
-                                   _opening_inputs(hook_id, body.inputs) if body.inputs is not None else None,
-                                   start_script=True)
+        entry = await library.pick(ws, week, hook_id, lineup, body.candidate_id, inputs,
+                                   start_script=not keep_words, move_from=body.move_from, keep_words=keep_words)
     except library.HookError as error:
         raise _http(error) from None
     if entry.get("start_writer"):
@@ -689,9 +705,13 @@ async def hook_number_for_video(
 async def unpick_hook(
     hook_id: str, ws: uuid.UUID = Depends(require_owner), sm: Any = Depends(get_editorial_sessionmaker),
     editor_key: EditorKey = None,
+    candidate_id: str | None = None,
 ) -> dict[str, Any]:
     if hook_id not in BY_ID:
         raise HTTPException(status_code=404, detail="That hook is not in the library")
-    await library.unpick(ws, _week_key(), hook_id)
+    try:
+        await library.unpick(ws, _week_key(), hook_id, candidate_id)
+    except library.HookError as error:
+        raise _http(error) from None
     lineup = await _lineup(sm, ws)
     return await _page(ws, _week_key(), lineup, editor_key)
