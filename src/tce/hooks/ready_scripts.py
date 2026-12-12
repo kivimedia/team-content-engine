@@ -622,11 +622,7 @@ def _rewrite(ws, base, result):
             raise ValueError
         source = original["source_kind"]
         # Starter titles may describe a different example from the selected source.
-        title = (
-            cleaned[0]
-            if source in {"recording", "audience_question", "published_topic"}
-            else original["title"]
-        )
+        title = original["title"] if source == "publication" else cleaned[0]
         scripts.append(
             {
                 **original,

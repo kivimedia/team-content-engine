@@ -74,6 +74,22 @@ def test_one_tap_to_real_reader(studio, width, monkeypatch, tmp_path):
             page.wait_for_selector(".business-row [role=status]:has-text('Saved')")
             assert "64s" in page.locator(".business-row").first.inner_text()
             page.screenshot(path=str(out / f"results-{width}.png"))
+            # Generated titles may be the first line. Do not ask the owner to read it twice.
+            def generated(route):
+                response = route.fetch()
+                data = response.json()
+                draft = data["scripts"][0]
+                draft.update(generated=True, title=draft["lines"][0])
+                route.fulfill(response=response, json=data)
+
+            page.route("**/hooks/business/scripts", generated)
+            page.reload()
+            page.wait_for_selector("[data-ready] .read-lines")
+            panel = page.locator("[data-ready]")
+            intro = panel.locator(".read-lines p").first.inner_text()
+            assert "AI draft" in panel.inner_text()
+            assert panel.inner_text().count(intro) == 1
+            assert panel.locator(".read-lines p").count() == 4
             assert not errors, errors
         except Exception:
             page.screenshot(path=str(out / f"failure-{width}.png"))
