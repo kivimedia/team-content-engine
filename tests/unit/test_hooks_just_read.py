@@ -79,3 +79,21 @@ def test_approved_evidence_precedes_generic_effects_and_learning_breaks_ties(own
     assert library.recommend(owner, cid, "Try this.") is None
     page = asyncio.run(library.library(owner, WEEK, {"primary": [{"candidate_id": cid}]}, lambda h: h))
     assert page["featured_hook_id"] is None
+
+
+def test_prepared_pick_never_replaces_opt_out_or_an_existing_visual(owner):
+    cid = str(uuid.uuid4())
+    lineup = {"primary": [{"candidate_id": cid}]}
+    asyncio.run(library.set_no_visual(owner, cid, True))
+    with pytest.raises(library.HookError, match="changed"):
+        asyncio.run(library.pick(owner, WEEK, "whip-in", lineup, cid, keep_words=True))
+    assert library.no_visual(owner, cid)
+    asyncio.run(library.set_no_visual(owner, cid, False))
+    asyncio.run(library.pick(owner, WEEK, "comment-answer", lineup, cid,
+                             inputs={"comment": "How much?"}, keep_words=True))
+    with pytest.raises(library.HookError, match="changed"):
+        asyncio.run(library.pick(owner, WEEK, "whip-in", lineup, cid, keep_words=True))
+    active = library.for_video(owner, WEEK, cid)[0]
+    assert active["inputs"] == {"comment": "How much?"}
+    assert active["coach"] == [active["record"]]
+    assert "Read the opening" in active["record"]

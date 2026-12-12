@@ -220,6 +220,9 @@ async def test_weekly_study_unauthenticated_and_scoped_users_cannot_read_or_save
     from tce.api import private_access
     from tce.api.routers.hook_studies import router
 
+    from pydantic import SecretStr
+
+    monkeypatch.setattr(private_access.settings, "private_access_key", SecretStr("test-owner-key"))
     app = FastAPI()
     app.include_router(router)
     async with httpx.AsyncClient(

@@ -216,12 +216,12 @@ def remove_picture(ws, candidate_id):
         (folder / (key + ".png")).unlink(missing_ok=True)
 
 
-def studio_proof(ws, candidate_id, hook_id, inputs, pictures):
+def studio_proof(ws, candidate_id, hook_id, inputs, pictures, *, preview=False):
     """Keep library photos separate from ordinary upload attachments."""
     if hook_id != "proof-pop":
         return None
     key = (inputs or {}).get("proof_picture")
-    if not key and not pictures:
+    if preview and not key and not pictures:
         key = approved_id(ws, candidate_id)
     return picture(ws, candidate_id, key)
 

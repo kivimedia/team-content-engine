@@ -142,7 +142,7 @@ async def audition(upload_id: uuid.UUID, body: AuditionRequest, ws: uuid.UUID = 
     pictures = reels.pictures_of(plan)
     transcript = row.transcript or []
     from tce.hooks import auto_inputs
-    approved = auto_inputs.studio_proof(ws, row.candidate_id, hook.id, body.inputs, pictures)
+    approved = auto_inputs.studio_proof(ws, row.candidate_id, hook.id, body.inputs, pictures, preview=True)
     if approved:
         pictures = [*pictures, {"id":approved.stem, "file":approved.name, "_approved":approved}]
     renderer_version = 8

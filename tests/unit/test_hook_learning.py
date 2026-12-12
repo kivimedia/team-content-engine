@@ -212,3 +212,50 @@ async def test_scheduler_handoff_credits_the_original_only_when_permalink_arrive
         with pytest.raises(library.HookError):
             await studio_outcomes.add(sm, ws, {**body, **bad})
     assert not (await studio_outcomes.page(sm, uuid.uuid4()))["posts"]
+
+
+def test_analytics_prefill_requires_the_exact_owner_upload_post_and_version(tmp_path, monkeypatch):
+    from datetime import date
+    import json
+    from tce.hooks import hook_readbacks as cache
+
+    ws = uuid.uuid4()
+    monkeypatch.setattr(cache, "owner_workspace_ids", lambda: {ws})
+    monkeypatch.setattr(cache.settings, "editor_default_workspace_id", str(ws))
+    monkeypatch.setattr(cache.settings, "production_backdrop_dir", str(tmp_path))
+    monkeypatch.setattr(cache, "_VIEW_ROOT", tmp_path)
+    (tmp_path / str(ws)).mkdir()
+    (tmp_path / "registry.json").write_text(
+        json.dumps({"videos": [{"upload": "u1", "key": "entry-1", "yt": {"id": "abcdefghijk"}}]})
+    )
+    (tmp_path / str(ws) / "trial-views.json").write_text(
+        json.dumps({"readings": {"u1": {"youtube": {"views": 1421, "at": "2026-10-08T12:00:00Z"}}}})
+    )
+    item = dict(
+        platform="youtube",
+        upload_id="u1",
+        render_ref="cut1",
+        published_on="2026-10-01",
+        post_url="https://youtu.be/abcdefghijk",
+    )
+    mismatch = [
+        {**item, "render_ref": None},
+        {**item, "upload_id": "u2"},
+        {**item, "post_url": "https://youtu.be/zzzzzzzzzzz"},
+        {**item, "published_on": "2026-11-01"},
+    ]
+    today = date(2026, 12, 1)
+    cache.prefill(uuid.uuid4(), [item], today)
+    cache.prefill(ws, [item], date(2026, 10, 3))
+    assert "views" not in item
+    cache.prefill(ws, [item, *mismatch], today)
+    assert (item["views"], item["observed_on"]) == (1421, "2026-10-08")
+    assert all("views" not in row for row in mismatch)
+
+    (tmp_path / "snapshots").mkdir()
+    (tmp_path / "snapshots" / "2026-10-09.json").write_text(
+        json.dumps({"date": "2026-10-09", "videos": [{"key": "entry-1", "yt": 1700}]})
+    )
+    cache.prefill(ws, [item, *mismatch], today)
+    assert (item["views"], item["reading_source"]) == (1700, "Owner video views")
+    assert all("views" not in row for row in mismatch)

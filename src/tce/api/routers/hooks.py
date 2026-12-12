@@ -135,6 +135,12 @@ async def set_upload_opening(upload_id: uuid.UUID, body: UploadOpeningRequest, w
             RecordingUpload.id == upload_id, RecordingUpload.workspace_id == ws).with_for_update())).scalar_one_or_none()
         if row is None:
             raise HTTPException(404, detail="Recording not found")
+        if body.hook_id == "proof-pop":
+            from tce.hooks import auto_inputs
+            from tce.production.creatorz import reels
+
+            if not reels.pictures_of(row.edit_plan):
+                inputs = auto_inputs.attach_choice(ws, row.candidate_id, body.hook_id, inputs)
         chosen = edit_open.version(body.hook_id, row.candidate_id, row.packet_id, inputs)
         prior = edit_open.frozen(row)
         existing_style = ((row.edit_plan or {}).get("overrides") or {}).get("style")
@@ -629,10 +635,10 @@ async def pick_hook(
     keep_words = body.keep_packet_id is not None
     inputs = _opening_inputs(hook_id, body.inputs) if body.inputs is not None else None
     if keep_words:
-        if not body.candidate_id or body.move_from:
+        if not body.candidate_id or body.move_from is not None:
             raise HTTPException(422, "Choose the video to use with this script.")
         packet = await script_fit._current_packet(sm, ws, body.candidate_id)
-        if not packet or packet.id != body.keep_packet_id or packet.status != "ready":
+        if not packet or packet.id != body.keep_packet_id or packet.status not in ("ready", "exported"):
             raise HTTPException(409, "The script changed. Refresh before recording.")
         text = " ".join(map(str, packet.script_phrases or [])).strip()
         opening = hook_number.opening_text(packet).strip()

@@ -245,6 +245,9 @@ async def page(sm, ws):
         for post in posts
         if (key := (post.get("upload_id"), post.get("render_ref"))) in openings
     ]
+    from tce.hooks import hook_readbacks
+
+    hook_readbacks.prefill(ws, posts, research._day())
     comparisons = research.compare(rows)
     next_step = (
         comparisons[-1]["next_experiment"]

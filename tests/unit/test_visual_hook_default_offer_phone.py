@@ -70,6 +70,8 @@ def test_phone_recommends_a_visual_hook_before_recording(studio, tmp_path, monke
         errors: list[str] = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         _to_step(page, studio["base"])
+        if not page.locator("#visualSettings").evaluate("el => el.open"):
+            page.click("#visualSettings > summary")
         page.wait_for_selector("#hookViewVisual:not([hidden])")
         m = page.evaluate(MEASURE)
         page.screenshot(path=str(tmp_path / "offer-step-390.png"), full_page=True)
@@ -109,6 +111,8 @@ def test_phone_recommends_a_visual_hook_before_recording(studio, tmp_path, monke
         page = context.new_page()
         page.on("pageerror", lambda e: errors.append(str(e)))
         _to_step(page, studio["base"])
+        if not page.locator("#visualSettings").evaluate("el => el.open"):
+            page.click("#visualSettings > summary")
         page.wait_for_selector("#hookViewVisual:not([hidden])")
         page.tap("#hookViewVisualNone")
         page.wait_for_function("document.getElementById('hookViewVisualName').textContent === 'No visual hook on this video'")
@@ -119,6 +123,8 @@ def test_phone_recommends_a_visual_hook_before_recording(studio, tmp_path, monke
         # a fresh visit still says so (it is saved, not just on this phone)
         page.reload()
         _to_step(page, studio["base"])
+        if not page.locator("#visualSettings").evaluate("el => el.open"):
+            page.click("#visualSettings > summary")
         page.wait_for_selector("#hookViewVisual:not([hidden])")
         assert page.locator("#hookViewVisualName").inner_text() == "No visual hook on this video"
         # Offer me one: the mark is taken back and the recommendation is back
@@ -128,7 +134,8 @@ def test_phone_recommends_a_visual_hook_before_recording(studio, tmp_path, monke
         assert page.locator("#hookViewVisualName").inner_text() in {h.name for h in catalog.HOOKS}
         page.locator("#hookView .hook-option").first.locator(".hook-use").click()
         page.wait_for_selector("#studioView:not([hidden])")
-        assert page.locator("#hookOfferSheet").is_hidden() and page.locator("#visualHook").is_hidden()
+        assert page.locator("#hookOfferSheet").is_hidden() and page.locator("#visualHook").is_visible()
+        assert page.locator("#visualHookTitle").inner_text() == page.locator("#hookViewVisualName").text_content()
         assert not errors, errors
         browser.close()
 

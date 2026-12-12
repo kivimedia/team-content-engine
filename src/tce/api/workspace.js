@@ -1830,7 +1830,7 @@
       hookAction("/hooks/" + encodeURIComponent(d.hookPick) + "/pick", "POST", {},
                  "Finding the video this hook fits best");
     } else if (d.hookUnpick !== undefined) {
-      hookAction("/hooks/" + encodeURIComponent(d.hookUnpick) + "/pick" + (d.candidate ? "?candidate_id=" + encodeURIComponent(d.candidate) : ""), "DELETE", undefined,
+      hookAction("/hooks/" + encodeURIComponent(d.hookUnpick) + "/pick" + (d.candidate != null ? "?candidate_id=" + encodeURIComponent(d.candidate) : ""), "DELETE", undefined,
                  "Taking it out of this week");
     }
   });
@@ -1839,7 +1839,7 @@
     var select = event.target.closest("[data-hook-move]");
     if (!select || state.route !== "hooks") return;
     hookAction("/hooks/" + encodeURIComponent(select.dataset.hookMove) + "/pick", "POST",
-               { candidate_id: select.value, move_from: select.dataset.from || null }, "Moving the hook to that video");
+               { candidate_id: select.value, move_from: select.dataset.from ?? null }, "Moving the hook to that video");
   });
 
   /* This week: how many hooks are picked, a way into the library, and on each video

@@ -614,6 +614,7 @@ function rebindIdeas(ideas, next) {
   function paintOpeningPreview(idea, offer) {
     const preview = $("openingPreview");
     const clip = $("openingPreviewClip");
+    clearTimeout(paintOpeningPreview.timer);
     const active = visualHookModel({hooks: idea?.visual_hooks}, apiV1);
     const id = active.show ? active.hooks[0].id : offer?.id;
     const url = active.clip || offer?.clip;
@@ -640,8 +641,15 @@ function rebindIdeas(ideas, next) {
     clip.ontimeupdate = () => {
       if (clip.currentTime >= 3 && !clip.paused) clip.pause();
     };
-    clip.onpause = clip.onended = () => { $("openingPreviewPlay").textContent = "Replay preview"; };
-    clip.onplay = () => { $("openingPreviewPlay").textContent = "Pause preview"; };
+    clip.onpause = clip.onended = () => {
+      clearTimeout(paintOpeningPreview.timer);
+      $("openingPreviewPlay").textContent = "Replay preview";
+    };
+    clip.onplaying = () => {
+      clearTimeout(paintOpeningPreview.timer);
+      paintOpeningPreview.timer = setTimeout(() => clip.pause(), 3000);
+      $("openingPreviewPlay").textContent = "Pause preview";
+    };
     $("openingPreviewPlay").hidden = false;
     $("openingPreviewPlay").onclick = () => {
       if (!clip.paused) { clip.pause(); return; }
@@ -658,11 +666,15 @@ function rebindIdeas(ideas, next) {
     const model = paintHookOffer(idea);
     paintOpeningPreview(idea, model);
     box.hidden = !model.show && !model.off;
+    const settings = $("visualSettings");
+    settings.hidden = box.hidden;
+    settings.querySelector("summary").textContent = model.off ? model.lineText : "Change the visual";
+    settings.open = model.off;
+    $("hookViewVisualState").textContent = "";
     if (box.hidden) return;
     $("hookViewVisualLabel").textContent = model.off ? "Visual hook" : "Visual hook, recommended";
     $("hookViewVisualName").textContent = model.off ? model.lineText : model.name;
     $("hookViewVisualWhy").textContent = model.off ? "" : [model.what, model.why].filter(Boolean).join(" ");
-    $("hookViewVisualState").textContent = "";
     $("hookViewVisualUse").textContent = model.off ? model.lineButton : "Use this hook";
     $("hookViewVisualMore").hidden = model.off;
     $("hookViewVisualNone").hidden = model.off;
@@ -721,7 +733,7 @@ function rebindIdeas(ideas, next) {
     const idea = state.idea;
     if (!idea || (state.recorder && state.recorder.state !== "inactive")) return;
     const label = button.textContent;
-    button.disabled = true;
+    const busy = lockOpeningChoices();
     button.textContent = "Switching";
     status.textContent = "";
     try {
@@ -738,9 +750,10 @@ function rebindIdeas(ideas, next) {
       await refreshFittedOpening(idea, hookId, onStep ? $("hookViewVisualState") : status);
       if (onStep && state.idea === idea && !$("hookView").hidden) repaintOpenings(idea);
     } catch (error) {
-      button.disabled = false;
+      if (state.idea === idea) status.textContent = error.message;
+    } finally {
       button.textContent = label;
-      status.textContent = error.message;
+      unlockOpeningChoices(busy);
     }
   }
 
@@ -748,7 +761,7 @@ function rebindIdeas(ideas, next) {
   async function setNoVisualHook(off, button, status) {
     const idea = state.idea;
     if (!idea) return;
-    button.disabled = true;
+    const busy = lockOpeningChoices();
     status.textContent = "";
     try {
       await hooksApi(`/no-visual/${encodeURIComponent(idea.candidate_id)}`, { off });
@@ -763,10 +776,11 @@ function rebindIdeas(ideas, next) {
       }
       if (state.idea !== idea) return;
       closeHookOfferSheet();
-      paintHookViewOffer(idea);
+      repaintOpenings(idea);
     } catch (error) {
-      button.disabled = false;
-      status.textContent = error.message;
+      if (state.idea === idea) status.textContent = error.message;
+    } finally {
+      unlockOpeningChoices(busy);
     }
   }
 
@@ -1632,12 +1646,23 @@ function rebindIdeas(ideas, next) {
     }
   }
 
+  function lockOpeningChoices() {
+    const enabled = [...document.querySelectorAll(
+      "#hookOptions button:enabled, #hookView button:enabled, #hookOfferSheet button:enabled",
+    )];
+    enabled.forEach(button => { button.disabled = true; });
+    return enabled;
+  }
+
+  function unlockOpeningChoices(buttons) {
+    buttons.forEach(button => { button.disabled = false; });
+  }
+
   async function applyOwnHook(text, box) {
     const idea = state.idea;
     const line = String(text || "").trim();
     if (!idea || !line) return;
-    const buttons = [...$("hookOptions").querySelectorAll("button"), ...$("hookViewOptions").querySelectorAll("button")];
-    buttons.forEach((button) => { button.disabled = true; });
+    const buttons = lockOpeningChoices();
     box.querySelector(".hook-own-input").readOnly = true;
     ownHookSay(box, "Saving your opening");
     let next = idea;
@@ -1647,6 +1672,7 @@ function rebindIdeas(ideas, next) {
         body: JSON.stringify({ text: line }),
       });
       let data = await response.json().catch(() => ({}));
+      if (state.idea !== idea) return;
       if (!response.ok) {
         const detail = data.detail;
         // His line can be saved while its script could not be written: it is on
@@ -1667,6 +1693,7 @@ function rebindIdeas(ideas, next) {
         state.idea = next;
         renderQueue();
         data = await waitForHookScript(next, (words) => ownHookSay(box, words));
+        if (state.idea !== next) return;
       }
       next = packetToIdea(idea, data);
       state.ideas = rebindIdeas(state.ideas, next);
@@ -1686,8 +1713,8 @@ function rebindIdeas(ideas, next) {
       closeHookChooser();
       await ensureSession();
     } catch (error) {
+      if (state.idea !== next) return;
       if (next !== idea) repaintOpenings(next);
-      buttons.forEach((button) => { button.disabled = false; });
       // Painted again or not, the box on screen keeps his words and says why.
       const shown = [...document.querySelectorAll(".hook-own")].find((el) => !el.closest("[hidden]")) || box;
       const alternatives = shown.closest("details");
@@ -1697,6 +1724,8 @@ function rebindIdeas(ideas, next) {
       if (!input.value) input.value = line;
       shown.querySelector(".hook-own-use").disabled = false;
       ownHookSay(shown, error.message);
+    } finally {
+      unlockOpeningChoices(buttons);
     }
   }
 
@@ -1817,8 +1846,7 @@ function rebindIdeas(ideas, next) {
     markHookChosen(idea);
     // Both lists: a second tap on the step's list sent a second choice for the
     // version the first one had just replaced.
-    const buttons = [...$("hookOptions").querySelectorAll("button"), ...$("hookViewOptions").querySelectorAll("button")];
-    buttons.forEach((button) => { button.disabled = true; });
+    const buttons = lockOpeningChoices();
     try {
       let next = idea;
       const currentId = idea.selected_hook_id || idea.hook_options?.[0]?.id;
@@ -1866,10 +1894,10 @@ function rebindIdeas(ideas, next) {
       closeHookChooser();
       await ensureSession();
     } catch (error) {
+      if (state.idea !== idea && state.idea?.candidate_id !== idea.candidate_id) return;
       // Said on the opening he tapped, where his thumb is, never as a toast over
       // the cards (T-24293). The opening did not change.
       hookProgress("");
-      buttons.forEach((button) => { button.disabled = false; });
       hookNote(hookId, error.message);
       $("hookChooserHint").textContent = error.message;
       const note = $("moreHooksState");
@@ -1877,6 +1905,8 @@ function rebindIdeas(ideas, next) {
         note.textContent = error.message;
         $("hookViewVisualState").textContent = error.message;
       }
+    } finally {
+      unlockOpeningChoices(buttons);
     }
   }
 

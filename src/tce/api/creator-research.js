@@ -96,7 +96,7 @@
          field("Measured on",input("observed_on","date",true,'value="'+dateToday()+'" max="'+dateToday()+'"'))+
          field("Result to measure",select("metric",""))+field("Measured value",input("value","number",true,'min="0" step="any"'))+
          field("Views in the same period",input("exposures","number",false,'min="1" step="1"'))+
-         '<p data-measure-hint></p>'+
+         '<p data-prefill role="status"></p><p data-measure-hint></p>'+
          '<label data-verify><input type="checkbox" name="confirmed_version"> I checked that this post uses this exact rendered version.</label>'+
          field("Distribution",select("organic",opt("yes","Organic")+opt("no","Paid")))+
          '<button class="btn">Save result</button></form>':'<p>Your finished openings will appear here after rendering.</p>')+'</details>';
@@ -109,6 +109,27 @@
       form.querySelector("[data-measure-hint]").textContent=rate?
         "Enter the count. TCE compares results per 1,000 views.":
         metric==="creator_minutes"?"Include preparation, recording and manual editing time.": "Add views to compare native metrics on similar posts.";
+    }
+    function prefill(form, post, initial=false) {
+      const fields=form.elements, note=form.querySelector("[data-prefill]");
+      if(!post) return;
+      if(initial){
+        fields.observed_on.value=post.observed_on || dateToday();
+        fields.exposures.value="";
+        fields.value.value="";
+      }
+      const date=fields.observed_on.value;
+      const readback=post.observed_on===date && Number.isInteger(post.views);
+      const prev=data.outcomes.filter(r=>r.upload_id===post.upload_id && r.render_ref===post.render_ref &&
+        r.platform===post.platform && r.post_url===post.post_url && r.observed_on===date && r.organic===(fields.organic.value==="yes"));
+      const match=prev.find(r=>r.metric===fields.metric.value);
+      const savedViews=prev.find(r=>r.exposures)?.exposures;
+      const views=savedViews || (readback && fields.organic.value==="yes" && post.views>0 ? post.views : "");
+      fields.exposures.value=views;
+      fields.value.value=match?.value ?? (readback && fields.metric.value==="views" && fields.organic.value==="yes" ? post.views : "");
+      note.textContent=match?"Existing measurement for this post and date. Saving updates it.":
+        savedViews?"Views copied from the matching measurement.":
+        readback && fields.organic.value==="yes"?"Views from the existing owner report. Check distribution and use results for the same date.":"";
     }
     function metrics(form) {
       const metrics=data.metrics[form.elements.platform.value]||[];
@@ -154,9 +175,17 @@
       if(!form.matches('[data-outcome]'))return;
       if(e.target.name==='platform') metrics(form);
       if(e.target.name==='metric') measurement(form);
+      if(["observed_on","metric","organic"].includes(e.target.name) && form.elements.known?.value){
+        prefill(form,data.posts[Number(form.elements.known.value)]);
+      }
       if(["platform","opening","post_url","published_on","known"].includes(e.target.name)) {
         form.elements.confirmed_version.checked=false;
-        if(e.target.name!=="known" && form.elements.known) form.elements.known.value="";
+        if(e.target.name!=="known" && form.elements.known?.value) {
+          form.elements.known.value="";
+          form.elements.exposures.value="";
+          form.elements.value.value="";
+          form.querySelector("[data-prefill]").textContent="";
+        }
         form.querySelector("[data-verify]").hidden=!!form.elements.known?.value;
       }
       if(e.target.name==='known' && e.target.value!=='') {
@@ -164,6 +193,7 @@
         if(ix<0){status("This post's rendered version is unavailable.");return;}
         form.elements.opening.value=String(ix);form.elements.platform.value=post.platform;metrics(form);
         form.elements.post_url.value=post.post_url;form.elements.published_on.value=post.published_on;
+        prefill(form,post,true);
       }
     });
     root.addEventListener('submit',async e=>{
@@ -188,7 +218,19 @@
             organic:values.organic==='yes',exposures:values.exposures?Number(values.exposures):null});
           await api('/hooks/research/outcomes',{method:'POST',body:values});await refresh('Updating the comparison');
           const updated=body.querySelector('[data-outcome]');
-          if(updated) updated.closest("details").open=true;
+          if(updated){
+            updated.closest("details").open=true;
+            const ix=(data.posts||[]).findIndex(r=>r.upload_id===o.upload_id && r.render_ref===o.render_ref &&
+              r.platform===values.platform && r.post_url===values.post_url);
+            if(ix>=0 && updated.elements.known){
+              updated.elements.known.value=String(ix);
+              updated.elements.known.dispatchEvent(new Event("change",{bubbles:true}));
+              updated.elements.observed_on.value=values.observed_on;
+              updated.elements.organic.value=values.organic?"yes":"no";
+              updated.elements.metric.value=values.metric;
+              updated.elements.metric.dispatchEvent(new Event("change",{bubbles:true}));
+            }
+          }
         }
       } catch(err){status(err.message||"Could not save. Your entries are still here.");}
       finally {btn.disabled=false;}

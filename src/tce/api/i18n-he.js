@@ -489,6 +489,7 @@
     "Your post rules": "הכללים לפוסטים שלך",
     "Save the rules": "לשמור את הכללים",
     "Notifications": "התראות",
+    "Change the visual": "שינוי הפתיחה החזותית",
     "Your opening": "הפתיחה שלך",
     "The whole script follows the opening you choose.": "כל התסריט מותאם לפתיחה שתבחרו.",
     "Open my script": "לפתיחת התסריט שלי",

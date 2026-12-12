@@ -212,9 +212,9 @@ async def pick(
                 raise HookError("changed_since", "This opening has changed. Refresh before recording.")
         # A hook is a reusable recipe. A pick is owned by a video. Moving it from
         # another video requires that exact source, never infer a move from the recipe.
-        source = next((p for p in old if p.get("candidate_id") == move_from
+        source = next((p for p in old if move_from is not None and (p.get("candidate_id") or "") == move_from
                        and p.get("hook_id") == hook_id), None)
-        if move_from and (not candidate_id or not source):
+        if move_from is not None and (not candidate_id or not source):
             raise HookError("changed_since", "This opening has changed. Refresh before moving it.")
         picks = [p for p in old if p is not source]
         if candidate_id is not None:
@@ -226,13 +226,17 @@ async def pick(
             existing = next((p for p in picks if p.get("hook_id") == hook_id), None)
             if existing:
                 return {**existing, "start_writer": False} if start_script else existing
-            targets = [v for v in videos if v["candidate_id"] not in (data.get("no_visual") or {})]
+            taken.update(data.get("no_visual") or {})
+            targets = [v for v in videos if v["candidate_id"] not in taken]
+            if videos and not targets:
+                raise HookError("choose_video", "Every video has a choice. Select a video to replace its opening.")
             chosen, why = place(hook, targets, taken)
             by = "tce"
         entry = {"hook_id": hook_id, "candidate_id": chosen, "why": why, "chosen_by": by, "at": _now()}
         previous_pick = next((p for p in old if p.get("hook_id") == hook_id and p.get("candidate_id") == chosen), {})
         entry["inputs"] = dict(inputs if inputs is not None else previous_pick.get("inputs") or {})
         if keep_words:
+            entry["prepared"] = True
             entry["script"] = {"state": "fitted", "detail": "Using the words in your approved script.", "at": _now()}
         if start_script and chosen:
             script = previous_pick.get("script") or {}
@@ -284,6 +288,7 @@ async def repoint(ws: uuid.UUID, week: str, hook_id: str, expected: str, chosen:
             if chosen != expected:
                 entry["script"] = None
                 entry["inputs"] = {}
+                entry.pop("prepared", None)
             write_store(ws, data)
             return True
     return False
@@ -336,7 +341,7 @@ async def unpick(ws: uuid.UUID, week: str, hook_id: str, candidate_id: str | Non
         data = read_store(ws)
         picks = data["weeks"].get(week, [])
         matches = [p for p in picks if p.get("hook_id") == hook_id
-                   and (candidate_id is None or p.get("candidate_id") == candidate_id)]
+                   and (candidate_id is None or (p.get("candidate_id") or "") == candidate_id)]
         if len(matches) > 1:
             raise HookError("choose_video", "Choose which video to remove this opening from.")
         if not matches:
@@ -389,7 +394,7 @@ async def library(ws: uuid.UUID, week: str, lineup: dict[str, Any], preview_url:
                         bindings[original] = None
                     if chosen:
                         bindings[chosen] = hook.id
-                    entry = {**entry, "candidate_id": chosen, "why": left + why, "chosen_by": "tce", "at": _now(), "script": None, "inputs": {}}
+                    entry = {**entry, "candidate_id": chosen, "why": left + why, "chosen_by": "tce", "at": _now(), "script": None, "inputs": {}, "prepared": False}
                     changed = True
             if entry.get("candidate_id"):
                 taken.add(entry["candidate_id"])
@@ -606,7 +611,7 @@ def recommend(ws: uuid.UUID, candidate_id: str, text: str, *, has_format: bool =
 
     Only offer openings whose required material is ready. Respect explicit
     preferences, then use the evidence, script, favorites and matched outcomes.
-    The caller never receives the prepared materials as part of an offer."""
+    A prepared viewer comment is the only approved field shared with the recorder."""
     from tce.hooks import auto_inputs, edit_open, hook_learning
     from tce.hooks.catalog import menu
 
@@ -702,12 +707,14 @@ def for_video(ws: uuid.UUID, week: str, candidate_id: str) -> list[dict[str, Any
         hook = BY_ID.get(entry.get("hook_id"))
         if hook is None or hook.id != active or entry.get("candidate_id") != candidate_id:
             continue
+        ready = entry.get("prepared") and hook.id in PREREQUISITES
+        record = "Read the opening as written. TCE will prepare the visual." if ready else hook.record
         out.append({
             "id": hook.id,
             "name": hook.name,
             "what": hook.what,
-            "record": hook.record,
-            "coach": list(hook.coach) or [hook.record],
+            "record": record,
+            "coach": [record] if ready else list(hook.coach) or [record],
             "inputs": entry.get("inputs") or {},
             "why": entry.get("why", ""),
             "chosen_by": entry.get("chosen_by", "tce"),

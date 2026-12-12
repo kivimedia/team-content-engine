@@ -83,3 +83,15 @@ def test_preparation_is_evidence_dependent():
     assert not prefer("Send me an invoice at me@example.org.")
     assert not prefer("Option A or option B? It depends.")
     assert not prefer("Here is the result. Here is the result.")
+
+
+def test_new_approvals_do_not_rewrite_existing_recordings(monkeypatch):
+    from tce.hooks import auto_inputs
+
+    monkeypatch.setattr(auto_inputs, "approved_id", lambda *args: "new")
+    monkeypatch.setattr(auto_inputs, "picture", lambda ws, cid, key: key if key == "new" else None)
+    assert auto_inputs.studio_proof("ws", "idea", "proof-pop", {}, []) is None
+    assert auto_inputs.studio_proof("ws", "idea", "proof-pop", {}, [], preview=True) == "new"
+    assert auto_inputs.studio_proof("ws", "idea", "proof-pop", {"proof_picture": "old"}, []) is None
+    frozen = auto_inputs.attach_choice("ws", "idea", "proof-pop", {})
+    assert auto_inputs.studio_proof("ws", "idea", "proof-pop", frozen, []) == "new"

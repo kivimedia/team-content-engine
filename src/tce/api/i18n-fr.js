@@ -529,6 +529,7 @@
     "Your post rules": "Vos règles de publication",
     "Save the rules": "Enregistrer les règles",
     "Notifications": "Notifications",
+    "Change the visual": "Changer le visuel",
     "Your opening": "Votre ouverture",
     "The whole script follows the opening you choose.": "Le script entier suit l’ouverture choisie.",
     "Open my script": "Ouvrir mon script",

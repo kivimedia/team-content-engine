@@ -1386,6 +1386,9 @@ async def _render_creatorz(
                 beats, detail, _ = format_edit.ensure_beats([], shots, fmt) if fmt else ([], "", [])
                 chosen = {"moments":beats, "punchline":None, "opening":detail}
         # 11-Nov: the engine gets each picture as its file; the saved moments keep the ids.
+        if fmt is not None and fmt.id == "what-it-costs":
+            from tce.hooks import format_edit
+            chosen["moments"] = format_edit.price_cards(chosen["moments"], shots, pictures)
         moments, missing = creatorz_reels.with_picture_files(
             chosen["moments"], pictures, creatorz_reels.pictures_dir(src)
         )

@@ -197,7 +197,7 @@
     if ((recipeFields[hook.id] || []).length && !ready) {
       inner += button('read-instead','Use spoken words only',false);
     }
-    if (ctx.upload && (['background-jump','proof-pop'].includes(hook.id) || ctx.format==='sourced-reaction')) inner += '<label>Attach an image<input type="file" accept="image/*" data-picture></label><label>What does it show?<input data-picture-note maxlength="200"></label>' + button('add-picture','Attach picture',false);
+    if (ctx.upload && (['background-jump','proof-pop'].includes(hook.id) || ctx.format==='sourced-reaction' || ctx.format==='what-it-costs')) inner += '<label>Attach an image<input type="file" accept="image/*" data-picture></label><label>'+(ctx.format==='what-it-costs'?'Item name as you say it in the video':'What does it show?')+'<input data-picture-note maxlength="200"></label>' + button('add-picture','Attach picture',false);
     if (ctx.upload) {
       inner += '<div class="actions">' + button('audition','Preview on my clip',true) + button('edit','Apply opening and edit',false) + '</div><div data-audition></div>';
       if (!ctx.row?.has_transcript && Object.hasOwn(recipeFields,hook.id)) inner += button('visual-edit','Edit without captions',false);
@@ -275,7 +275,9 @@
     const current=pickHook(ctx);
     if(!ctx.upload && current?.pick?.candidate_id===ctx.candidate && current.pick.script) ctx.writer={id:current.id,...current.pick.script};
     const active=ctx.row?.edit_plan?.overrides || {};
-    ctx.inputs={...(pickHook(ctx)?.pick?.inputs || {}), ...(ctx.row?.edit_plan?.studio_opening?.inputs || {}), ...(active.studio_inputs || {})};
+    const visual = pickHook(ctx);
+    const selected = ctx.candidate && [...(visual?.picks || []), visual?.pick].find(pick => pick?.candidate_id === ctx.candidate);
+    ctx.inputs={...(selected?.inputs || {}), ...(ctx.row?.edit_plan?.studio_opening?.inputs || {}), ...(active.studio_inputs || {})};
     paint(ctx);
     root.addEventListener('change', async event=>{
       const el=event.target;
