@@ -112,6 +112,11 @@
     "Walking studio": "Studio en marchant",
     "Loading your scripts": "Chargement de vos scripts",
     "This recording sitting": "Cette séance de tournage",
+    "Super short": "Très court",
+    "1m video": "Vidéo de 1 min",
+    "Regular length": "Durée normale",
+    "Trend": "Tendance",
+    "No hook assigned": "Aucune accroche attribuée",
     "Ready to record": "Prêt à filmer",
     // 1-Dec (QC call): the number from the script, hers to change, and the hook swap menu.
     "Your number": "Votre chiffre",
@@ -493,6 +498,8 @@
     "Code": "Code",
     "AI news": "Actus IA",
     "Evergreen": "Intemporel",
+    "Ideas for any time": "Idées toujours pertinentes", "About software": "Sur les logiciels",
+    "These ideas are waiting for your decision and don’t depend on current news.": "Ces idées attendent votre décision et ne dépendent pas de l’actualité.",
     "Later": "Plus tard",
     "Put away": "Mis de côté",
     "Change how many a week": "Changer le nombre par semaine",
@@ -1219,6 +1226,7 @@
   // Topic filter names as the page writes them inside a count ("3 ideas best matches").
   var FILTER_NAMES = {
     "best matches": "les plus pertinentes", "calls": "appels", "code": "code", "ai news": "actus IA",
+    "for any time": "toujours pertinentes", "about software": "sur les logiciels",
     "evergreen": "intemporelles", "later": "plus tard", "put away": "mises de côté",
     "needs ai work": "à retravailler par l'IA", "needs my thinking": "à réfléchir", "bad": "mauvaises"
   };
@@ -1408,7 +1416,7 @@
     [/^Week of (\S+)$/, "Semaine du $1"],
     [/^(\d+) recordings?$/, function (_, n) { return n + plural(n, " enregistrement", " enregistrements"); }],
     [/^(\d+) videos? a week$/, function (_, n) { return n + plural(n, " vidéo", " vidéos") + " par semaine"; }],
-    [/^(\d+) ideas? (best matches|calls|code|ai news|evergreen|later|put away)$/i, function (_, n, f) {
+    [/^(\d+) ideas? (best matches|calls|code|ai news|evergreen|for any time|about software|later|put away)$/i, function (_, n, f) {
       return n + plural(n, " idée", " idées") + " · " + nb(FILTER_NAMES[f.toLowerCase()]);
     }],
     [/^(\d+) of (\d+) videos? planned\.(?: (\d+) other\.)?$/, function (_, a, b, o) {

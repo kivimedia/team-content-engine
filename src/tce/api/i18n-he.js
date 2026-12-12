@@ -95,6 +95,11 @@
     "Walking studio": "אולפן הליכה",
     "Loading your scripts": "טוען את התסריטים שלך",
     "This recording sitting": "ההקלטה של עכשיו",
+    "Super short": "קצר במיוחד",
+    "1m video": "סרטון של דקה",
+    "Regular length": "אורך רגיל",
+    "Trend": "טרנד",
+    "No hook assigned": "לא נבחר פתיח ויזואלי",
     "Ready to record": "מוכן להקלטה",
     // 1-Dec (QC call): the number from the script, his to change, and the hook swap menu.
     "Your number": "המספר שלך",
@@ -453,6 +458,8 @@
     "Code": "קוד",
     "AI news": "חדשות AI",
     "Evergreen": "תמיד רלוונטי",
+    "Ideas for any time": "רעיונות לכל זמן", "About software": "על תוכנה",
+    "These ideas are waiting for your decision and don’t depend on current news.": "הרעיונות האלה מחכים להחלטה שלך ואינם תלויים בחדשות.",
     "Later": "אחר כך",
     "Put away": "בצד",
     "Change how many a week": "לשנות כמה בשבוע",
@@ -981,6 +988,7 @@
   // Topic filter names as the page writes them inside a count ("3 ideas best matches").
   var FILTER_NAMES = {
     "best matches": "הכי מתאימים", "calls": "שיחות", "code": "קוד", "ai news": "חדשות AI",
+    "for any time": "לכל זמן", "about software": "על תוכנה",
     "evergreen": "תמיד רלוונטי", "later": "אחר כך", "put away": "בצד",
     "needs ai work": "צריך עוד עבודת AI", "needs my thinking": "צריך שאחשוב עליו", "bad": "לא טוב"
   };
@@ -1141,7 +1149,7 @@
     [/^Week of (\S+)$/, "השבוע של $1"],
     [/^(\d+) recordings?$/, "$1 הקלטות"],
     [/^(\d+) videos? a week$/, "$1 סרטונים בשבוע"],
-    [/^(\d+) ideas? (best matches|calls|code|ai news|evergreen|later|put away)$/i, function (_, n, f) {
+    [/^(\d+) ideas? (best matches|calls|code|ai news|evergreen|for any time|about software|later|put away)$/i, function (_, n, f) {
       return n + " רעיונות · " + FILTER_NAMES[f.toLowerCase()];
     }],
     [/^(\d+) of (\d+) videos? planned\.(?: (\d+) other\.)?$/, function (_, a, b, o) {
