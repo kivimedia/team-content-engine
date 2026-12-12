@@ -289,7 +289,8 @@
       ready.innerHTML='<div class="business-top"><h2>Ready to record</h2><span>One take · No props</span></div>'+
         '<div class="business-tabs" role="group" aria-label="Choose a script">'+scripts.map((item,i)=>
         '<button type="button" data-index="'+i+'" aria-pressed="'+(i===index)+'">'+esc(titles[item.kind]||item.kind)+'</button>').join('')+'</div>'+
-        '<h3 dir="auto">'+esc(s.title)+'</h3><div class="read-lines" dir="auto">'+lines.map(l=>'<p>'+esc(l)+'</p>').join('')+'</div>'+
+        (s.generated||s.title===lines[0]?'':'<h3 dir="auto">'+esc(s.title)+'</h3>')+
+        '<div class="read-lines" dir="auto">'+lines.map(l=>'<p>'+esc(l)+'</p>').join('')+'</div>'+
         '<p class="business-source">'+esc(s.source_label || 'Practice example')+' · '+(s.generated?'AI draft':'Suggested wording')+'</p>'+
         (s.confirmation?'<label class="business-check"><input type="checkbox" data-confirm-fact> '+esc(s.confirmation)+'</label>':'')+
         '<div class="business-actions">'+btn('record','Record this script','primary')+btn('edit','Edit words','quiet')+
