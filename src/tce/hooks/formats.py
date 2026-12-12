@@ -387,7 +387,7 @@ WHAT_IT_COSTS = Format(
     id="what-it-costs",
     name="What it really costs",
     what="You show one finished job and break its price down item by item, with each price on screen as you "
-         "point at it.",
+         "say it.",
     why="People wonder what things cost and rarely get a straight answer, so they watch to the end and save "
         "it. It answers the price question before a client asks, and shows why the work is worth it.",
     example_query="how much does it cost balloon decor breakdown",
@@ -419,7 +419,7 @@ WHAT_IT_COSTS = Format(
             "Each part and what it costs, one short line each. Only prices that are in the topic or script; "
             "where none are given, write the item with a blank price for you to fill.",
             (
-                "Point at or walk to each part as you name it.",
+                "Say each item and its price as written; the edit puts the price beside it.",
                 "One breath for each item.",
                 "Keep the camera still; you move, it does not.",
             ),
@@ -627,7 +627,7 @@ SOURCED_REACTION = Format(
              ("Record yourself beside space for the source.", "Use your own image or one cleared for reuse."),
              screen="SOURCE on your spoken cue.", word="source"),
         Step("response", "Your reading", "Begin with Take and explain the part you can verify.",
-             ("Point to the detail you are discussing.", "Keep the explanation in your own words."),
+             ("Say the detail as written; the edit holds the source beside you.", "Keep your eyes on the lens."),
              screen="TAKE on your spoken cue.", word="take"),
         Step("close", "The takeaway", "Say what the viewer should check next.",
              ("Show your own example.", "Keep the source credit legible."),
@@ -702,8 +702,9 @@ BLIND_COMPARISON = Format(
 
 
 FORMATS: tuple[Format, ...] = (
-    GOOD_BETTER_BEST, BOOK_ALPHABET, EXPECTATION_REALITY, DAY_IN_THE_LIFE, WHAT_IT_COSTS, NEVER_AGAIN,
-    SEARCH_DEMO, COMMENT_TEST, PROGRESS_SERIES, SOURCED_REACTION, BEAT_MONTAGE, BLIND_COMPARISON,
+    GOOD_BETTER_BEST, NEVER_AGAIN, WHAT_IT_COSTS, SEARCH_DEMO,
+    EXPECTATION_REALITY, COMMENT_TEST, PROGRESS_SERIES, DAY_IN_THE_LIFE,
+    BLIND_COMPARISON, BEAT_MONTAGE, SOURCED_REACTION, BOOK_ALPHABET,
 )
 BY_ID: dict[str, Format] = {f.id: f for f in FORMATS}
 

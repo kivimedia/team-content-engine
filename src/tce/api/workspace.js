@@ -296,6 +296,8 @@
     // 3-Oct: the rules Jennifer learned from his notes, each with its source video.
     { name: "rules",    pattern: /^\/library\/rules\/?$/,      title: "Jennifer's rules" },
     { name: "settings", pattern: /^\/settings\/?$/,            title: "Settings" },
+    // 8-Dec (T-28067): the Connect Hootsuite link; Settings, opened at that card.
+    { name: "settings", pattern: /^\/hootsuite\/?$/,           title: "Settings" },
     { name: "room",     pattern: /^\/topics\/([0-9a-f-]{36})\/?$/, title: "Topic" },
     { name: "workshop", pattern: /^\/scripts\/([0-9a-f-]{36})\/?$/, title: "Script" },
     // 1-Oct: the notes sheet of one video, over its Library.
@@ -401,6 +403,7 @@
       + '<h1 id="createTitle">Record a video</h1>'
       + '<a class="btn primary hooks-entry make-entry" href="make" data-go="/make">Make one video</a>'
       + '<div id="creatorScript">' + working("Finding your next script") + '</div>'
+      + '<a class="btn quiet" href="trends" data-go="/trends">Ready-to-read scripts</a>'
       + '<a class="creator-solo" href="' + prefix + '/record/solo">Record without a script</a></section>'
       + '<a class="creator-book" href="' + prefix + '/book"><span class="book-mark" aria-hidden="true">&#128214;</span>'
       + '<strong>Review my book</strong><span class="creator-arrow" aria-hidden="true">&#8250;</span></a>'
@@ -520,17 +523,22 @@
     var unfinished = (data.continuing || []).filter(function (c) { return !c.building; });
     var first = ready[0];
     var slot = $("creatorScript");
+    /* 2-Dec (call with Doni), Ziv: "it should tell me, hey, record this now, and it
+       should mention somehow that this is a completion of a task I already did ... am
+       I recording something from scratch or am I continuing something ... the
+       priority is complete stuff". One item, named as finishing or new. */
     if (unfinished.length) {
       var rest = unfinished[0];
-      slot.innerHTML = '<p class="creator-label">Finish this video first</p><h2>' + esc(rest.title) + '</h2>'
-        + (rest.full_retake ? '<p class="creator-resume">Full retake from the top</p>' : "")
+      slot.innerHTML = recordNow(true, rest, unfinished.length - 1, ready.length)
+        + '<h2>' + esc(rest.title) + '</h2>'
         + (rest.continuity_note ? '<p class="creator-resume">Match the original: ' + esc(rest.continuity_note) + '</p>' : "")
         + (rest.repeat_line ? '<p class="creator-resume">Starts again from: "' + esc(rest.repeat_line) + '"</p>' : "")
         + '<a class="creator-primary" href="' + prefix + '/record?continue='
         + encodeURIComponent(rest.continue_upload_id) + '"><span aria-hidden="true"></span>Finish recording</a>';
       if (unfinished.length + ready.length >= 2) addBatchPicker(slot, unfinished, ready);
     } else if (first) {
-      slot.innerHTML = '<p class="creator-label">Next script</p><h2>' + esc(first.title) + '</h2>'
+      slot.innerHTML = recordNow(false, first, 0, ready.length - 1)
+        + '<h2>' + esc(first.title) + '</h2>'
         + '<a class="creator-primary" href="' + prefix + '/record?candidate='
         + encodeURIComponent(first.candidate_id) + '"><span aria-hidden="true"></span>Record this script</a>';
       if (ready.length >= 2) addBatchPicker(slot, [], ready);
@@ -553,6 +561,34 @@
     showDetails();
   }
 
+  /* The head of the Record card: "Record this now", then what kind of job it is, so he
+     knows before he presses whether he is finishing a video or starting one. */
+  function recordNow(finishing, item, moreToFinish, moreNew) {
+    var html = '<p class="record-now">Record this now</p>';
+    if (finishing && item.full_retake) {
+      html += '<p class="task-type task-finish" data-task-type="finish"><b>Finishing a video you started</b>'
+        + '<span>You recorded this one before. This time it is a full retake from the top.</span></p>';
+    } else if (finishing) {
+      var done = [];
+      if (item.recorded_s) done.push("the first " + clock(item.recorded_s));
+      var day = when(item.first_recorded_at);
+      var said = "You already recorded " + (done.length ? done[0] : "the first part")
+        + (day ? " on " + day : "") + ".";
+      var lines = item.lines_total && item.resume_index && item.resume_index < item.lines_total
+        ? " You pick up at line " + (item.resume_index + 1) + " of " + item.lines_total + "." : "";
+      html += '<p class="task-type task-finish" data-task-type="finish"><b>Finishing a video you started</b>'
+        + '<span>' + esc(said + lines) + '</span></p>';
+    } else {
+      html += '<p class="task-type task-new" data-task-type="new"><b>New video, from scratch</b>'
+        + '<span>Nothing recorded for this one yet. You start at the opening.</span></p>';
+    }
+    var after = [];
+    if (moreToFinish > 0) after.push(moreToFinish + " more to finish");
+    if (moreNew > 0) after.push(moreNew + " new " + plural(moreNew, "script"));
+    if (after.length) html += '<p class="record-after">After this: ' + esc(after.join(", then ")) + '.</p>';
+    return html;
+  }
+
   /* 1-Dec (QC call), Ziv: "Instead of start two videos ... This should say start a batch",
      and Angel asked "can it already include the unfinished videos, the batch? So it will
      be as priority" - "yes". Videos to finish come first, ticked; then new scripts. A
@@ -566,7 +602,7 @@
     picker.innerHTML = '<summary>Record a batch</summary><fieldset><legend>Choose videos in filming order</legend>'
       + rows.map(function (row, index) {
         return '<label><input type="checkbox" value="' + index + '"' + (index < 2 ? " checked" : "")
-          + '><span>' + (row.continue ? '<b class="batch-finish">Finish: </b>' : "") + esc(row.title) + '</span></label>';
+          + '><span>' + (row.continue ? '<b class="batch-finish">Finish: </b>' : '<b class="batch-new">New: </b>') + esc(row.title) + '</span></label>';
       }).join("") + '</fieldset><button class="creator-primary" type="button">' + batchLabel(Math.min(2, rows.length))
       + '</button><p role="status"></p>';
     slot.appendChild(picker);
@@ -903,6 +939,206 @@
 
   // -------------------------------------------------------------- This week
 
+  // Format is independent of where the topic came from. Only the owner's API
+  // returns format_targets. Client pages keep their existing recording list.
+  var lengths = {
+    short: ["Short", "15-20 sec", "One move. Show the payoff."],
+    medium: ["Medium", "30-60 sec", "Teach a rule with an example and a check."],
+    regular: ["Regular", "Usual length", "Tell the story with its evidence and tradeoffs."]
+  };
+
+  function formatButton(action, text, primary) {
+    return '<button type="button" class="btn' + (primary ? ' primary' : '') +
+      '" data-formats="' + action + '">' + esc(text) + '</button>';
+  }
+
+  function formatPanel(data) {
+    if (!data.format_targets || window.TCE_SCOPED) return "";
+    var html = '<section class="format-panel" aria-label="Video formats"><h2>Plan by length</h2><div class="format-grid">';
+    Object.keys(lengths).forEach(function (key) {
+      var list = data.primary.filter(function (r) { return r.video_format === key; });
+      var target = data.format_targets[key];
+      html += '<div><strong>' + lengths[key][0] + ' <span>' + list.length + ' / ' + target + '</span></strong>'
+        + '<small>' + lengths[key][1] + '</small><progress aria-label="' + key + ' planned" max="' + Math.max(target, 1) +
+        '" value="' + Math.min(target, list.length) + '"></progress>'
+        + '<small>' + list.filter(toFilmNow).length + ' ready · ' + list.filter(function (r) { return r.filmed; }).length + ' filmed</small></div>';
+    });
+    var other = data.primary.filter(function (r) { return !r.video_format; }).length;
+    html += '</div>';
+    if (other) html += '<p class="section-hint">' + other + ' in this week’s list without a format. Existing scripts keep their wording.</p>';
+    html += '<div class="btn-row">' + formatButton("draft", data.primary_slots === 50 ? "Suggest formats" : "Preview a 50-video week", true)
+      + formatButton("results0", "Published results") + '</div><div id="formatReview" aria-live="polite"></div></section>';
+    return html;
+  }
+
+  function formatOptions(current) {
+    return Object.keys(lengths).map(function (key) {
+      return '<option value="' + key + '"' + (current === key ? ' selected' : '') + '>' +
+        lengths[key][0] + ' · ' + lengths[key][1] + '</option>';
+    }).join("");
+  }
+
+  function formatNote(item) {
+    if (!item.timing || window.TCE_SCOPED) return "";
+    var t = item.timing;
+    var kind = lengths[item.video_format];
+    var text = kind ? kind[0] + " · " + kind[1] : "No format set";
+    if (t.words != null) text += " · " + t.words + " words · about " + Math.round(t.seconds) + " sec";
+    var html = '<div class="format-note"><strong>' + esc(text) + '</strong>';
+    if (t.in_range === false) html += '<p class="notice">' + esc(t.guidance) + '</p>';
+    if (kind && kind !== lengths.regular && !item.filmed && !item.on_the_way) {
+      html += '<details><summary>Prepare this video</summary><p>' + esc(item.big_idea) + '</p><ol>' +
+        (t.prep || []).map(function (s) { return '<li>' + esc(s) + '</li>'; }).join("") +
+        '</ol><small>Estimate at 140 words a minute. Time a read with your demo.</small></details>';
+    }
+    return html + '</div>';
+  }
+
+  function showDraft(panel, plan) {
+    var html = '<h3>Review your week</h3><p>30 short · 10 medium · 10 regular. Choose the lessons worth filming. Saving sets your weekly goal to 50 in Settings. You can change it there.</p>';
+    html += '<div class="format-list">';
+    var reserved = state.week.primary.filter(function (r) {
+      return !r.video_format && (r.packet_id || r.filmed || r.on_the_way || (r.script_request || {}).pending);
+    }).length;
+    if (reserved) html += '<p>' + reserved + ' existing videos use regular places in this preview. Their publication results stay unclassified.</p>';
+    plan.suggestions.forEach(function (r) {
+      html += '<div class="format-pick"><label><input type="checkbox" checked value="' + esc(r.candidate_id) +
+        '"><strong>' + esc(r.title) + '</strong></label><small>' + (r.existing ? "Already planned" : "New suggestion") +
+        (r.source ? " · " + esc(r.source) : "") + '</small><p>' + esc(r.lesson) + '</p><select aria-label="Length for ' +
+        esc(r.title) + '">' + formatOptions(r.format) + '</select><small class="format-why">' + esc(r.reason) + '</small></div>';
+    });
+    html += '</div>';
+    if (!plan.suggestions.length) html += '<p>No new matches. Existing scripts and recordings stay as they are. <a href="topics" data-go="/topics">Review topics</a></p>';
+    html += '<div class="format-footer"><div id="formatCount"></div><div class="btn-row">' +
+      formatButton("save", "Save selected", true) + formatButton("close", "Cancel") + '</div></div>';
+    panel.innerHTML = html;
+    panel._plan = plan;
+    panel.onchange = function (ev) {
+      if (ev.target.tagName === "SELECT") ev.target.nextElementSibling.textContent = lengths[ev.target.value][2];
+      updateDraft(panel);
+    };
+    updateDraft(panel);
+  }
+
+  function updateDraft(panel) {
+    var choices = {}, counts = {short: 0, medium: 0, regular: 0};
+    state.week.primary.forEach(function (r) { if (r.video_format) counts[r.video_format]++; });
+    var unclassified = state.week.primary.filter(function (r) {
+      return !r.video_format && (r.packet_id || r.filmed || r.on_the_way || (r.script_request || {}).pending);
+    }).length;
+    counts.regular += unclassified;
+    var added = 0;
+    panel.querySelectorAll(".format-pick").forEach(function (row, i) {
+      var box = row.querySelector("input");
+      var select = row.querySelector("select");
+      select.disabled = !box.checked;
+      if (!box.checked) return;
+      var suggestion = panel._plan.suggestions[i];
+      if (suggestion.saved) {
+        if (suggestion.format === select.value) return;
+        counts[suggestion.format]--;
+      }
+      choices[box.value] = select.value;
+      counts[select.value]++;
+      if (!panel._plan.suggestions[i].existing) added++;
+    });
+    var gap = Math.max(0, 50 - state.week.primary.length - added);
+    $("formatCount").textContent = counts.short + " short · " + counts.medium + " medium · " +
+      counts.regular + " regular · " + gap + " open places";
+    var save = panel.querySelector('[data-formats="save"]');
+    save.textContent = Object.keys(choices).length ? "Save selections (" + Object.keys(choices).length + ")" :
+      state.week.primary_slots === 50 ? "No changes" : "Set goal to 50";
+    save.disabled = !Object.keys(choices).length && state.week.primary_slots === 50;
+    return choices;
+  }
+
+  function showResults(panel, data, ago) {
+    var html = '<h3>Week of ' + esc(data.week_start) + '</h3><p><strong>' + data.published_originals +
+      ' new originals</strong> · ' + data.platform_posts + ' platform posts</p>' +
+      '<p class="section-hint">Israel time. Each original counts the first week it goes out. Cross-posts count in the week they appear.</p>';
+    Object.keys(data.formats).forEach(function (key) {
+      var group = data.formats[key];
+      if (!lengths[key] && !group.platform_posts) return;
+      html += '<div class="format-result"><strong>' + (lengths[key] ? lengths[key][0] : "No format set") + '</strong> · ' +
+        group.published_originals + ' originals · ' + group.platform_posts + ' posts';
+      group.platforms.forEach(function (p) {
+        html += '<p>' + esc(p.platform) + ' · ' + p.posts + (p.posts === 1 ? ' post' : ' posts') + '</p>';
+        if (!p.metrics.length) html += '<small>No measurements entered yet.</small>';
+        p.metrics.forEach(function (m) {
+          html += '<small>Average ' + esc(m.metric.replace(/_/g, " ")) + ' ' + esc(m.mean) +
+            (m.age_days == null ? "" : " · day " + m.age_days + (m.organic ? " organic" : " paid")) +
+            ' · ' + m.samples + ' measured</small>';
+        });
+      });
+      html += '</div>';
+    });
+    html += '<p class="section-hint">Uses publication receipts and matching observations entered in Studio. Compare the same platform and age.</p>' +
+      '<div class="btn-row">' + (ago < 52 ? formatButton("results" + (ago + 1), "Earlier week") : "") +
+      (ago ? formatButton("results" + (ago - 1), "Later week") : "") + formatButton("close", "Close") + '</div>';
+    panel.innerHTML = html;
+  }
+
+  async function handleFormats(target, action) {
+    var panel = $("formatReview");
+    if (!panel || panel._busy) return;
+    if (action === "close") {
+      panel.innerHTML = "";
+      panel.onchange = null;
+      panel._plan = null;
+      return;
+    }
+    var plan = panel._plan;
+    var saving = action === "save";
+    if (plan && !saving) {
+      toast("Save or cancel your selections first.");
+      return;
+    }
+    var old = target.textContent;
+    var choices = saving ? updateDraft(panel) : null;
+    panel._busy = true;
+    target.disabled = true;
+    target.textContent = saving ? "Saving selections…" : action === "draft" ? "Checking available topics…" : "Checking publication records…";
+    panel.querySelectorAll("input,select").forEach(function (el) { el.disabled = true; });
+    try {
+      if (saving) {
+        var saved = await api("/editorial/format-plan", {method: "POST", body: {
+          total: plan.total, week_start: plan.week_start, expected_revision: plan.revision, choices: choices
+        }});
+        if (!panel.isConnected) return;
+        state.week = saved;
+        await renderWeek();
+        toast("Week saved. Prepare your scripts when you’re ready.");
+        return;
+      }
+      if (action === "draft") {
+        var draft = await api("/editorial/format-plan?total=50");
+        if (!panel.isConnected) return;
+        if (draft.revision !== state.week.revision || draft.week_start !== state.week.week_start) {
+          await renderWeek();
+          toast("Your week changed. Open the updated suggestions.");
+          return;
+        }
+        showDraft(panel, draft);
+      } else {
+        var ago = Number(action.slice(7));
+        var results = await api("/editorial/format-results?weeks_ago=" + ago);
+        if (!panel.isConnected) return;
+        showResults(panel, results, ago);
+      }
+      panel.scrollIntoView({ block: "nearest" });
+    } catch (error) {
+      if (panel.isConnected) toast(error.message || "Could not read your week.", true);
+    } finally {
+      target.textContent = old;
+      target.disabled = false;
+      panel._busy = false;
+      if (saving && panel.isConnected) {
+        panel.querySelectorAll("input").forEach(function (el) { el.disabled = false; });
+        updateDraft(panel);
+      }
+    }
+  }
+
   async function renderWeek() {
     var view = $("view");
     view.innerHTML = '<div class="page">' + working("Reading this week's list") + "</div>";
@@ -932,7 +1168,7 @@
   // only what is still to film, and the filmed ones are named apart.
   function weekStatus(data) {
     var primary = data.primary || [];
-    var filmed = primary.filter(function (i) { return i.filmed; }).length;
+    var filmed = primary.filter(function (i) { return i.filmed || i.on_the_way; }).length;
     return data.ready_count + " of " + (primary.length - filmed) + " scripts ready"
            + (filmed ? ", " + filmed + " filmed" : "");
   }
@@ -952,6 +1188,7 @@
       : primary.length + " of " + usual + " " + plural(usual, "video") + " planned.";
     html += '<p class="lede">' + lede + (data.mix ? " " + esc(data.mix) + "." : "")
          + ' <a href="settings" data-go="/settings">Change how many a week</a></p></div>';
+    html += formatPanel(data);
     if (!window.TCE_SCOPED || window.TCE_STUDIO_PILOT) html += '<div id="weekHooks" class="week-hooks hooks-entry"></div>';
 
     if (!primary.length && !reserve.length) {
@@ -997,7 +1234,10 @@
      it yet. 28-Sep: a filmed topic stays in its week, and must never say
      "Start recording" again. */
   function toFilmNow(item) {
-    return item.script_state === "ready" && !item.filmed;
+    // 11-Dec (T-28457): nor one recorded whose video is still coming from his phone. The
+    // server marked it on_the_way from 10-Dec, but this page never read it: the card said
+    // "Record this one" for a walk he had recorded two days before.
+    return item.script_state === "ready" && !item.filmed && !item.on_the_way;
   }
 
   function weekCard(item, index, controls, total, isReserve) {
@@ -1009,6 +1249,7 @@
     html += solutionIdentity(item);
     if (item.reason) html += '<p class="why">' + esc(item.reason) + "</p>";
     html += sourceIdentity(item);
+    html += formatNote(item);
     /* 28-Sep: a script asked for while his Claude limit was used up waited two
        days, and the card said "No script yet" with "Prepare the script" all
        along. A script on its way says when it comes, and is not offered again. */
@@ -1016,6 +1257,9 @@
     var coming = !!(request && request.pending);
     if (item.filmed) {
       html += '<span class="tag is-ready">Filmed</span>';
+    } else if (item.on_the_way) {
+      html += '<span class="tag is-ready">Recorded</span>';
+      html += '<p class="section-hint">Its video is still on its way from your phone. Opening TCE on that phone sends it.</p>';
     } else if (request && !item.packet_id) {
       html += '<span class="tag">' + esc(request.label) + "</span>";
       html += '<p class="section-hint">' + esc(request.sentence) + "</p>";
@@ -1045,7 +1289,7 @@
     if (isReserve) {
       main = '<button class="btn" type="button" data-slot="primary" data-id="' + id + '">Record it this week</button>';
       more.push(openRoom, openScript);
-    } else if (item.filmed) {
+    } else if (item.filmed || item.on_the_way) {
       // Done: the script is still his to read, but nothing asks him to film it.
       main = openScript ? openScript.replace("btn quiet", "btn") : openRoom.replace("btn quiet", "btn");
       if (openScript) more.push(openRoom);
@@ -1245,6 +1489,9 @@
     html += '<div class="page-head"><div class="studio-trends-head"><h1>Trends</h1><button type="button" class="btn" data-research-toggle aria-controls="trendResearch" aria-expanded="false">Research trends</button></div>';
     html += studioPicker('format', 'trend formats', list);
     html += '</div><section id="trendResearch" class="studio-research" data-studio-research hidden></section>';
+    html += '<div class="business-trends" data-business-root><section class="card" data-ready aria-label="Ready to record"><p role="status">Finding three scripts for your business.</p></section>'
+      + '<details class="card"><summary>Business results</summary><div data-measure></div></details>'
+      + '<details class="card"><summary>Weekly creator research</summary><div data-weekly><p role="status">Checking the latest creator observations.</p></div></details></div>';
     html += ownerProofIndex(list, true);
     html += '<section class="card big-ideas" aria-labelledby="bigIdeasTitle"><h2 id="bigIdeasTitle">Your big ideas</h2>';
     if (ideas.length) {
@@ -1271,6 +1518,9 @@
     html += "</div>";
     $("view").innerHTML = html;
     state.painted = "trends";
+    var business = document.querySelector('[data-business-root]');
+    if (business && window.tceBusinessTrends) window.tceBusinessTrends(business, {api:api,esc:esc,prefix:prefix});
+    else if(business) business.hidden = true;
     var research = document.querySelector('[data-studio-research]');
     var toggle = document.querySelector('[data-research-toggle]');
     toggle.onclick = function () {
@@ -1292,7 +1542,7 @@
     if (!waiting) return;
     studioPoll = setTimeout(async function check() {
       if (state.route !== route) return;
-      if (document.hidden || document.querySelector('[data-studio-research]:not([hidden]),[data-owner-comparison]:focus-within') || document.activeElement.matches('input,select,textarea') || document.querySelector('details[open] :focus')) { studioPoll = setTimeout(check, 3500); return; }
+      if (document.hidden || document.querySelector('[data-studio-research]:not([hidden]),[data-owner-comparison]:focus-within,[data-business-root] details[open],[data-business-root] textarea,[data-business-root] [data-business=record]:disabled,[data-business-root] [data-business=refresh]:disabled') || document.activeElement.matches('input,select,textarea') || document.querySelector('details[open] :focus')) { studioPoll = setTimeout(check, 3500); return; }
       try {
         var fresh = await api('/hooks', { retry: false });
         if (state.route !== route) return;
@@ -1344,6 +1594,9 @@
     html += hasPair ? ownerComparison(fmt, proof, true) : trendExampleHtml(fmt);
     html += '<div class="trend-head"><h2>' + esc(fmt.name) + "</h2>";
     html += '<p class="trend-what">' + esc(fmt.what) + "</p>";
+    var effort = window.tceTrendEffort && window.tceTrendEffort(id);
+    if (effort) html += '<p class="business-effort">' + esc(effort) + '</p>';
+    if (effort && !effort.startsWith('One take')) html += '<button class="btn quiet" type="button" data-script-instead="' + id + '">Show a one-take alternative</button>';
     html += '<div class="trend-decide" role="group" aria-label="Your choice on ' + esc(fmt.name) + '">';
     if (decided === "want") {
       html += '<p class="trend-said"><span class="tag is-ready">On your big ideas list</span></p>'
@@ -2716,14 +2969,112 @@
     state.settings = data;
     try { state.notifyConfig = await api("/editorial/notifications/config"); }
     catch (e) { state.notifyConfig = null; }
+    // 8-Dec (T-28067): only workspaces with Hootsuite switched on get {enabled: true}.
+    if (/\/hootsuite\/?$/.test(window.location.pathname)) {
+      view.innerHTML = '<div class="page">' + working("Reading your Hootsuite connection") + "</div>";
+    }
+    try { state.hootsuite = await api("/hootsuite/status"); }
+    catch (e) { state.hootsuite = null; }
     state.videosDraft = data.videos_per_week;
     paintSettings();
+    hootsuiteArrival();
+  }
+
+  /* 8-Dec (T-28067): "we will share with you a page to connect ... they will feed
+     Hootsuite". The owner of the Hootsuite account signs in once on Hootsuite's own page;
+     the connection serves everyone on this login. Never shows a token (the server has
+     none to give). */
+  var HS_SAID = {
+    connected: ["Hootsuite is connected.", false],
+    cancelled: ["Nothing was connected: Allow was not tapped on Hootsuite's page.", true],
+    expired: ["That sign-in had expired or was already used. Tap Connect Hootsuite again.", true],
+    failed: ["Hootsuite did not finish the connection. Tap Connect Hootsuite again.", true]
+  };
+
+  function hootsuiteCard(h) {
+    var html = '<article class="card" id="hootsuite"><h3>Hootsuite</h3>';
+    if (h.flash) html += '<p class="notice' + (h.flash[1] ? " is-bad" : " is-good") + '" role="status">' + esc(h.flash[0]) + "</p>";
+    if (!h.connected && h.status !== "needs_reconnect") {
+      html += '<p class="big-idea">Connect your Hootsuite once, and TCE can put the videos you approve '
+           + "into it at the time you choose.</p>";
+      html += '<p class="section-hint">The person who owns the Hootsuite account signs in on Hootsuite\'s own '
+           + "page and taps Allow. TCE never sees the Hootsuite password, and Disconnect here ends it at any time.</p>";
+      html += '<div class="actions"><button class="btn primary" type="button" data-hs-connect>Connect Hootsuite</button></div>';
+      return html + "</article>";
+    }
+    var who = h.member || {};
+    var since = h.connected_at ? new Date(h.connected_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
+    if (h.status === "needs_reconnect") {
+      var problem = (h.problem || "Hootsuite stopped accepting this connection").replace(/[.\s]+$/, "");
+      html += '<p class="notice is-bad">' + esc(problem) + ". Connect again to keep scheduling.</p>";
+      html += '<div class="actions"><button class="btn primary" type="button" data-hs-connect>Connect Hootsuite again</button>'
+           + '<button class="btn quiet" type="button" data-hs-disconnect>Disconnect</button></div>';
+      return html + "</article>";
+    }
+    html += '<p class="big-idea">Connected as <strong>' + esc(who.name || who.email || "your Hootsuite account") + "</strong>"
+         + (who.name && who.email ? " (" + esc(who.email) + ")" : "") + (since ? ", since " + esc(since) : "") + ".</p>";
+    var profiles = h.profiles || [];
+    if (profiles.length) {
+      html += '<p class="section-hint">The social profiles in this Hootsuite:</p><ul class="hs-profiles">';
+      profiles.forEach(function (p) {
+        html += "<li><strong>" + esc(p.network) + "</strong>" + (p.username ? " " + esc(p.username) : "") + "</li>";
+      });
+      html += "</ul>";
+    } else {
+      html += '<p class="section-hint">Hootsuite lists no social profiles on this account yet.</p>';
+    }
+    if (h.note) html += '<p class="source">' + esc(h.note) + "</p>";
+    html += '<p class="section-hint">Scheduling from TCE switches on once we have confirmed which of these profiles '
+         + "each video goes to. Until then, Download and copy on each video work as before.</p>";
+    html += '<div class="actions"><button class="btn quiet" type="button" data-hs-disconnect>Disconnect Hootsuite</button></div>';
+    return html + "</article>";
+  }
+
+  // Back from Hootsuite (/hootsuite?hs=...): say what happened, once. The card is the
+  // first on the page, so no scrolling (a jump hid its notice under the sticky header).
+  function hootsuiteArrival() {
+    if (!/\/hootsuite\/?$/.test(window.location.pathname)) return;
+    var said = new URLSearchParams(window.location.search).get("hs");
+    if (said && HS_SAID[said] && state.hootsuite) {
+      state.hootsuite.flash = HS_SAID[said];
+      window.history.replaceState(history.state, "", window.location.pathname);
+      paintSettings();
+    }
+  }
+
+  async function hootsuiteConnect(button) {
+    button.disabled = true;
+    button.textContent = "Opening Hootsuite's sign-in page...";
+    try {
+      var got = await api("/hootsuite/connect", { method: "POST" });
+      window.location.href = got.url;
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = "Connect Hootsuite";
+      toast(error.message, true);
+    }
+  }
+
+  async function hootsuiteDisconnect(button) {
+    if (!window.confirm("Disconnect Hootsuite? TCE stops scheduling into it until someone connects it again.")) return;
+    button.disabled = true;
+    button.textContent = "Disconnecting...";
+    try {
+      state.hootsuite = await api("/hootsuite/disconnect", { method: "POST" });
+      state.hootsuite.flash = ["Hootsuite is disconnected. TCE no longer holds its sign-in.", false];
+      paintSettings();
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = "Disconnect Hootsuite";
+      toast(error.message, true);
+    }
   }
 
   function paintSettings() {
     var data = state.settings, n = state.videosDraft;
     var html = '<div class="page">';
     html += '<div class="page-head"><p class="kicker">Editorial workspace</p><h1>Settings</h1></div>';
+    if (state.hootsuite && state.hootsuite.enabled) html += hootsuiteCard(state.hootsuite);
     html += '<article class="card"><h3>Videos a week</h3>';
     html += '<p class="big-idea">How many videos you usually record in a week. Each new week '
          + "starts with this many places, and this week changes too.</p>";
@@ -3177,7 +3528,9 @@
         var play = file + (query.length ? "?" + query.join("&") : "");
         // 1-Dec: playing the edit a few seconds is what moves it out of Newly recorded.
         buf += '<button class="btn' + (action.key === "watch_edit" ? " primary" : "")
-             + '" type="button" data-watch="' + play + '"' + (action.key === "watch_edit"
+             + '" type="button" data-watch="' + play + '"'
+             + (action.key === "watch_edit" ? ' data-speed="' + esc(String(item.speed || 1)) + '"' : "")
+             + (action.key === "watch_edit"
                  ? ' data-watched-upload="' + esc(item.upload_id) + '"'
                    + (item.render_ref ? ' data-review-upload="' + esc(item.upload_id) + '" data-review-ref="' + esc(item.render_ref) + '"' : "")
                  : "") + '>' + esc(action.label) + "</button>";
@@ -3323,6 +3676,30 @@
     return tapped && Date.now() - tapped < 10 * 60000 ? { state: "writing", detail: null } : null;
   }
 
+  // 9-Dec: the owner's library (Ziv) schedules on his clock, Israel, whoever's computer
+  // picks the time. The server names the zone only for his workspace; every other one
+  // keeps the browser's clock, as before.
+  function pubZone() { return (state.library && state.library.schedule_timezone) || null; }
+  function zoneOffsetMs(date, zone) {
+    var parts = {};
+    new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit",
+      day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+      .formatToParts(date).forEach(function (x) { parts[x.type] = x.value; });
+    var asUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour % 24, +parts.minute, +parts.second);
+    return asUtc - Math.floor(date.getTime() / 1000) * 1000;
+  }
+  // "2026-12-10T10:00" read as that wall time in `zone` -> the real instant.
+  function zoneWallToUtc(wall, zone) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(wall);
+    var guess = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+    var first = guess - zoneOffsetMs(new Date(guess), zone);
+    return new Date(guess - zoneOffsetMs(new Date(first), zone));  // right across a clock change
+  }
+  function pubWhenText(iso) {
+    var d = new Date(iso + "Z");
+    return pubZone() ? d.toLocaleString(undefined, { timeZone: pubZone() }) + " Israel time" : d.toLocaleString();
+  }
+
   function publishSection(item) {
     if (state.library && state.library.post_by_hand) return handPostSection(item);
     var pubs = item.publishing || [];
@@ -3360,7 +3737,7 @@
              + esc(p.label.split(" ")[0]) + " &#8599;</a></p>";
       }
       if (p.status === "scheduled" && p.scheduled_for) {
-        html += '<p class="source">Goes out ' + esc(new Date(p.scheduled_for + "Z").toLocaleString()) + "</p>";
+        html += '<p class="source">Goes out ' + esc(pubWhenText(p.scheduled_for)) + "</p>";
       }
       if (p.detail && p.status !== "posted") html += '<p class="source">' + esc(p.detail) + "</p>";
       var first = (PUB_FIELDS[p.platform] || [])[0];
@@ -3392,7 +3769,8 @@
            + '<a class="btn quiet" href="settings" data-go="/settings">How your posts read</a></div>';
       html += '<div class="actions pub-actions">'
            + '<button class="btn primary" type="button" data-pub-post="' + id + '">Post the ticked ones now</button>'
-           + '<input type="datetime-local" class="pub-when" aria-label="When to post">'
+           + '<input type="datetime-local" class="pub-when" aria-label="When to post' + (pubZone() ? " (Israel time)" : "") + '">'
+           + (pubZone() ? '<span class="source">Israel time</span>' : "")
            + '<button class="btn" type="button" data-pub-schedule="' + id + '">Schedule the ticked ones</button>'
            + '<button class="btn quiet" type="button" data-pub-draft="' + id + '">Write them again</button></div>';
     }
@@ -3415,12 +3793,20 @@
      platform's post to copy (as it reads on screen, so his own edits go with it). No
      Post, no Schedule: TCE never posts for a client (the server refuses it too). */
   var HAND_STATUS = { draft: "Ready to copy", failed: "Ready to copy", revising: "Being changed" };
+  /* 9-Dec (T-28067): a client whose own Hootsuite is connected, with a profile confirmed
+     for this person and platform (state.library.hootsuite = {platform: "profile (network)"}).
+     Those posts get a tick and "Schedule in Hootsuite" at a time he picks; Hootsuite posts
+     them then. Every other post stays Download and Copy. */
+  var HS_STATUS = { draft: "Ready to schedule", failed: "Did not go out", posting: "Booking in Hootsuite",
+                    scheduled: "Scheduled in Hootsuite", posted: "Posted", revising: "Being changed" };
 
   function handPostSection(item) {
     var pubs = item.publishing || [];
     var id = esc(item.upload_id);
     var file = apiV1 + "/production/uploads/" + id + "/edited";
-    var html = '<section class="publish" data-pub-upload="' + id + '"><h4>Your video and posts</h4>';
+    var hs = (state.library && state.library.hootsuite) || {};
+    var html = '<section class="publish" data-pub-upload="' + id + '"' + (Object.keys(hs).length ? " data-hootsuite" : "")
+             + '><h4>Your video and posts</h4>';
     html += '<p class="section-hint">' + esc(state.library.post_by_hand) + "</p>";
     html += '<div class="actions"><a class="btn primary" href="' + file + '?download=1" download>Download</a></div>';
     if (!pubs.length) {
@@ -3434,10 +3820,25 @@
       return html + "</section>";
     }
     pubs.forEach(function (p) {
-      var busy = p.status === "revising";
+      var booked = hs[p.platform];
+      var open = p.status === "draft" || p.status === "failed";
+      var busy = p.status === "revising" || (booked && !open);
       html += '<div class="pub-platform" data-platform="' + esc(p.platform) + '">';
-      html += '<div class="pub-head"><strong>' + esc(p.label) + "</strong>"
-           + '<span class="tag">' + esc(HAND_STATUS[p.status] || PUB_STATUS[p.status] || p.status) + "</span></div>";
+      html += '<div class="pub-head">'
+           + (booked && open
+              ? '<label class="pub-pick"><input type="checkbox" data-pub-pick="' + esc(p.platform) + '" checked> <strong>'
+                + esc(p.label) + "</strong></label>"
+              : "<strong>" + esc(p.label) + "</strong>")
+           + '<span class="tag' + (p.status === "posted" ? " is-ready" : booked && p.status === "failed" ? " is-timely" : "") + '">'
+           + esc((booked ? HS_STATUS[p.status] : HAND_STATUS[p.status]) || PUB_STATUS[p.status] || p.status) + "</span></div>";
+      if (booked && open) html += '<p class="source">Goes to your Hootsuite: ' + esc(booked) + "</p>";
+      if (p.status === "scheduled" && p.scheduled_for) {
+        html += '<p class="source">Goes out ' + esc(new Date(p.scheduled_for + "Z").toLocaleString()) + "</p>";
+      }
+      if (p.status === "posted" && p.url) {
+        html += '<p><a class="btn quiet" href="' + esc(p.url) + '" target="_blank" rel="noopener">See it on '
+             + esc(p.label.split(" ")[0]) + " &#8599;</a></p>";
+      }
       if (p.detail) html += '<p class="source">' + esc(p.detail) + "</p>";
       (PUB_FIELDS[p.platform] || []).forEach(function (f) {
         var value = p.copy[f[0]];
@@ -3456,6 +3857,12 @@
            + '<textarea rows="2" class="pub-change" placeholder="For example: shorter, and open with the question"></textarea></label>'
            + '<div class="actions"><button class="btn" type="button" data-pub-revise="' + id + '">Change the posts</button>'
            + '<button class="btn quiet" type="button" data-pub-draft="' + id + '">Write them again</button></div>';
+    }
+    if (pubs.some(function (p) { return hs[p.platform] && (p.status === "draft" || p.status === "failed"); })) {
+      html += '<label class="pub-field"><span>When Hootsuite posts it (at least 20 minutes from now)</span>'
+           + '<input type="datetime-local" class="pub-when" aria-label="When Hootsuite posts it"></label>'
+           + '<div class="actions pub-actions"><button class="btn primary" type="button" data-pub-schedule="' + id
+           + '">Schedule in Hootsuite</button></div>';
     }
     return html + "</section>";
   }
@@ -3517,10 +3924,11 @@
     if (schedule) {
       var when = section.querySelector(".pub-when").value;
       if (!when) { toast("Choose when to post first.", true); return; }
-      at = new Date(when).toISOString();
+      at = pubZone() ? zoneWallToUtc(when, pubZone()).toISOString() : new Date(when).toISOString();
     }
     var names = picked.map(function (p) { return p.charAt(0).toUpperCase() + p.slice(1); }).join(", ");
-    if (!window.confirm((schedule ? "Schedule this video on " : "Post this video now on ") + names + "?")) return;
+    var into = section.hasAttribute("data-hootsuite") ? "Schedule this video in your Hootsuite for " : "Schedule this video on ";
+    if (!window.confirm((schedule ? into : "Post this video now on ") + names + "?")) return;
     // The words as they read on screen now, before the card is locked.
     var fields = picked.map(function (p) { return publishFields(section, p); });
     // 23-Nov (B8): the button says it is posting at once. Each post says it went out only
@@ -3650,6 +4058,8 @@
     html += '<div class="page-head"><p class="kicker">Library</p><h1>Jennifer\'s rules</h1>';
     html += '<p class="lede">Each rule came from a note you gave on a video. Jennifer applies them to every '
           + "next video, when she edits it and when she checks it. Delete one and she stops using it.</p></div>";
+    html += styleExamplesHtml(data.style_examples || []);
+    if (rules.length) html += "<h2>Rules from your notes</h2>";
     if (!rules.length) {
       html += '<div class="empty"><strong>No rules yet</strong>'
             + "When a note you give Jennifer on a video is about more than that one video, it shows up here.</div>";
@@ -3689,6 +4099,41 @@
     html += "</div>";
     view.innerHTML = html;
     status(rules.length + " " + plural(rules.length, "rule"));
+  }
+
+  /* 8-Dec (T-28115): the reels he chose for Jennifer to edit like. Each says what she saw,
+     what she takes from it into the look of his next videos, and what her edit cannot make
+     yet, so nothing he sent is silently dropped. Read only: they live in TCE's code. */
+  function styleExamplesHtml(examples) {
+    if (!examples.length) return "";
+    var html = '<section class="style-examples"><h2>Your style examples</h2>';
+    html += '<p class="lede">The ' + examples.length + " " + plural(examples.length, "reel")
+          + " you sent for Jennifer to edit like. She follows them in the text, cards and sounds of every "
+          + "next video edited in the Creatorz style. A Pill video keeps its plain captions.</p>";
+    html += '<div class="card-list">';
+    examples.forEach(function (e) {
+      html += '<article class="card rule-card style-card">';
+      html += "<h3>" + esc(e.title) + "</h3>";
+      if (e.sent) html += '<p class="source">You sent it ' + esc(when(e.sent)) + "</p>";
+      html += '<p class="big-idea">' + esc(e.seen) + "</p>";
+      if ((e.lessons || []).length) {
+        html += '<p class="why">What Jennifer takes from it</p><ul>';
+        e.lessons.forEach(function (l) { html += "<li>" + esc(l) + "</li>"; });
+        html += "</ul>";
+      }
+      if ((e.not_yet || []).length) {
+        html += '<p class="why">Not in her toolbox yet</p><ul>';
+        e.not_yet.forEach(function (l) { html += "<li>" + esc(l) + "</li>"; });
+        html += "</ul>";
+      }
+      if (e.url) {
+        html += '<div class="actions"><a class="btn quiet" href="' + esc(e.url)
+              + '" target="_blank" rel="noopener noreferrer">Watch the reel</a></div>';
+      }
+      html += "</article>";
+    });
+    html += "</div></section>";
+    return html;
   }
 
   async function deleteRule(ruleId) {
@@ -4129,6 +4574,7 @@
                   + '<button class="btn quiet" type="button" data-watch-close>Close</button>';
     box.hidden = false;
     var video = box.querySelector("video");
+    playAtSpeed(video, button.getAttribute("data-speed") || 1);
     video.dataset.reviewRef = button.dataset.reviewRef || "";
     trackWatchedCut(video, button.dataset.reviewUpload);
     markWatched(video, button.dataset.watchedUpload);
@@ -4459,7 +4905,7 @@
     foot.hidden = false;
     foot.innerHTML = '<div class="ns-talk"></div><div class="ns-make-row"></div>';
     sheet.video = body.querySelector(".ns-player");
-    setNotesVideo(sheet, payload.file_url);
+    setNotesVideo(sheet, payload.file_url, payload.speed);
     // 1-Dec: watching the edit here is watching it too (Newly recorded -> the next step).
     if (payload.file_url) markWatched(sheet.video, payload.upload_id);
     // The typed note says the second it will be pinned to, as the player moves.
@@ -4530,9 +4976,32 @@
   }
 
   // The address carries the render's id, so a new render never plays from the old one's cached pieces.
-  function setNotesVideo(sheet, url) {
+  /* T-27469 (Ziv, 3-Dec): an edit plays at its speed, 1.25x unless a note chose another.
+     The file stays on the recording's clock, so the second a note is pinned to is the
+     same second Jennifer reads; only the playing is faster. The voice keeps its pitch. */
+  function playAtSpeed(video, speed) {
+    var rate = Number(speed);
+    if (!video || !(rate >= 0.5 && rate <= 2)) rate = 1;
+    if (!video) return;
+    video.dataset.speed = String(rate);
+    video.defaultPlaybackRate = rate;
+    video.playbackRate = rate;
+    if ("preservesPitch" in video) video.preservesPitch = true;
+    if (!video.dataset.speedHooked) {
+      video.dataset.speedHooked = "1";
+      // A new source resets the rate in some browsers; put it back once it loads.
+      video.addEventListener("loadedmetadata", function () {
+        var r = Number(video.dataset.speed) || 1;
+        video.defaultPlaybackRate = r;
+        video.playbackRate = r;
+      });
+    }
+  }
+
+  function setNotesVideo(sheet, url, speed) {
     var video = sheet.video;
     if (!video) return;
+    playAtSpeed(video, speed);
     if (!url) { notesSay(sheet, "There is no edited file to play yet.", true); return; }
     var src = url.indexOf("/api/") === 0 ? prefix + url : url;
     if (video.getAttribute("src") === src) return;
@@ -4830,7 +5299,7 @@
       var payload = await api("/production/recordings/" + encodeURIComponent(sheet.uploadId) + "/talk", { method: "POST" });
       if (state.notesSheet !== sheet) return;
       sheet.sitting = payload;
-      setNotesVideo(sheet, payload.file_url);
+      setNotesVideo(sheet, payload.file_url, payload.speed);
       root.innerHTML = "";
       startTalking(sheet, payload);
     } catch (error) {
@@ -5480,6 +5949,7 @@
      rule-delete), so tests/unit/test_workspace_click_actions.py now fails on
      any branch below whose action is missing from this list. */
   var CLICK_ACTIONS = [
+    "formats",
     "go", "filter", "catfilter", "libfilter", "decide", "open-room", "open-script", "move",
     "slot", "remove", "ask-script", "change", "edit", "restore", "wtab",
     "edit-request", "review", "rewrite", "notify", "choose-hook", "more-hooks",
@@ -5489,7 +5959,8 @@
     "check-again", "release-hold", "settle-hold", "note-reply", "rule-delete",
     "rename", "rename-save", "add-anyway", "pubtab", "topic-more", "title-review", "style-pick",
     "pictures-toggle", "picture-add", "picture-remove", "retry-view", "backdrop-pick",
-    "undo-decision", "send-back", "send-back-confirm", "send-back-cancel", "take-back"
+    "undo-decision", "send-back", "send-back-confirm", "send-back-cancel", "take-back",
+    "hs-connect", "hs-disconnect"
   ];
   var CLICK_SELECTOR = CLICK_ACTIONS.map(function (name) {
     return "[data-" + name + "]";
@@ -5501,6 +5972,7 @@
     var d = target.dataset;
 
     if (d.go !== undefined) { event.preventDefault(); go(d.go); return; }
+    if (d.formats !== undefined) { handleFormats(target, d.formats); return; }
     if (d.retryView !== undefined) { render(); return; }
     if (d.videosStep !== undefined) {
       var s = state.settings;
@@ -5515,6 +5987,8 @@
     if (d.pubRevise !== undefined) { publishRevise(d.pubRevise); return; }
     if (d.pubCopy !== undefined) { copyPost(target); return; }
     if (d.saveRules !== undefined) { saveRules(); return; }
+    if (d.hsConnect !== undefined) { hootsuiteConnect(target); return; }
+    if (d.hsDisconnect !== undefined) { hootsuiteDisconnect(target); return; }
     if (d.sendBackConfirm !== undefined) { sendBackConfirm(target); return; }
     if (d.sendBackCancel !== undefined) { var f = target.closest(".send-back-form"); if (f) f.remove(); return; }
     if (d.sendBack !== undefined) { sendBackOpen(target); return; }

@@ -130,11 +130,15 @@ MEASURE = """
 
 
 def _open(page, base, cid, version=1):
-    # The opening was already chosen for this version, so the studio opens straight away.
+    # T-27290: every video asks its opening first, even one chosen before; a
+    # remembered answer on the phone no longer skips it. Keep the current one.
     page.add_init_script(f"localStorage.setItem('tce-hook-chosen-{cid}-v{version}', '1')")
     page.goto(f"{base}/record")
     page.wait_for_selector(".idea-card")
     page.click(".idea-card")
+    page.wait_for_selector("#hookView:not([hidden]) .hook-use, #studioView:not([hidden])")
+    if page.locator("#hookView").is_visible():
+        page.locator("#hookView .hook-option").first.locator(".hook-use").click()
     page.wait_for_selector("#studioView:not([hidden])")
 
 
@@ -202,10 +206,12 @@ def test_phone_recording_screen_coaches_the_picked_hook(studio, tmp_path, monkey
         page.tap("#visualHookReady")
         page.wait_for_selector("#visualHookSheet", state="hidden")
         assert not errors, errors
-        # Seen once: opening the same video again goes straight to the studio, line kept.
+        # Seen once: opening the same video again asks only the opening (T-27290),
+        # then the studio, line kept and the visual hook screen not shown again.
         page.reload()
         page.wait_for_selector(".idea-card")
         page.click(".idea-card")
+        page.locator("#hookView .hook-option").first.locator(".hook-use").click()
         page.wait_for_selector("#visualHook:not([hidden])")
         page.wait_for_timeout(500)
         assert page.evaluate(MEASURE)["sheetOpen"] is False

@@ -39,6 +39,7 @@ from tce.models.editorial_workspace import (
     WeeklyLineupItem,
 )
 from tce.models.founder_voice_profile import FounderVoiceProfile
+from tce.models.hootsuite import HootsuiteApp, HootsuiteConnection
 from tce.models.image_asset import ImageAsset
 from tce.models.jennifer import EditorRule, RenderCheck
 from tce.models.learning_event import LearningEvent
@@ -111,6 +112,8 @@ __all__ = [
     "EvidenceMoment",
     "EvidenceSource",
     "FounderVoiceProfile",
+    "HootsuiteApp",
+    "HootsuiteConnection",
     "ImageAsset",
     "LearningEvent",
     "LLMJob",

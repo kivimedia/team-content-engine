@@ -106,7 +106,7 @@
     const next = ctx.format==='progress-series' && ctx.episode>1;
     const lines = (idea.steps || []).map((s,i)=>'<label><b>' + (i+1) + '. ' + esc(s.label) + '</b>' +
       '<span>' + esc(s.line || '') + '</span><textarea data-shot name="' + esc(s.step) + '" maxlength="500" rows="2">' +
-      (next ? '' : esc(s.say || s.line || '')) + '</textarea></label>').join('');
+      (next ? '' : esc(idea.steps.some(row=>Object.hasOwn(row,'say')) ? (s.say || '') : (s.line || ''))) + '</textarea></label>').join('');
     const sources = (idea.sources || []).filter(s => safeWeb(s.url)).map(s=>'<a href="' + esc(safeWeb(s.url)) +
       '" target="_blank" rel="noopener">' + esc(s.title || s.url) + '</a>').join(' · ');
     const asset=ctx.format==='sourced-reaction' ? '<label>Source footage<select data-asset><option value="native">Finish as a credited remix in the original platform</option><option value="owned">Use an image I own or have permission to use</option></select></label><label>Source credit<input data-credit maxlength="180"></label>' : '';
@@ -204,7 +204,8 @@
         inner += '<p role="status"><b>'+esc(label)+'.</b> '+esc(trend.detail)+'</p>';
       }
       if(receipt?.state==='applied') inner += '<p>Opening applied: '+esc(ctx.library.hooks.find(h=>h.id===receipt.hook_id)?.name||receipt.hook_id)+'</p>';
-      inner += '<video controls playsinline preload="metadata" src="' + esc(url) + '"></video><div class="actions">'+
+      // T-27469: the cut plays at its speed (1.25x unless a note chose another).
+      inner += '<video controls playsinline preload="metadata" data-speed="' + esc(String(row.speed || 1)) + '" onloadedmetadata="this.defaultPlaybackRate=this.playbackRate=Number(this.dataset.speed)||1" src="' + esc(url) + '"></video><div class="actions">'+
         (missing ? '' : kept ? '<strong>Kept in my cuts</strong>' : button('keep','Keep this cut',true))+'<a class="btn" href="' +
         esc(url) + '&amp;download=1">Download this cut</a><a class="btn" href="' + ctx.env.prefix + '/library/' + enc(row.id) + '/talk">Review and request a change</a></div>';
     }
