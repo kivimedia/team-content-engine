@@ -939,6 +939,206 @@
 
   // -------------------------------------------------------------- This week
 
+  // Format is independent of where the topic came from. Only the owner's API
+  // returns format_targets. Client pages keep their existing recording list.
+  var lengths = {
+    short: ["Short", "15-20 sec", "One move. Show the payoff."],
+    medium: ["Medium", "30-60 sec", "Teach a rule with an example and a check."],
+    regular: ["Regular", "Usual length", "Tell the story with its evidence and tradeoffs."]
+  };
+
+  function formatButton(action, text, primary) {
+    return '<button type="button" class="btn' + (primary ? ' primary' : '') +
+      '" data-formats="' + action + '">' + esc(text) + '</button>';
+  }
+
+  function formatPanel(data) {
+    if (!data.format_targets || window.TCE_SCOPED) return "";
+    var html = '<section class="format-panel" aria-label="Video formats"><h2>Plan by length</h2><div class="format-grid">';
+    Object.keys(lengths).forEach(function (key) {
+      var list = data.primary.filter(function (r) { return r.video_format === key; });
+      var target = data.format_targets[key];
+      html += '<div><strong>' + lengths[key][0] + ' <span>' + list.length + ' / ' + target + '</span></strong>'
+        + '<small>' + lengths[key][1] + '</small><progress aria-label="' + key + ' planned" max="' + Math.max(target, 1) +
+        '" value="' + Math.min(target, list.length) + '"></progress>'
+        + '<small>' + list.filter(toFilmNow).length + ' ready · ' + list.filter(function (r) { return r.filmed; }).length + ' filmed</small></div>';
+    });
+    var other = data.primary.filter(function (r) { return !r.video_format; }).length;
+    html += '</div>';
+    if (other) html += '<p class="section-hint">' + other + ' in this week’s list without a format. Existing scripts keep their wording.</p>';
+    html += '<div class="btn-row">' + formatButton("draft", data.primary_slots === 50 ? "Suggest formats" : "Preview a 50-video week", true)
+      + formatButton("results0", "Published results") + '</div><div id="formatReview" aria-live="polite"></div></section>';
+    return html;
+  }
+
+  function formatOptions(current) {
+    return Object.keys(lengths).map(function (key) {
+      return '<option value="' + key + '"' + (current === key ? ' selected' : '') + '>' +
+        lengths[key][0] + ' · ' + lengths[key][1] + '</option>';
+    }).join("");
+  }
+
+  function formatNote(item) {
+    if (!item.timing || window.TCE_SCOPED) return "";
+    var t = item.timing;
+    var kind = lengths[item.video_format];
+    var text = kind ? kind[0] + " · " + kind[1] : "No format set";
+    if (t.words != null) text += " · " + t.words + " words · about " + Math.round(t.seconds) + " sec";
+    var html = '<div class="format-note"><strong>' + esc(text) + '</strong>';
+    if (t.in_range === false) html += '<p class="notice">' + esc(t.guidance) + '</p>';
+    if (kind && kind !== lengths.regular && !item.filmed && !item.on_the_way) {
+      html += '<details><summary>Prepare this video</summary><p>' + esc(item.big_idea) + '</p><ol>' +
+        (t.prep || []).map(function (s) { return '<li>' + esc(s) + '</li>'; }).join("") +
+        '</ol><small>Estimate at 140 words a minute. Time a read with your demo.</small></details>';
+    }
+    return html + '</div>';
+  }
+
+  function showDraft(panel, plan) {
+    var html = '<h3>Review your week</h3><p>30 short · 10 medium · 10 regular. Choose the lessons worth filming. Saving sets your weekly goal to 50 in Settings. You can change it there.</p>';
+    html += '<div class="format-list">';
+    var reserved = state.week.primary.filter(function (r) {
+      return !r.video_format && (r.packet_id || r.filmed || r.on_the_way || (r.script_request || {}).pending);
+    }).length;
+    if (reserved) html += '<p>' + reserved + ' existing videos use regular places in this preview. Their publication results stay unclassified.</p>';
+    plan.suggestions.forEach(function (r) {
+      html += '<div class="format-pick"><label><input type="checkbox" checked value="' + esc(r.candidate_id) +
+        '"><strong>' + esc(r.title) + '</strong></label><small>' + (r.existing ? "Already planned" : "New suggestion") +
+        (r.source ? " · " + esc(r.source) : "") + '</small><p>' + esc(r.lesson) + '</p><select aria-label="Length for ' +
+        esc(r.title) + '">' + formatOptions(r.format) + '</select><small class="format-why">' + esc(r.reason) + '</small></div>';
+    });
+    html += '</div>';
+    if (!plan.suggestions.length) html += '<p>No new matches. Existing scripts and recordings stay as they are. <a href="topics" data-go="/topics">Review topics</a></p>';
+    html += '<div class="format-footer"><div id="formatCount"></div><div class="btn-row">' +
+      formatButton("save", "Save selected", true) + formatButton("close", "Cancel") + '</div></div>';
+    panel.innerHTML = html;
+    panel._plan = plan;
+    panel.onchange = function (ev) {
+      if (ev.target.tagName === "SELECT") ev.target.nextElementSibling.textContent = lengths[ev.target.value][2];
+      updateDraft(panel);
+    };
+    updateDraft(panel);
+  }
+
+  function updateDraft(panel) {
+    var choices = {}, counts = {short: 0, medium: 0, regular: 0};
+    state.week.primary.forEach(function (r) { if (r.video_format) counts[r.video_format]++; });
+    var unclassified = state.week.primary.filter(function (r) {
+      return !r.video_format && (r.packet_id || r.filmed || r.on_the_way || (r.script_request || {}).pending);
+    }).length;
+    counts.regular += unclassified;
+    var added = 0;
+    panel.querySelectorAll(".format-pick").forEach(function (row, i) {
+      var box = row.querySelector("input");
+      var select = row.querySelector("select");
+      select.disabled = !box.checked;
+      if (!box.checked) return;
+      var suggestion = panel._plan.suggestions[i];
+      if (suggestion.saved) {
+        if (suggestion.format === select.value) return;
+        counts[suggestion.format]--;
+      }
+      choices[box.value] = select.value;
+      counts[select.value]++;
+      if (!panel._plan.suggestions[i].existing) added++;
+    });
+    var gap = Math.max(0, 50 - state.week.primary.length - added);
+    $("formatCount").textContent = counts.short + " short · " + counts.medium + " medium · " +
+      counts.regular + " regular · " + gap + " open places";
+    var save = panel.querySelector('[data-formats="save"]');
+    save.textContent = Object.keys(choices).length ? "Save selections (" + Object.keys(choices).length + ")" :
+      state.week.primary_slots === 50 ? "No changes" : "Set goal to 50";
+    save.disabled = !Object.keys(choices).length && state.week.primary_slots === 50;
+    return choices;
+  }
+
+  function showResults(panel, data, ago) {
+    var html = '<h3>Week of ' + esc(data.week_start) + '</h3><p><strong>' + data.published_originals +
+      ' new originals</strong> · ' + data.platform_posts + ' platform posts</p>' +
+      '<p class="section-hint">Israel time. Each original counts the first week it goes out. Cross-posts count in the week they appear.</p>';
+    Object.keys(data.formats).forEach(function (key) {
+      var group = data.formats[key];
+      if (!lengths[key] && !group.platform_posts) return;
+      html += '<div class="format-result"><strong>' + (lengths[key] ? lengths[key][0] : "No format set") + '</strong> · ' +
+        group.published_originals + ' originals · ' + group.platform_posts + ' posts';
+      group.platforms.forEach(function (p) {
+        html += '<p>' + esc(p.platform) + ' · ' + p.posts + (p.posts === 1 ? ' post' : ' posts') + '</p>';
+        if (!p.metrics.length) html += '<small>No measurements entered yet.</small>';
+        p.metrics.forEach(function (m) {
+          html += '<small>Average ' + esc(m.metric.replace(/_/g, " ")) + ' ' + esc(m.mean) +
+            (m.age_days == null ? "" : " · day " + m.age_days + (m.organic ? " organic" : " paid")) +
+            ' · ' + m.samples + ' measured</small>';
+        });
+      });
+      html += '</div>';
+    });
+    html += '<p class="section-hint">Uses publication receipts and matching observations entered in Studio. Compare the same platform and age.</p>' +
+      '<div class="btn-row">' + (ago < 52 ? formatButton("results" + (ago + 1), "Earlier week") : "") +
+      (ago ? formatButton("results" + (ago - 1), "Later week") : "") + formatButton("close", "Close") + '</div>';
+    panel.innerHTML = html;
+  }
+
+  async function handleFormats(target, action) {
+    var panel = $("formatReview");
+    if (!panel || panel._busy) return;
+    if (action === "close") {
+      panel.innerHTML = "";
+      panel.onchange = null;
+      panel._plan = null;
+      return;
+    }
+    var plan = panel._plan;
+    var saving = action === "save";
+    if (plan && !saving) {
+      toast("Save or cancel your selections first.");
+      return;
+    }
+    var old = target.textContent;
+    var choices = saving ? updateDraft(panel) : null;
+    panel._busy = true;
+    target.disabled = true;
+    target.textContent = saving ? "Saving selections…" : action === "draft" ? "Checking available topics…" : "Checking publication records…";
+    panel.querySelectorAll("input,select").forEach(function (el) { el.disabled = true; });
+    try {
+      if (saving) {
+        var saved = await api("/editorial/format-plan", {method: "POST", body: {
+          total: plan.total, week_start: plan.week_start, expected_revision: plan.revision, choices: choices
+        }});
+        if (!panel.isConnected) return;
+        state.week = saved;
+        await renderWeek();
+        toast("Week saved. Prepare your scripts when you’re ready.");
+        return;
+      }
+      if (action === "draft") {
+        var draft = await api("/editorial/format-plan?total=50");
+        if (!panel.isConnected) return;
+        if (draft.revision !== state.week.revision || draft.week_start !== state.week.week_start) {
+          await renderWeek();
+          toast("Your week changed. Open the updated suggestions.");
+          return;
+        }
+        showDraft(panel, draft);
+      } else {
+        var ago = Number(action.slice(7));
+        var results = await api("/editorial/format-results?weeks_ago=" + ago);
+        if (!panel.isConnected) return;
+        showResults(panel, results, ago);
+      }
+      panel.scrollIntoView({ block: "nearest" });
+    } catch (error) {
+      if (panel.isConnected) toast(error.message || "Could not read your week.", true);
+    } finally {
+      target.textContent = old;
+      target.disabled = false;
+      panel._busy = false;
+      if (saving && panel.isConnected) {
+        panel.querySelectorAll("input").forEach(function (el) { el.disabled = false; });
+        updateDraft(panel);
+      }
+    }
+  }
+
   async function renderWeek() {
     var view = $("view");
     view.innerHTML = '<div class="page">' + working("Reading this week's list") + "</div>";
@@ -988,6 +1188,7 @@
       : primary.length + " of " + usual + " " + plural(usual, "video") + " planned.";
     html += '<p class="lede">' + lede + (data.mix ? " " + esc(data.mix) + "." : "")
          + ' <a href="settings" data-go="/settings">Change how many a week</a></p></div>';
+    html += formatPanel(data);
     if (!window.TCE_SCOPED || window.TCE_STUDIO_PILOT) html += '<div id="weekHooks" class="week-hooks hooks-entry"></div>';
 
     if (!primary.length && !reserve.length) {
@@ -1048,6 +1249,7 @@
     html += solutionIdentity(item);
     if (item.reason) html += '<p class="why">' + esc(item.reason) + "</p>";
     html += sourceIdentity(item);
+    html += formatNote(item);
     /* 28-Sep: a script asked for while his Claude limit was used up waited two
        days, and the card said "No script yet" with "Prepare the script" all
        along. A script on its way says when it comes, and is not offered again. */
@@ -5747,6 +5949,7 @@
      rule-delete), so tests/unit/test_workspace_click_actions.py now fails on
      any branch below whose action is missing from this list. */
   var CLICK_ACTIONS = [
+    "formats",
     "go", "filter", "catfilter", "libfilter", "decide", "open-room", "open-script", "move",
     "slot", "remove", "ask-script", "change", "edit", "restore", "wtab",
     "edit-request", "review", "rewrite", "notify", "choose-hook", "more-hooks",
@@ -5769,6 +5972,7 @@
     var d = target.dataset;
 
     if (d.go !== undefined) { event.preventDefault(); go(d.go); return; }
+    if (d.formats !== undefined) { handleFormats(target, d.formats); return; }
     if (d.retryView !== undefined) { render(); return; }
     if (d.videosStep !== undefined) {
       var s = state.settings;
