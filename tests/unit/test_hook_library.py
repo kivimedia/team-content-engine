@@ -96,7 +96,7 @@ def test_favorites_come_first_and_survive_a_reread(store):
 def test_pick_move_and_unpick(store):
     entry = run(library.pick(WS, WEEK, "proof-pop", LINEUP))
     assert entry["candidate_id"] == "c" * 8 and entry["chosen_by"] == "tce"
-    moved = run(library.pick(WS, WEEK, "proof-pop", LINEUP, "a" * 8))
+    moved = run(library.pick(WS, WEEK, "proof-pop", LINEUP, "a" * 8, move_from=entry["candidate_id"]))
     assert moved["candidate_id"] == "a" * 8 and moved["chosen_by"] == "owner"
     data = run(library.library(WS, WEEK, LINEUP, lambda i: i))
     picked = [h for h in data["hooks"] if h["pick"]]

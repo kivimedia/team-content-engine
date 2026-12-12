@@ -227,10 +227,10 @@ def test_phone_recording_screen_coaches_the_picked_hook(studio, tmp_path, monkey
         assert not errors, errors
         context.close()
 
-        # Another video with no hook picked shows nothing.
+        # Choosing no visual hook shows nothing. A bare acceptance now includes the suggested visual.
         context = browser.new_context(viewport=PHONE, is_mobile=True, has_touch=True, permissions=["camera", "microphone"])
         page = context.new_page()
-        library.write_store(WS, {"favorites": [], "weeks": {}})  # sync: playwright holds the loop
+        library.write_store(WS, {"favorites": [], "weeks": {}, "no_visual": {cid: {"at": "opted-out"}}})
         _open(page, studio["base"], cid, version=2)
         page.wait_for_timeout(800)
         m = page.evaluate(MEASURE)

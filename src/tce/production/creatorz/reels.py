@@ -111,6 +111,13 @@ def with_picture_files(
     missing: list[str] = []
     kept: list[tuple[int, dict[str, Any]]] = []
     for i, m in enumerate(moments):
+        m = {k: v for k, v in m.items() if k != "price_image"}
+        if m.get("type") == "headline" and m.get("price_picture"):
+            image = files.get(m["price_picture"])
+            if image and image.is_file():
+                m["price_image"] = str(image.resolve())
+            else:
+                missing.append(str(m["price_picture"]))
         if m.get("type") == "insert":
             path = files.get(m.get("picture"))
             if path is None or not path.is_file():

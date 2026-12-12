@@ -28,7 +28,7 @@ def test_the_script_list_is_asked_for_before_the_studio_scripts_arrive(studio): 
             time.sleep(1.5)
             route.continue_()
 
-        page.route("**/recording.js", slow_script)
+        page.route("**/recording.js*", slow_script)
         page.goto(f"{studio['base']}/record")
         page.wait_for_selector(".idea-card")
         # The browser's own clock: Playwright's events wait while the route sleeps.

@@ -392,7 +392,7 @@ WHAT_IT_COSTS = Format(
         "it. It answers the price question before a client asks, and shows why the work is worth it.",
     example_query="how much does it cost balloon decor breakdown",
     song="No song needed. Your voice and the prices carry it.",
-    edit="The edit puts each item's price on screen next to it as you say it, and the total at the end.",
+    edit="Prices and the total appear as you say them. Name each attached photo after the item to show it beside the price.",
     real=(
         Example(
             "Rf4GaqxFvTE", "@TurquoiseSkyEvents", "Pricing Balloon Decor: How I Set My Rates",
@@ -419,7 +419,7 @@ WHAT_IT_COSTS = Format(
             "Each part and what it costs, one short line each. Only prices that are in the topic or script; "
             "where none are given, write the item with a blank price for you to fill.",
             (
-                "Say each item and its price as written; the edit puts the price beside it.",
+                "Say each item and its price. If you attach a photo, use the same item name.",
                 "One breath for each item.",
                 "Keep the camera still; you move, it does not.",
             ),

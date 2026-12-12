@@ -78,7 +78,17 @@
       format:ctx.format, hook:ctx.hookId, mode:ctx.mode, source:ctx.source, episode:ctx.candidate ? null : ctx.episode}));
   }
   function fieldHtml(ctx, field) {
-    const [key, label, type] = field, esc = ctx.env.esc, val = ctx.inputs[key];
+    const [key, label, type] = field, esc = ctx.env.esc;
+    const val = ctx.inputs[key] ?? (key === 'comment' ? ctx.brief?.prepared_comment : undefined);
+    if (key === 'proof_picture' && ctx.candidate && !ctx.upload) {
+      const approved = ctx.brief?.approved_picture;
+      const source = ctx.env.prefix+'/api/v1/hooks/studio/candidates/'+enc(ctx.candidate)+'/proof/';
+      if (approved) return '<figure><figcaption>Approved for this video</figcaption><img style="max-width:100%;max-height:240px" alt="Approved proof" src="'+esc(source+enc(approved))+'"></figure>'
+        +button('remove-proof','Remove approved picture',false);
+      return '<label>Picture for this topic<input type="file" accept="image/png,image/jpeg,image/webp" data-proof-file></label>'
+        +'<p>Use a picture you have permission to show. Hide any private details first.</p>'
+        +button('approve-proof','Approve for this video',false);
+    }
     if (type === 'picture' && !ctx.upload) return '<p>' + esc(label) + ': attach it after recording.</p>';
     if (type === 'picture' || type === 'winner') {
       const options = type === 'winner' ? [{id:'A',note:'A'},{id:'B',note:'B'}] : (ctx.row?.pictures || []);
@@ -164,7 +174,15 @@
     const select = '<label>Opening<select data-opening-select>' +
       hooks.map(h=>opt(esc,h.id,h.name,h.id === hook.id)).join('') + '</select></label>';
     const previewUrl = ctx.env.prefix + '/api/v1/hooks/' + enc(hook.id) + (window.TCE_SCOPED ? '/demo':'/preview')+'?v=pinwheel2';
-    const fields = (recipeFields[hook.id] || []).map(f=>fieldHtml(ctx,f)).join('') + '<details><summary>Adjust the opening words</summary>' + fieldHtml(ctx,['title','On-screen title','text']) + fieldHtml(ctx,['keyword','Emphasize this spoken word','text']) + '</details>';
+    const ready = (ctx.brief?.prepared_openings || []).includes(hook.id);
+    const timed = ['payoff-rewind','mistake-replay','blind-ab','split-screen'].includes(hook.id);
+    const preparedQuestion = hook.id==='comment-answer' && ctx.brief?.prepared_comment;
+    const controls = (recipeFields[hook.id] || []).map(f=>fieldHtml(ctx,f)).join('');
+    const manual = (timed || preparedQuestion) && controls ?
+      '<p>' + (preparedQuestion ? 'Your opening question is ready to show.' :
+      'TCE will look for the spoken cues in your kept footage. Preview to check the timing.') +
+      '</p><details'+ (!ready && !ctx.upload ? ' open':'') +'><summary>Adjust '+ (timed ? 'moments' : 'question') +'</summary>'+controls+'</details>' : controls;
+    const fields = manual + '<details><summary>Adjust the opening words</summary>' + fieldHtml(ctx,['title','On-screen title','text']) + fieldHtml(ctx,['keyword','Emphasize this spoken word','text']) + '</details>';
     const proof = ownerHookExample(hook, ctx.env.prefix + '/api/v1', esc);
     let inner = select + (proof || '<div class="studio-recipe"><video controls playsinline muted preload="metadata" src="' + esc(previewUrl) + '"></video>') +
       '<div><p>' + esc(hook.what) + '</p><strong>Film this</strong><p>' + esc(hook.record) + '</p></div>' + (proof ? '' : '</div>');
@@ -176,7 +194,10 @@
         shapes.map(s => opt(esc, s.id, s.name, s.id === selected)).join('') + '</select></label>';
     }
     inner += explanation + spoken + fields;
-    if (ctx.upload && (['background-jump','proof-pop'].includes(hook.id) || ctx.format==='sourced-reaction')) inner += '<label>Attach an image<input type="file" accept="image/*" data-picture></label><label>What does it show?<input data-picture-note maxlength="200"></label>' + button('add-picture','Attach picture',false);
+    if ((recipeFields[hook.id] || []).length && !ready) {
+      inner += button('read-instead','Use spoken words only',false);
+    }
+    if (ctx.upload && (['background-jump','proof-pop'].includes(hook.id) || ctx.format==='sourced-reaction' || ctx.format==='what-it-costs')) inner += '<label>Attach an image<input type="file" accept="image/*" data-picture></label><label>'+(ctx.format==='what-it-costs'?'Item name as you say it in the video':'What does it show?')+'<input data-picture-note maxlength="200"></label>' + button('add-picture','Attach picture',false);
     if (ctx.upload) {
       inner += '<div class="actions">' + button('audition','Preview on my clip',true) + button('edit','Apply opening and edit',false) + '</div><div data-audition></div>';
       if (!ctx.row?.has_transcript && Object.hasOwn(recipeFields,hook.id)) inner += button('visual-edit','Edit without captions',false);
@@ -254,7 +275,9 @@
     const current=pickHook(ctx);
     if(!ctx.upload && current?.pick?.candidate_id===ctx.candidate && current.pick.script) ctx.writer={id:current.id,...current.pick.script};
     const active=ctx.row?.edit_plan?.overrides || {};
-    ctx.inputs={...(pickHook(ctx)?.pick?.inputs || {}), ...(ctx.row?.edit_plan?.studio_opening?.inputs || {}), ...(active.studio_inputs || {})};
+    const visual = pickHook(ctx);
+    const selected = ctx.candidate && [...(visual?.picks || []), visual?.pick].find(pick => pick?.candidate_id === ctx.candidate);
+    ctx.inputs={...(selected?.inputs || {}), ...(ctx.row?.edit_plan?.studio_opening?.inputs || {}), ...(active.studio_inputs || {})};
     paint(ctx);
     root.addEventListener('change', async event=>{
       const el=event.target;
@@ -379,6 +402,24 @@
         ctx.mode='';await details(ctx);updateUrl(ctx);paint(ctx);return;
       }
       const base='/production/uploads/'+enc(ctx.upload);
+      if (action==='read-instead') {
+        ctx.hookId='word-by-word';ctx.inputs={};ctx.writer=null;
+        updateUrl(ctx);paint(ctx);setStatus(ctx,'Your spoken line will appear in time with your voice.');return;
+      }
+      if (action==='approve-proof' || action==='remove-proof') {
+        const endpoint='/hooks/studio/candidates/'+enc(ctx.candidate)+'/proof';
+        if (action==='remove-proof') {
+          await api(endpoint,{method:'DELETE'});
+        } else {
+          const f=root.querySelector('[data-proof-file]')?.files[0];
+          if (!f) throw Error('Choose a picture first.');
+          if (f.size>10485760) throw Error('Choose a picture up to 10 MB.');
+          setStatus(ctx,'Preparing your approved picture');
+          await uploadFile(env.prefix+'/api/v1'+endpoint,f,t=>setStatus(ctx,t));
+        }
+        ctx.inputs=inputs;delete ctx.inputs.proof_picture;
+        await details(ctx);paint(ctx);setStatus(ctx,action==='remove-proof'?'Picture removed':'Picture approved for this topic');return;
+      }
       if(action==='add-picture'){
         const f=root.querySelector('[data-picture]')?.files[0];if(!f)throw Error('Choose an image first.');
         const note=root.querySelector('[data-picture-note]').value.trim();if(!note)throw Error('Describe the proof image.');
