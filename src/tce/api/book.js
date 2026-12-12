@@ -216,7 +216,9 @@
   }
 
   async function loadList() {
-    const data = await api("/book/chapters");
+    renderList(await api("/book/chapters"));
+  }
+  function renderList(data) {
     state.chapters = data.chapters;
     state.narration = data.narration;
     state.seat = data.editor_seat || "tce";
@@ -809,16 +811,10 @@
   };
 
 
-  /* 18-Nov-2026 (T-22864), Ziv chose "build the four": the Book should feel like talking to
-     the book editor in KM BOT. Read from KM BOT itself (same site, same login), nothing new
-     on the server: 1) the chat shows the editor's past exchanges from KM BOT, typed or on a
-     call; 2) replies he has not seen yet are marked New, and a new call starts by asking the
-     editor to go over them; 3) the editor's own list, split into waiting on him and working
-     on, each opening its card in KM BOT; 4) a two-line catch-up on top. Any of it failing
-     (signed out of KM BOT, no network) leaves the Book exactly as it was. */
+  /* The Book owns chapter progress. KM Bot supplies the conversation only. */
   const KMBOT_API = "/kmbot-api";
   const SEEN_KEY = "tce-book-editor-seen";
-  const agentState = { history: [], tasks: [], fresh: [], loaded: false };
+  const agentState = { history: [], fresh: [], loaded: false };
   async function kmbot(path) {
     const r = await fetch(`${KMBOT_API}${path}`, { credentials: "same-origin", cache: "no-cache" });
     if (!r.ok) throw new Error(`${path} ${r.status}`);
@@ -834,60 +830,154 @@
   function readSeen() { try { return Number(localStorage.getItem(SEEN_KEY) || 0); } catch (_) { return 0; } }
   function markSeen() { try { localStorage.setItem(SEEN_KEY, String(Date.now())); } catch (_) { /* */ } }
   async function loadAgent() {
-    const [h, t] = await Promise.all([
-      kmbot(`/history?agent=${EDITOR_AGENT}&view=chat&limit=20`).catch(() => null),
-      kmbot("/tasks?status=open").catch(() => null),
-    ]);
-    if (!h && !t) return false;
+    const h = await kmbot(`/history?agent=${EDITOR_AGENT}&view=chat&limit=20`);
     const seen = readSeen();
-    agentState.history = ((h && h.turns) || []).filter((x) => !x.in_flight && (x.message || replyOf(x))).slice(-20);
+    agentState.history = (h.turns || []).filter((x) => !x.in_flight && (x.message || replyOf(x))).slice(-20);
     agentState.fresh = agentState.history.filter((x) => replyOf(x) && Date.parse(x.at || 0) > seen);
-    agentState.tasks = ((t && t.tasks) || []).filter((x) => x.assigned === EDITOR_AGENT && x.status !== "done");
     agentState.loaded = true;
-    drawAgent();
     return true;
   }
-  const waitsOnHim = (x) => /blocked_on:\s*owner/.test(String(x.blocked_why || ""));
-  function cardLink(x) {
+
+  // Compare delivered drafts, never board updates or the author's own approval timestamp.
+  // Keep the previous visit fixed while navigating within Book. No manuscript goes in storage.
+  const DRAFTS_KEY = "tce-book-drafts-v1";
+  let previousDrafts;
+  function newDrafts(chapters) {
+    const versions = {};
+    for (const c of chapters) {
+      if (c.readable !== false && c.paragraphs > 0 && c.status !== "to_write") {
+        versions[c.n] = Number(c.version) || 1;
+      }
+    }
+    if (previousDrafts === undefined) {
+      let saved;
+      try { saved = JSON.parse(readLocal(DRAFTS_KEY)); } catch (_) { /* first visit */ }
+      previousDrafts = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : versions;
+    }
+    saveLocal(DRAFTS_KEY, JSON.stringify(versions));
+    return chapters.filter((c) => versions[c.n] > (previousDrafts[c.n] || 0));
+  }
+
+  function chapterLink(c) {
     const a = document.createElement("a");
-    a.href = `/c/${encodeURIComponent(x.id)}`;
-    a.className = "agent-card";
-    a.textContent = clip(x.title, 110);
+    a.href = `${prefix}/book/${c.n}`;
+    a.className = "progress-link";
+    const tag = document.createElement("span");
+    tag.textContent = label(c) + (reviewAction(c) === "Review layout" ? " layout" : "");
+    const name = document.createElement("b");
+    name.textContent = c.title;
+    a.append(tag, name);
+    a.addEventListener("click", (event) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button) return;
+      event.preventDefault();
+      go(c.n);
+    });
     return a;
   }
+
   function drawAgent() {
-    if (!agentState.loaded) return;
-    const waiting = agentState.tasks.filter(waitsOnHim);
-    const working = agentState.tasks.filter((x) => !waitsOnHim(x));
-    const last = state.chapters && state.chapters.length
-      ? [...state.chapters].filter((c) => c.status_at).sort((a, b) => String(b.status_at).localeCompare(String(a.status_at)))[0]
-      : null;
-    // Chapters and layouts he has to review wait on him as much as the editor's cards do (seen on
-    // the live Book 18-Nov: "Nothing waits on you" next to an episode ready to review).
-    const review = (state.chapters || []).filter((c) => reviewAction(c)).length;
-    const waits = waiting.length + review;
-    const one = [last ? `Last worked on: ${label(last)}, "${clip(last.title, 50)}".` : "",
-      waits ? `${waits} ${waits === 1 ? "thing waits" : "things wait"} on you${review ? ` (${review} ${review === 1 ? "chapter" : "chapters"} to review)` : ""}.` : "Nothing waits on you."].filter(Boolean).join(" ");
-    const two = working.length ? `The editor is on: ${clip(working[0].title, 90)}`
-      : agentState.fresh.length ? `${agentState.fresh.length} new ${agentState.fresh.length === 1 ? "reply" : "replies"} from the editor.` : "";
-    for (const id of ["agentCatchup", "editorCatchup"]) {
-      const box = $(id);
-      if (!box) continue;
-      box.replaceChildren();
-      for (const t of [one, two].filter(Boolean)) { const p = document.createElement("p"); p.textContent = t; box.appendChild(p); }
-      box.hidden = !box.childNodes.length;
+    if (!state.chapters.length) {
+      clearTimeout(writingTimer);
+      for (const id of ["agentCatchup", "agentList"]) $(id).hidden = true;
+      return;
     }
+    const fresh = state.chapters.filter(isNew);
+    const chapters = fresh.length ? fresh : state.chapters;
+    const ready = chapters.filter((c) => ["Review chapter", "Review layout"].includes(reviewAction(c)));
     const list = $("agentList");
-    if (list) {
-      list.replaceChildren();
-      for (const [title, rows] of [["Waiting on you", waiting], ["The editor is working on", working]]) {
-        if (!rows.length) continue;
-        const h = document.createElement("h3"); h.textContent = title; list.appendChild(h);
-        for (const x of rows.slice(0, 6)) list.appendChild(cardLink(x));
+    const expanded = list.querySelector("details")?.open;
+    list.replaceChildren();
+    const heading = (title) => {
+      const h = document.createElement("h2");
+      h.textContent = title;
+      list.appendChild(h);
+    };
+    if (ready.length) {
+      heading("Ready for your review");
+      for (const c of ready.slice(0, 3)) list.appendChild(chapterLink(c));
+      if (ready.length > 3) {
+        const more = document.createElement("details");
+        more.open = Boolean(expanded);
+        const count = document.createElement("summary");
+        count.textContent = `${ready.length - 3} more to review`;
+        more.appendChild(count);
+        for (const c of ready.slice(3)) more.appendChild(chapterLink(c));
+        list.appendChild(more);
       }
-      list.hidden = !list.childNodes.length;
     }
+    const recent = newDrafts(chapters);
+    if (recent.length) {
+      heading("Recently completed");
+      const note = document.createElement("p");
+      note.textContent = recent.map((c) =>
+        `${label(c)} · ${c.version > 1 ? `version ${c.version}` : "first draft"}`).join("  /  ");
+      list.appendChild(note);
+    }
+    list.hidden = !list.childElementCount;
+    showWriting();
+    watchWriting();
   }
+
+  // The server checks the editor's current draft file. A request alone is only a request.
+  const requested = (c) => c.phase === "approved_unwritten" && Boolean(c.write_requested_at);
+  function showWriting() {
+    const active = state.chapters.filter((c) => c.writing === true);
+    const waiting = state.chapters.filter((c) => requested(c) && !c.writing);
+    const box = $("agentCatchup");
+    box.replaceChildren();
+    for (const [title, rows] of [["Currently writing", active], ["Writing requested", waiting]]) {
+      if (!rows.length) continue;
+      const line = document.createElement("p");
+      const strong = document.createElement("strong");
+      strong.textContent = title;
+      line.append(strong, document.createTextNode(" " + rows.map(label).join(", ")));
+      box.appendChild(line);
+    }
+    if (!box.childElementCount) box.textContent = "Ready for your next chapter.";
+    box.hidden = false;
+  }
+
+  // Check while the progress panel is open or a draft is outstanding. Stop as soon as
+  // it is hidden. Keep focus and the directory intact when the data has not changed.
+  let writingTimer;
+  let writingRead;
+  function watchWriting(delay = 10000) {
+    clearTimeout(writingTimer);
+    if (writingRead) writingRead.abort();
+    writingRead = null;
+    if (document.hidden || state.chapter || $("listView").hidden ||
+        (!$("everythingElse").open && !state.chapters.some((c) => c.writing || requested(c)))) return;
+    writingTimer = setTimeout(async () => {
+      const controller = new AbortController();
+      writingRead = controller;
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      try {
+        const data = await api("/book/chapters", { cache: "no-store", signal: controller.signal });
+        if (writingRead !== controller || state.chapter || $("listView").hidden) return;
+        if (!Array.isArray(data.chapters)) throw new Error("Missing chapters");
+        if (JSON.stringify(data.chapters) !== JSON.stringify(state.chapters)) {
+          renderList(data);
+          drawAgent();
+        }
+      } catch (_) {
+        if (writingRead !== controller) return;
+        // Never leave a stale claim of active writing on screen after losing the feed.
+        for (const c of state.chapters) c.writing = false;
+        showWriting();
+      } finally {
+        clearTimeout(timeout);
+        if (writingRead === controller) watchWriting();
+      }
+    }, delay);
+  }
+  $("everythingElse").addEventListener("toggle", () => watchWriting());
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && state.chapters.some((c) => c.writing)) {
+      for (const c of state.chapters) c.writing = false;
+      showWriting();
+    }
+    watchWriting(0);
+  });
   /* The shared chat: past exchanges painted once above this tab's own lines, never kept in
      the tab's store (KM BOT is where they live). */
   function paintHistory() {
@@ -1950,6 +2040,7 @@
       } else {
         if (push) history.pushState({}, "", `${prefix}/book/${n}`);
         await openChapter(n);
+        watchWriting();
       }
     } catch (error) {
       top("Could not open");
@@ -2024,15 +2115,12 @@
   window.addEventListener("pageshow", backToBook);
   $("filmButton").hidden = !supportedMime;
 
-  // 23-Nov-2026 (wait-less F11): KM BOT's side (the editor's chat and its list) is read while the
-  // Book opens, not after it. /tasks filters by status only, so the editor's own cards are still
-  // picked out here (loadAgent).
+  // Fetch chat history in parallel. A failed sign-in cannot hide chapter progress.
   const agentRead = loadAgent().catch(() => false);
   go(n_from_path(), false).then(() => {
     restoreChat();
     agentRead.then((ok) => {
       if (!ok) return;
-      drawAgent();
       if (chat.open) paintHistory();
       preloadVoice();
     }).catch(() => {});

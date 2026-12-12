@@ -277,12 +277,20 @@ body.has-player,body.has-player.device-voice { padding-bottom:var(--player-space
 .editor-head-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 
 /* 18-Nov-2026 (T-22864): catch-up, the editor's list, past and new replies. */
-.agent-catchup { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: #fff; border: 1px solid #d8dde6; font-size: 1rem; line-height: 1.4; }
-.agent-catchup p { margin: 0; }
-.agent-catchup p + p { margin-top: 4px; }
-.agent-list { margin: 0 0 16px; }
-.agent-list h3 { margin: 12px 0 6px; font-size: 1rem; }
-.agent-card { display: block; padding: 10px 12px; margin: 0 0 6px; border-radius: 10px; background: #fff; border: 1px solid #d8dde6; color: #1d4ed8; text-decoration: none; font-size: 1rem; min-height: 44px; box-sizing: border-box; }
+.book-progress { margin-bottom: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--white); }
+.book-progress:not(:has(> :not([hidden]))) { display: none; }
+.agent-catchup { padding: 12px 16px; line-height: 1.45; color: var(--moss); background: #edf5ee; border-radius: 12px; }
+.book-progress:has(.agent-list:not([hidden])) .agent-catchup { border-radius: 12px 12px 0 0; }
+.agent-catchup strong { margin-right: .5em; color: var(--ink); }
+.agent-catchup p, .agent-list p { margin: 0; }
+.agent-list { padding: 0 16px 8px; }
+.agent-list h2 { font-size: 1rem; margin: 16px 0 6px; }
+.agent-list p { line-height: 1.45; color: var(--body); margin-bottom: 8px; }
+.agent-list summary { min-height: 44px; padding: 12px 0 8px; cursor: pointer; color: var(--lake); font-weight: bold; }
+.progress-link { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; min-height: 46px; padding: 12px 0; font-weight: bold; line-height: 1.35; text-decoration: none; border-bottom: 1px solid #dddcd3; color: var(--lake); }
+.progress-link span { font-size: .88rem; font-weight: normal; color: var(--helper); }
+.progress-link b { min-width: 0; flex: 1 1 18rem; overflow-wrap: anywhere; }
+.progress-link:hover b { text-decoration: underline; }
 .chat-line.past { opacity: .85; }
 .chat-line.fresh strong { color: #1d4ed8; }
 
