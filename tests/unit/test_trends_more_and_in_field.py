@@ -122,10 +122,11 @@ def test_each_trending_video_carries_its_stills_and_plays_in_place(monkeypatch, 
 
 # Part 1: more trends on the Trends page.
 
-def test_six_trends_good_better_best_first_and_the_book_interview_second():
+def test_business_trends_lead_the_shelf_and_the_book_interview_stays_available():
     ids = [f.id for f in formats.FORMATS]
-    assert len(ids) >= 6 and len(set(ids)) == len(ids)
-    assert ids[0] == "good-better-best" and ids[1] == "book-alphabet"
+    assert len(ids) >= 12 and len(set(ids)) == len(ids)
+    assert ids[:4] == ["good-better-best", "never-again", "what-it-costs", "search-demo"]
+    assert ids[-1] == "book-alphabet"
 
 
 @pytest.mark.parametrize("fmt", formats.FORMATS, ids=lambda f: f.id)
