@@ -135,6 +135,20 @@ def test_hebrew_layer_translates_ui_strings_and_leaves_content_alone():
     assert got[9:] == [None, None, None]
 
 
+@needs_node
+def test_the_rules_heading_and_the_own_opening_step_are_hebrew():
+    """8-Dec-2026 (T-14573): these four were English on the Hebrew screens (his rules page,
+    the opening step); test_matan_every_screen_hebrew listed them on Matan's and Malki's."""
+    path = json.dumps(str(API / "i18n-he.js"))
+    got = _node(
+        f"const t = require({path}).translate;"
+        "process.stdout.write(JSON.stringify([t('Rules from your notes'), t('Or write your own opening'),"
+        "t('Use my opening'), t('The first line you will say on camera')]));"
+    )
+    assert got == ["כללים מההערות שלך", "או לכתוב פתיחה משלך", "להשתמש בפתיחה שלי",
+                   "המשפט הראשון שאומרים מול המצלמה"]
+
+
 def _reader_sentences():
     source = (API / "recording.js").read_text(encoding="utf-8")
     m = re.search(r"^function readerSentences\(.*?^\}\r?$", source, re.M | re.S)

@@ -155,7 +155,11 @@ async def make_video(sm: Any, ws: uuid.UUID, fmt: Format, idea_at: str, lines: d
         already_made = str(episode) in episodes if fmt.id == "progress-series" else bool(want.get("production"))
         if (idea.get("confirm") or episode > 1) and not confirmed and not already_made:
             raise library.HookError("confirm_facts", "Confirm your facts and spoken lines before making the video.", 422)
-        proposed = {step.get("step"): step.get("say") or step.get("line") for step in idea.get("steps") or []}
+        proposed = {step.get("step"): step.get("say", step.get("line")) for step in idea.get("steps") or []}
+        if any("say" in row for row in idea.get("steps") or []):
+            proposed = {row["step"]: row.get("say") for row in idea["steps"]}
+            if not all(str(v or "").strip() for v in proposed.values()):
+                raise library.HookError("missing_speech", "Refresh this idea for complete spoken lines.", 422)
         clean = format_library.clean_lines(fmt, lines if lines is not None else proposed)
         saved_sources = list(dict.fromkeys([*idea.get("source_ids", []), *source_ids]))
         identity = f"trend:{fmt.id}:{version}"
@@ -169,6 +173,8 @@ async def make_video(sm: Any, ws: uuid.UUID, fmt: Format, idea_at: str, lines: d
                     raise library.HookError("episode_update", "Add the actual progress you want to show in this episode.", 422)
                 identity += f":episode:{episode}"
         plan = {"format_id": fmt.id, "idea_at": idea_at, "pillar": idea.get("pillar"),
+                "reference_ids": saved_sources, "started_at": datetime.now(UTC).isoformat(),
+                "edits": sum(clean[k] != proposed.get(k) for k in clean),
                 "source_ids": saved_sources, "lines": clean, "confirmation": list(idea.get("confirm") or []),
                 "asset_mode": asset_mode, "source_credit": source_credit.strip()[:120]}
         result = await _save(sm, ws, identity, title, idea["idea"], list(clean.values()), plan,

@@ -1,0 +1,75 @@
+"""Run with PYTHONPATH=src. Run --run once daily, in a separate worker from the API.
+
+--dry-run reads the schedule without contacting external services or writing storage.
+--review-queue lists public sources to watch. --review-file takes a JSON array of
+{video_id, observed_at, watched:true, format_id, opening, proof, next_step}.
+A new format needs format_id starting with candidate- plus a lowercase slug and
+format_name. It remains a nomination. Use --review-file - to read stdin. No inferred formats or model API calls.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+from uuid import UUID
+
+from tce.hooks import discovery, formats
+from tce.hooks.discovery_feed import MAX_CALLS, MAX_SEARCHES, workspaces
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--run", action="store_true")
+    mode.add_argument("--dry-run", action="store_true")
+    mode.add_argument("--review-queue", action="store_true")
+    mode.add_argument("--review-file", metavar="FILE")
+    parser.add_argument("--workspace", type=UUID)
+    args = parser.parse_args(argv)
+    try:
+        scopes = [f for f in workspaces() if not args.workspace or args.workspace == f.workspace]
+    except (TypeError, ValueError):
+        parser.error("Check the owner and opted-in pilot configuration.")
+    if not scopes or (args.review_file and len(scopes) != 1):
+        parser.error("Select one eligible workspace for a review file.")
+    results = []
+    failed = False
+    for focus in scopes:
+        ws = focus.workspace
+        try:
+            if args.run:
+                result = discovery.refresh(focus)
+                failed |= result["state"] == "failed"
+            elif args.review_queue:
+                result = {"formats": list(formats.BY_ID), "queue": discovery.review_queue(ws)}
+            elif args.review_file:
+                raw = (
+                    sys.stdin.read()
+                    if args.review_file == "-"
+                    else Path(args.review_file).read_text("utf-8-sig")
+                )
+                result = discovery.review(ws, json.loads(raw))
+            else:
+                result = {
+                    **discovery.summary(ws),
+                    "dry_run": True,
+                    "max_calls": MAX_CALLS,
+                    "max_searches": MAX_SEARCHES,
+                    "example_seeds": len(focus.seeds),
+                }
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            failed = True
+            result = {
+                "state": "failed",
+                "error": type(exc).__name__,
+                "detail": "Check the review input, workspace storage and process lock.",
+            }
+        results.append({"workspace": str(ws), **result})
+    print(json.dumps(results, ensure_ascii=True))
+    return int(failed)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
