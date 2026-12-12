@@ -813,3 +813,41 @@ def test_a_read_ahead_gets_only_audio_already_made_and_never_buys_or_reads_the_b
 
 def test_a_read_ahead_of_a_held_chapter_is_refused_as_its_audio_is(api, held):
     assert api.get("/api/v1/book/chapters/12/audio/0?cached=1", headers=OWNER).status_code == 423
+
+
+def test_writing_requires_a_recent_book_editor_write_to_a_new_version(tmp_path, monkeypatch):
+    import json
+
+    from tce.book import store
+
+    live = tmp_path / "live"
+    live.mkdir()
+    monkeypatch.setattr(store, "_EDITOR_RUNS", live)
+    record = store.EditorRecord(tmp_path / "book2" / "chapters.json")
+    record.dir.mkdir()
+    record.path.write_text(json.dumps({"chapters": [
+        {"number": 15, "version": 0, "title": "Bakery", "status": "to_write", "part": 2,
+         "layout": {"big_idea": "Cooking", "covers": ["Testing"], "version": 1}, "layout_approved_version": 1,
+         "layout_status": "approved", "write_requested_at": "2026-12-12T22:00:00Z"}
+    ]}), encoding="utf-8")
+    book = store.BookStore(tmp_path / "shelf", record=record)
+    step = {"agent": "book-editor", "tool": "Write", "detail": str(record.dir / "ch15-v1.md")}
+    for i, change in enumerate((
+        {"tool": "Read"}, {"tool": "Bash"}, {"agent": "other"}, {"detail": "chapters.json"},
+        {"detail": "ch16-v1.md"}, {"detail": "ch15-v0.md"}, {"detail": "/other/book/ch15-v1.md"},
+    )):
+        (live / str(i)).write_text(json.dumps({**step, **change}), encoding="utf-8")
+    (live / "broken").write_text("{", encoding="utf-8")
+    marker = live / "draft"
+    marker.write_text(json.dumps(step), encoding="utf-8")
+    os.utime(marker, (1, 1))
+    assert store.summary(book)[0]["phase"] == "approved_unwritten"
+    assert store.summary(book)[0]["writing"] is False
+    marker.write_text(json.dumps(step), encoding="utf-8")
+    assert store.summary(book)[0]["writing"] is True
+    marker.write_text(json.dumps({**step, "tool": "Read"}), encoding="utf-8")
+    assert store.summary(book)[0]["writing"] is False
+    marker.write_text(json.dumps(step), encoding="utf-8")
+    (record.dir / "ch15-v1.md").write_text("# Bakery\n\nFirst paragraph.", encoding="utf-8")
+    assert store.summary(book)[0]["phase"] == "ready"
+    assert store.summary(book)[0]["writing"] is False

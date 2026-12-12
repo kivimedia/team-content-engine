@@ -1,4 +1,4 @@
-// 18-Nov-2026 (T-22864): the Book shows the book editor like KM BOT - catch-up, its list,
+// 18-Nov-2026 (T-22864): the Book shows chapter progress and the editor chat,
 // past replies with the unseen ones marked new, and a new call that asks for them first.
 // 20-Nov-2026: the rows below have the shape the live KM BOT history API really sends (read
 // on the box: his turns carry from 'ziv' and origin 'you', never origin 'ziv'; a quick reply is
@@ -41,12 +41,11 @@ const out=process.env.TCE_SHOT_DIR||fs.mkdtempSync(path.join(os.tmpdir(),'tce-bo
   await p.addInitScript(()=>{try{localStorage.setItem('tce-book-editor-seen',String(Date.now()-72e5));}catch{}});
   await p.goto('https://book.invalid/book');await p.locator('#everythingSummary').click();await p.locator('#agentCatchup').waitFor({state:'visible',timeout:4000}).catch(()=>{});
   const cu=await p.locator('#agentCatchup').innerText().catch(()=>'');
-  check(width+' catch-up names last chapter and what waits, chapters to review included',/Last worked on/.test(cu)&&/2 things wait on you/.test(cu)&&/1 chapter to review/.test(cu));
-  check(width+' catch-up says what the editor is on',/Writing chapter 13/.test(cu));
+  check(width+' idle editor with no writing requests',cu.includes('Ready for your next chapter.'));
   const list=await p.locator('#agentList').innerText().catch(()=>'');
-  check(width+' list splits waiting and working',/Waiting on you[\s\S]*Chapter 12 layout[\s\S]*working on[\s\S]*chapter 13/i.test(list));
-  check(width+' list leaves other agents out',!/Someone else/.test(list));
-  check(width+' card opens in KM BOT',await p.locator('#agentList a').first().getAttribute('href')==='/c/T-1');
+  check(width+' only chapters ready for review',list.includes('Ready for your review')&&list.includes('The eleventh')&&!list.includes('The twelfth'));
+  check(width+' cards are never chapter progress',!/working on|Writing chapter 13|Someone else|layout waits/i.test(cu+' '+list));
+  check(width+' chapter link goes to the reader',await p.locator('#agentList a').first().getAttribute('href')==='/book/11');
   await p.screenshot({path:path.join(out,`list-${width}.png`)});
   await p.locator('#listTalk').click();await p.waitForTimeout(200);
   const log=await p.locator('#editorLog').innerText().catch(()=>'');
