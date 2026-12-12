@@ -74,6 +74,7 @@ def test_one_tap_to_real_reader(studio, width, monkeypatch, tmp_path):
             page.wait_for_selector(".business-row [role=status]:has-text('Saved')")
             assert "64s" in page.locator(".business-row").first.inner_text()
             page.screenshot(path=str(out / f"results-{width}.png"))
+
             # Generated titles may be the first line. Do not ask the owner to read it twice.
             def generated(route):
                 response = route.fetch()
@@ -90,6 +91,41 @@ def test_one_tap_to_real_reader(studio, width, monkeypatch, tmp_path):
             assert "AI draft" in panel.inner_text()
             assert panel.inner_text().count(intro) == 1
             assert panel.locator(".read-lines p").count() == 4
+            from tce.hooks import discovery
+
+            lines = [
+                "What happens between the inquiry and your reply?",
+                "Check the date and match the venue to a package.",
+                "Ask for a draft that flags missing information.",
+                "Check the price before you press send.",
+            ]
+            trial = dict(
+                format_id="candidate-handoff",
+                name="Follow an inquiry",
+                candidate=True,
+                examples=[
+                    dict(
+                        video_id="a" * 11,
+                        channel="Demo",
+                        comparisons=[{}],
+                        views=1000,
+                        trial_lines=lines,
+                    )
+                ],
+            )
+            monkeypatch.setattr(discovery, "summary", lambda ws: {"experiments": [trial]})
+            page.reload()
+            page.wait_for_selector("[data-ready] .read-lines")
+            page.locator("[data-test-format]").click()
+            assert panel.locator(".read-lines p").all_inner_texts() == lines
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
+            page.screenshot(path=str(out / f"trial-{width}.png"))
+            with page.expect_response("**/hooks/business/record") as response:
+                page.locator("[data-business=record]").click()
+            assert response.value.status == 200, response.value.text()
+            page.wait_for_url("**/record?candidate=*")
+            page.wait_for_function("text => document.body.innerText.includes(text)", arg=lines[0])
+            assert page.locator("#scriptTab").get_attribute("aria-selected") == "true"
             assert not errors, errors
         except Exception:
             page.screenshot(path=str(out / f"failure-{width}.png"))
