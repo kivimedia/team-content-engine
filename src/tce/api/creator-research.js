@@ -261,7 +261,7 @@
     'book-alphabet': ['Gather books','Use actual books you can show.',2]
   };
   window.tceTrendEffort = id => copy[id]?.slice(0,2).join(' · ') || '';
-  const titles = {price:'Buyer question',comparison:'Comparison',story:'Story'};
+  const titles = {price:'Buyer question',comparison:'Comparison',story:'Story',trial:'Test'};
   const fields = {qualified_replies:'Qualified replies',inquiries:'Inquiries',quotes:'Quotes',bookings:'Bookings'};
   const pretty = v => String(v??'').replaceAll('_',' ').replaceAll('-',' ');
   const date = v => v ? new Date(v).toLocaleDateString(undefined,{month:'short',day:'numeric'}) : '';
@@ -379,16 +379,42 @@
       }
       ready.scrollIntoView({block:'start'});
     });
+    const trialPicker=document.createElement('div');
+    trialPicker.className='business-actions trial-picker';
+    ready.after(trialPicker);
+    let trials=[];
+    trialPicker.onclick=e=>{
+      const b=e.target.closest('button[data-test-format]');
+      if(!b||busy||!scripts.length)return;
+      if(ready.querySelector('textarea'))return say(ready,'Keep or cancel your changes first.');
+      const trial=trials.find(t=>t.id===b.dataset.testFormat);
+      if(!trial)return;
+      scripts=[...scripts.filter(t=>t.kind!=='trial'),trial];
+      index=scripts.length-1;
+      paint();
+      say(ready,'One take. This format is being tested.');
+      ready.scrollIntoView({block:'start'});
+    };
     async function weekly(){
       try{
         const d=await api('/hooks/business/discovery');
+        trials=d.trials||[];
+        trialPicker.innerHTML=trials.map(t=>'<button type="button" class="btn quiet" data-test-format="'+esc(t.id)+'">'+esc('Try '+t.title)+'</button>').join('');
+        const experiments=(d.experiments||[]).map(p=>{
+          const x=p.examples[0];
+          const link=safe(x.url)?'<a target="_blank" rel="noopener noreferrer" href="'+esc(x.url)+'">'+esc(x.channel)+'</a>':esc(x.channel);
+          return '<article><h3>Worth testing · '+esc(p.name)+'</h3><p>'+link+' · '+esc(String(x.views))+' views · '+
+            esc(String(x.comparisons.length))+' earlier videos compared</p><p>'+esc([x.opening,x.proof,x.next_step].join(' '))+'</p>'+
+            (p.candidate?(x.trial_lines?'<p>A one-take script is available above.</p>':'<p>New idea under review. A recording guide is still needed.</p>'):'<a href="#format-'+encodeURIComponent(p.format_id)+'">Try this format</a>')+'</article>';
+        }).join('');
         const patterns=(d.patterns||[]).map(p=>'<article><h3>'+esc(p.name)+'</h3>'+
           (p.examples||[]).map(x=>'<p>'+(safe(x.url)?'<a target="_blank" rel="noopener noreferrer" href="'+esc(x.url)+'">'+esc(x.title)+'</a>':esc(x.title))+
           ' · '+esc(x.channel)+' · '+esc(date(x.observed_on))+'</p><p>'+esc([x.opening,x.proof,x.next_step].filter(Boolean).join(' '))+'</p>').join('')+
-          (p.candidate?'<p>New format to try. A recording guide is still needed.</p>':'<a href="#format-'+encodeURIComponent(p.format_id)+'">See the format</a>')+'</article>').join('');
+          (p.candidate?(trials.some(t=>t.format_id===p.format_id)?'<p>A one-take script is available above.</p>':'<p>New format to try. A recording guide is still needed.</p>'):'<a href="#format-'+encodeURIComponent(p.format_id)+'">See the format</a>')+'</article>').join('');
         research.innerHTML='<p><strong>'+esc(d.last_run_at?'Last check '+date(d.last_run_at):'Weekly creator research')+'</strong>'+
           ' · '+esc(d.channels||0)+' channels · '+esc(d.videos||0)+' videos'+(d.next_due_at?' · Next check '+esc(date(d.next_due_at)):'')+'</p>'+
-          '<p>'+esc(d.detail||'')+'</p>'+(patterns||'<p>No repeated result verified yet. A recommendation needs a comparable history and matching evidence from two creators.</p>');
+          '<p>'+esc((d.matched_channels||0)+' creators with matches · '+(d.shortlisted||0)+' shortlisted to watch · '+(d.reviewed||0)+' watched')+'</p>'+
+          '<p>'+esc(d.detail||'')+'</p>'+patterns+experiments;
       }catch(e){research.innerHTML='<p>'+esc(e.message)+'</p>'+btn('research','Retry weekly research');}
     }
     research.onclick=e=>{if(e.target.closest('[data-business=research]'))void weekly();};

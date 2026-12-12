@@ -3,6 +3,7 @@
 --dry-run reads the schedule without contacting external services or writing storage.
 --review-queue lists public sources to watch. --review-file takes a JSON array of
 {video_id, observed_at, watched:true, format_id, opening, proof, next_step}.
+Optionally supply trial_lines with four original spoken lines for the reader.
 A new format needs format_id starting with candidate- plus a lowercase slug and
 format_name. It remains a nomination. Use --review-file - to read stdin. No inferred formats or model API calls.
 """
@@ -13,10 +14,11 @@ import argparse
 import json
 from pathlib import Path
 import sys
+from datetime import UTC, datetime
 from uuid import UUID
 
 from tce.hooks import discovery, formats
-from tce.hooks.discovery_feed import MAX_CALLS, MAX_SEARCHES, workspaces
+from tce.hooks.discovery_feed import MAX_CALLS, MAX_SEARCHES, batches, workspaces
 
 
 def main(argv=None) -> int:
@@ -52,11 +54,12 @@ def main(argv=None) -> int:
                 )
                 result = discovery.review(ws, json.loads(raw))
             else:
+                passes = len(batches(focus, datetime.now(UTC)))
                 result = {
                     **discovery.summary(ws),
                     "dry_run": True,
-                    "max_calls": MAX_CALLS,
-                    "max_searches": MAX_SEARCHES,
+                    "max_calls": MAX_CALLS * passes,
+                    "max_searches": MAX_SEARCHES * passes,
                     "example_seeds": len(focus.seeds),
                 }
         except (ValueError, KeyError, TypeError, OSError) as exc:
