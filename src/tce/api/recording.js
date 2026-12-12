@@ -530,7 +530,7 @@ function rebindIdeas(ideas, next) {
         const fresh = data.ideas?.find((row) => row.candidate_id === idea.candidate_id);
         if (!fresh) throw new Error("This video has left the recording queue.");
         const locked = hookChooserModel(idea, {
-          sessionStatus: state.session?.status, clipCount: state.session?.clips?.length,
+          sessionStatus: state.session?.status, clipCount: boundClipCount(),
           recorderActive: Boolean(state.recorder && state.recorder.state !== "inactive"),
         }).locked;
         if (locked && fresh.packet_id !== idea.packet_id) {
@@ -643,6 +643,7 @@ function rebindIdeas(ideas, next) {
     };
     clip.onpause = clip.onended = () => {
       clearTimeout(paintOpeningPreview.timer);
+      clip.hidden = true;
       $("openingPreviewPlay").textContent = "Replay preview";
     };
     clip.onplaying = () => {
@@ -1528,7 +1529,7 @@ function rebindIdeas(ideas, next) {
   function openHookChooser(idea) {
     const model = hookChooserModel(idea, {
       sessionStatus: state.session?.status,
-      clipCount: (state.session?.clips || []).length,
+      clipCount: boundClipCount(),
       recorderActive: Boolean(state.recorder && state.recorder.state !== "inactive"),
     });
     if (!model.show) {
@@ -1974,7 +1975,7 @@ function rebindIdeas(ideas, next) {
     }
     const model = hookChooserModel(idea, {
       sessionStatus: state.session?.status,
-      clipCount: (state.session?.clips || []).length,
+      clipCount: boundClipCount(),
       recorderActive: Boolean(state.recorder && state.recorder.state !== "inactive"),
     });
     /* T-27290 (3-Dec): every video asks its opening, the batch's second one
@@ -2452,11 +2453,20 @@ function rebindIdeas(ideas, next) {
      allow me to change it." Record on a take set whose opening can still change
      asks first, every press, never remembered on the phone. A take set with clips
      keeps its opening (the server refuses a change), so Record goes straight. */
+  function boundClipCount() {
+    // A clip retained on the phone already binds this opening, even while its
+    // first upload is waiting for a retry. Never count a different take set.
+    const session = state.session;
+    if (!session?.id) return 0;
+    return (session.clips || []).length
+      + (state.unfinished || []).filter(item => item.session?.id === session.id).length;
+  }
+
   function openingQuestionDue() {
     if (!state.idea || state.openingConfirmed) return false;
     return hookChooserModel(state.idea, {
       sessionStatus: state.session?.status,
-      clipCount: (state.session?.clips || []).length,
+      clipCount: boundClipCount(),
       recorderActive: Boolean(state.recorder && state.recorder.state !== "inactive"),
     }).show;
   }
@@ -2464,7 +2474,7 @@ function rebindIdeas(ideas, next) {
   function askOpeningBeforeRecord() {
     const model = hookChooserModel(state.idea, {
       sessionStatus: state.session?.status,
-      clipCount: (state.session?.clips || []).length,
+      clipCount: boundClipCount(),
     });
     state.chooserAsksBeforeRecord = true;
     renderHookOptions($("hookOptions"), model, (hookId) => {

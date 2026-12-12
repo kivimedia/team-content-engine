@@ -732,6 +732,9 @@ def test_split_screen_recording_can_always_be_stopped_and_the_layouts_switch(stu
         assert page.locator("#finishClipButton").inner_text().startswith("Stop")
         page.screenshot(path=str(tmp_path / "split-recording.png"))
 
+        # Let the fake camera deliver a real take. An empty take is discarded
+        # and correctly asks for an opening again on the next Record press.
+        page.wait_for_function("document.getElementById('timer').textContent !== '00:00'")
         # Stop really stops: the take is kept and the full bar comes back.
         page.click("#finishClipButton")
         page.wait_for_function(
@@ -752,6 +755,7 @@ def test_split_screen_recording_can_always_be_stopped_and_the_layouts_switch(stu
         assert swapped["camera"] < swapped["reader"], f"the swap did not put the video on top: {swapped}"
         assert swapped["tabs"] < swapped["words"], f"swapped, the Points bar is not above the words: {swapped}"
         page.click("#recordButton")
+        assert page.locator("#hookChooser").is_hidden()
         page.wait_for_function(
             "() => document.getElementById('studioView').classList.contains('is-recording')",
             timeout=20000,

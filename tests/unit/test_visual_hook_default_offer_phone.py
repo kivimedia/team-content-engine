@@ -131,11 +131,13 @@ def test_phone_recommends_a_visual_hook_before_recording(studio, tmp_path, monke
         page.tap("#hookViewVisualUse")
         page.wait_for_function("document.getElementById('hookViewVisualUse').textContent === 'Use this hook'")
         assert not library.no_visual(WS, cid)
-        assert page.locator("#hookViewVisualName").inner_text() in {h.name for h in catalog.HOOKS}
+        # The visual settings collapse again, leaving the name beside the preview.
+        preview = page.locator("#openingPreviewName").inner_text()
+        assert preview in {h.name for h in catalog.HOOKS}
         page.locator("#hookView .hook-option").first.locator(".hook-use").click()
         page.wait_for_selector("#studioView:not([hidden])")
         assert page.locator("#hookOfferSheet").is_hidden() and page.locator("#visualHook").is_visible()
-        assert page.locator("#visualHookTitle").inner_text() == page.locator("#hookViewVisualName").text_content()
+        assert page.locator("#visualHookTitle").inner_text() == preview
         assert not errors, errors
         browser.close()
 
@@ -157,7 +159,11 @@ def test_one_tap_uses_the_previewed_opening_and_keeps_reader_preference(studio, 
         page.click("#openingPreviewPlay")
         page.wait_for_function("document.getElementById('openingPreviewClip').currentTime > 0.01")
         page.wait_for_function("document.getElementById('openingPreviewClip').paused", timeout=7500)
+        page.wait_for_selector("#openingPreviewClip", state="hidden")
         assert page.locator("#openingPreviewClip").evaluate("v => v.currentTime") <= 3.6
+        assert page.locator("#hookView .hook-option:visible .hook-use").evaluate(
+            "b => { const r = b.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b; }"
+        )
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.screenshot(path=str(tmp_path / "one-opening.png"), full_page=True)
         with page.expect_response(lambda r: r.url.endswith("/pick")) as applied:
