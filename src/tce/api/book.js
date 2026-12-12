@@ -1825,7 +1825,8 @@
       });
       const take = { talkId: talk.talk_id, title: session.title, done: false, startedAt: startedAt.toISOString(), lines: [] };
       await putTake(take);
-      const recorder = new MediaRecorder(stream, { mimeType: supportedMime, videoBitsPerSecond: 6000000, audioBitsPerSecond: 128000 });
+      // 10-Dec (T-28457): the same size as the studio's (recording.js), so it leaves the phone sooner.
+      const recorder = new MediaRecorder(stream, { mimeType: supportedMime, videoBitsPerSecond: 4000000, audioBitsPerSecond: 128000 });
       state.film = { camera, video: opened.video, ctx, mix, stream, recorder, take, lines: [], sequence: 0, startedAt: Date.now(), timer: 0, wakeLock: null };
       // A narration element routed before filming plays only to the speaker; a fresh one joins the mix.
       if (state.audio) { state.audio.pause(); state.audio = null; state.mode = ""; }

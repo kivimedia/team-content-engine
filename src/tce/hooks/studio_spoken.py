@@ -10,7 +10,7 @@ from sqlalchemy import select
 from tce import llm
 from tce.editorial import packets
 from tce.editorial.common import open_session
-from tce.hooks import edit_open, hook_number, studio_research
+from tce.hooks import catalog, edit_open, hook_number, studio_research
 from tce.llm import LLMRequest
 from tce.models.editorial import RecordingPacket, TopicCandidate
 from tce.models.recording_session import RecordingSession
@@ -60,6 +60,7 @@ async def fit(sm, ws, packet, hook, binding, *, number=None):
         "pillars": context.get("pillars") or [],
         "visual_opening": hook.name,
         "opening_direction": hook.script_need,
+        "spoken_words_only": catalog.SPOKEN_ONLY,
         "steps": list((draft.get("lines") or {}).keys()),
     }
     inputs = binding.get("inputs") or {}
@@ -102,6 +103,8 @@ async def fit(sm, ws, packet, hook, binding, *, number=None):
         }
     lines = [line.strip() for line in lines]
     if number and (problem := number.problem(lines[0], lines[1:])):
+        return {"state": "kept", "detail": problem}
+    if problem := catalog.words_problem(hook, lines[0]):  # T-28622
         return {"state": "kept", "detail": problem}
     async with open_session(sm) as db:
         # Serialize competing fits, then verify the creator has not started a take or accepted another draft.

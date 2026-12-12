@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -45,10 +45,11 @@ from tce.models.editorial_workspace import (
     WeeklyLineup,
     WeeklyLineupItem,
 )
+from tce.models.recording_session import RecordingChunk, RecordingClip, RecordingSession
 
 DEFAULT_PRIMARY_SLOTS = 3
 MIN_VIDEOS_PER_WEEK = 1
-MAX_VIDEOS_PER_WEEK = 14
+MAX_VIDEOS_PER_WEEK = 15
 
 # The owner lanes a topic he added anyway may be set to (gates._override.lane).
 OWNER_LANES = ("build", "coaching", "ai_news", "other")
@@ -198,6 +199,7 @@ def owner_source_fields(candidate: TopicCandidate | None) -> dict[str, Any]:
     return {
         "source_category": source_category(candidate),
         "source_category_label": source_category_label(candidate),
+        "about_software": is_code_topic(candidate),
         "news_kind": news_kind(candidate),
         "solution_label": solution["name"] if solution else None,
         "solution_url": solution["public_url"] if solution else None,
@@ -215,6 +217,66 @@ _CODE_WORDS = re.compile(
     r"programming|script|scripts|feature flag|pull request|refactor)\b",
     re.IGNORECASE,
 )
+
+
+# Older pitches have only their public wording and citations. New selections record
+# an explicit subject decision independently of the product's name and provenance.
+_OWNER_SOFTWARE = re.compile(
+    r"\b(?:AI|software|app(?:s|lication)?|coding|codebase|bug(?:s|fix)?|deploy(?:ed|ment|s)?|"
+    r"APIs?|databases?|servers?|developer[s]?|programming|"
+    r"feature flags?|pull requests?|refactor|chatbots?|automations?|automate[ds]?|"
+    r"ChatGPT|Claude|Gemini|Copilot|CRM|LLM|webhooks?|source code|write code|coding agents?|"
+    r"dashboards?|screenshots?|login|live page|buttons?|websites?|connectors?|forms?|"
+    r"(?:editing|online|internal|digital|our|the|team['’]s) tool|automated|automatic|"
+    r"scheduled (?:task|run|job)|safety check|sender display name)\b",
+    re.IGNORECASE,
+)
+
+
+# A product name or a commit mentioning a revised offer is not an observable action.
+# Concrete hand-off/timer behavior can also be described without a technical noun.
+_SOFTWARE_ACTION = re.compile(
+    r"\b(?:send|sent|check|catch|show|mark|tag|record|route|draft|approv|hand|trigger|"
+    r"chang|set|connect|reconnect|block|detect|test|compar|refus|offer|"
+    r"stop|run|roll|tri(?:es|ed)|try|edit|sav|stor|load|return|updat|rehears|confirm|"
+    r"alert|notif|deploy|verif|skip|display|charg|fill|select|open|track|generat|"
+    r"calculat|match|filter|import|export|render|sync|fail|replac|extract)\w*\b", re.I,
+)
+_TIMED_BEHAVIOR = re.compile(
+    r"\b(?:\d+ minutes?|time[- ]?out|deadline)\b.{0,110}\b(?:nudge|notify|escalate|stop|cancel)\w*\b",
+    re.I,
+)
+
+
+_ACCESS_CODE = re.compile(r"\b(?:passcode|(?:verification|login|email|access|one-time) code)s?\b", re.I)
+_ACCESS_FEATURE = re.compile(r"\b(?:issue|generat|expir|reject|resend|invalidat|revok|rotat|rate.limit)\w*", re.I)
+
+
+def shows_software_behavior(words: str) -> bool:
+    if _ACCESS_CODE.search(words) and not _ACCESS_FEATURE.search(words):
+        return False
+    return bool((_OWNER_SOFTWARE.search(words) and _SOFTWARE_ACTION.search(words))
+                or _TIMED_BEHAVIOR.search(words))
+
+
+def software_subject(gates: dict[str, Any], words: str) -> bool:
+    return gates.get("_software_demo") is not False and shows_software_behavior(words)
+
+
+def pinned_code_ref(ref: Any) -> bool:
+    if not isinstance(ref, dict) or not ref.get("path") or not ref.get("repo"):
+        return False
+    sha = str(ref.get("sha") or "")
+    return len(sha) in (40, 64) and re.fullmatch(r"[a-f0-9]+", sha) is not None
+
+
+def has_pinned_build_proof(citations: list[dict[str, Any]]) -> bool:
+    return any(
+        isinstance(cite, dict) and cite.get("source_kind") == "github_commit_group"
+        and cite.get("claim_type") in ("demonstrated", "measured")
+        and any(pinned_code_ref(ref) for ref in cite.get("code_refs") or [])
+        for cite in citations
+    )
 
 
 def is_code_topic(candidate: TopicCandidate) -> bool:
@@ -237,6 +299,12 @@ def is_code_topic(candidate: TopicCandidate) -> bool:
     words = " ".join(
         str(x or "") for x in (candidate.title, candidate.lesson, candidate.public_angle)
     )
+    from tce.editorial import news_rules
+
+    if news_rules.owner_policy(getattr(candidate, "workspace_id", None)):
+        return (source_category(candidate) == "builds"
+                and has_pinned_build_proof(candidate.citations_private or [])
+                and software_subject(candidate.gates or {}, words))
     return _CODE_WORDS.search(words) is not None
 
 
@@ -612,6 +680,48 @@ async def filmed_candidate_ids(
             ).scalars()
         )
     return set(taken.scalars()) | made_something | set(posted.scalars()) | published
+
+
+# How long a take set with video on the server, never handed over, counts as
+# recorded. The phone keeps an unstopped clip for a week (recording-resume.js
+# KEEP_MS); two weeks also covers a stopped one waiting for TCE to open again.
+_ON_THE_WAY_DAYS = 14
+# Take set states before its video is built: not handed over yet, or being built.
+_TAKE_SET_OPEN = ("draft", "recording", "finalizing")
+
+
+async def on_the_way_candidate_ids(
+    db: AsyncSession, ws: uuid.UUID, ids: list[uuid.UUID]
+) -> set[uuid.UUID]:
+    """Which of these topics he recorded, with the video still arriving from his phone.
+
+    10-Dec-2026, Ziv on a call: three videos recorded the day before were still on
+    his phone, and Today offered the first one for recording again. "Don't offer me
+    to record a video that was already recorded, even if it wasn't fully uploaded."
+
+    Recorded here: a take set of the topic from the last two weeks, not handed over
+    yet or being built, holding at least one piece of video on the server. A take
+    set opened with nothing in it (a script opened and left) records nothing. This
+    is not `filmed_candidate_ids`: the week carry and the repeat check keep their own
+    rule, and the topic becomes filmed once its take arrives and is worked on.
+    """
+    if not ids:
+        return set()
+    since = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=_ON_THE_WAY_DAYS)
+    rows = await db.execute(
+        select(RecordingSession.candidate_id)
+        .join(RecordingClip, RecordingClip.session_id == RecordingSession.id)
+        .join(RecordingChunk, RecordingChunk.clip_id == RecordingClip.id)
+        .where(
+            RecordingSession.workspace_id == ws,
+            RecordingSession.candidate_id.in_(ids),
+            RecordingSession.candidate_id.notin_(technical_candidate_ids(ws)),
+            RecordingSession.status.in_(_TAKE_SET_OPEN),
+            RecordingSession.created_at >= since,
+        )
+        .distinct()
+    )
+    return set(rows.scalars())
 
 
 # An item that stays behind when the week turns over: marked filmed or dropped.
@@ -1212,6 +1322,7 @@ def _item_to_json(
     packet: RecordingPacket | None,
     *,
     filmed: bool = False,
+    on_the_way: bool = False,
     request: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
@@ -1238,6 +1349,9 @@ def _item_to_json(
         # Filmed already (`filmed_candidate_ids`). It stays in its week, so the
         # week shows what he did, and nothing offers to record it again.
         "filmed": filmed,
+        # Recorded, its video still arriving from his phone (`on_the_way_candidate_ids`,
+        # 10-Dec-2026). Not filmed yet, and not offered for recording either.
+        "on_the_way": on_the_way,
     }
 
 
@@ -1257,6 +1371,7 @@ async def lineup_to_json(
     candidates = await _candidates_by_id(db, ws, candidate_ids)
     packets = await _latest_packets(db, ws, candidate_ids)
     filmed = await filmed_candidate_ids(db, ws, candidate_ids)
+    arriving = await on_the_way_candidate_ids(db, ws, candidate_ids)
     from tce.editorial import status as job_status
 
     requests = await job_status.packet_requests(db, ws, candidate_ids)
@@ -1267,6 +1382,7 @@ async def lineup_to_json(
             candidates.get(item.candidate_id),
             packets.get(item.candidate_id),
             filmed=item.candidate_id in filmed,
+            on_the_way=item.candidate_id in arriving and item.candidate_id not in filmed,
             request=(
                 requests.get(item.candidate_id)
                 if item.candidate_id not in packets
@@ -1314,8 +1430,11 @@ async def lineup_to_json(
         # Information, not a rule. An unbalanced week is visible and allowed.
         "mix": mix,
         **({"source_counts": source_counts} if owner else {}),
-        # Scripts waiting to be filmed: a filmed topic's script is used (28-Sep).
+        # Scripts waiting to be filmed: a filmed topic's script is used (28-Sep), and
+        # so is one he recorded whose video is still arriving (10-Dec).
         "ready_count": sum(
-            1 for r in primary if r["script_state"] == "ready" and not r["filmed"]
+            1
+            for r in primary
+            if r["script_state"] == "ready" and not r["filmed"] and not r["on_the_way"]
         ),
     }

@@ -205,3 +205,46 @@ def test_the_owner_brief_says_what_each_choice_does_once_a_call():
     assert "say the big\n   idea, why now, what the source said, the takeaway and what it takes" in brief
     assert "The first time on a call you ask him to decide" in brief
     assert "good puts it on this week's list" in brief and "bad puts it away" in brief
+
+
+async def test_owner_pitch_names_announcement_and_explains_behavior_through_voice(
+    client, editorial_sessionmaker, monkeypatch  # noqa: F811
+):
+    from tce.settings import settings
+
+    ws = uuid.uuid4()
+    monkeypatch.setattr(settings, "owner_workspace_ids", str(ws))
+    excerpt = "Choose a deadline on one event and Calendar reminds its owner on that day."
+    citation = {
+        "moment_id": str(uuid.uuid4()), "source_kind": "news_item",
+        "source_title": "Calendar adds named follow-up reminders",
+        "occurred_at": "2026-12-04",
+        "excerpt_private": "The announcement discusses eligibility and availability. " * 8 + excerpt,
+    }
+    cid = await add_candidate(
+        editorial_sessionmaker, ws, "Try a deadline on one calendar event",
+        citations_private=[citation], freshness_role="news",
+    )
+    # These two calls survived, but the original news moment was pruned. The
+    # selector citation is still attached. Both generic lessons used to win.
+    await seed_calls(editorial_sessionmaker, ws, cid)
+    found = await read_topic(client, ws, cid)
+    evidence = found["topic"]["decision_pack"]["evidence"]
+    assert evidence[0] == f"From the news on 4 Dec ({citation['source_title']}): {excerpt}"
+    assert evidence[0] in spoken(found)
+
+
+def test_build_pitch_uses_public_solution_and_code_date_and_holds_unsupported_claims():
+    details = {"brief": {"values": {"takeaway": "Replay one missed instruction."}}}
+    code = {
+        "source_kind": "github_commit_group", "title": "a-private-repository-name",
+        "occurred_at": "2026-12-02", "lesson": "Reopening a call now restores the missed instruction.",
+    }
+    call = {"source_kind": "fathom_meeting", "occurred_at": "2026-12-05", "lesson": "Try one call."}
+    pack = decision_pack.build(details, [call, code], focus="github_commit_group", solution="KM Bot")
+    assert pack["why_now"] == "The change was recorded in your code on 2 Dec."
+    assert pack["evidence"][0] == "From your code on 2 Dec (KM Bot): " + code["lesson"]
+    assert code["title"] not in json.dumps(pack)
+    for focus in ("github_commit_group", "news_item"):
+        unsupported = decision_pack.build(details, [call], focus=focus)
+        assert not unsupported["ready"]

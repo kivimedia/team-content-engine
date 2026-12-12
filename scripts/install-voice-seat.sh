@@ -315,6 +315,16 @@ fi
 }
 
 sync_seat tce "$REPO/deploy/voice-seat/tce.json" "$REPO/deploy/voice-seat/tce-brief.md" /etc/kmbot/seats/tce-brief.md
+# Keep the creative pilot separate. KM Bot opts into it only on the owner's
+# week and topic screens. Shared briefs and every client seat stay unchanged.
+studio_src="$REPO/deploy/voice-seat/tce-studio.md"
+studio_dest=/etc/kmbot/seats/tce-studio.md
+if ! sudo cmp -s "$studio_src" "$studio_dest"; then
+  if [ -f "$studio_dest" ]; then sudo cp -p "$studio_dest" "$studio_dest.bak-$stamp"; fi
+  sudo install -m 644 -o ziv -g ziv "$studio_src" "$studio_dest.next-$stamp"
+  sudo mv -f "$studio_dest.next-$stamp" "$studio_dest"
+  echo "[voice-seat] owner creative brief updated"
+fi
 for client_json in "$REPO"/deploy/voice-seat/tce-*.json; do
   [ -f "$client_json" ] || continue
   client_id=$(basename "$client_json" .json)

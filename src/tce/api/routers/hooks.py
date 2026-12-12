@@ -17,6 +17,10 @@ GET    /hooks/trending?again=1     the trending video studio: this week's most w
 POST   /hooks/trending/{id}/consider  put one on the list of new hooks to prove
 GET    /hooks/for/{candidate_id}   the hooks picked onto that video this week, with what
                                    to do on camera (the recording screen, T-25711)
+POST   /hooks/no-visual/{candidate_id}  {"off": true|false} no visual hook on that video, or
+                                   take that back; TCE stops recommending one (T-28433)
+GET    /hooks/openings/{candidate_id}  his ordered openings for that video, up to three (T-28289)
+PUT    /hooks/openings/{candidate_id}  {"openings": [id or name or {"id", "note"}], "by", "expect"}
 
 Trend formats (T-25834), a whole video shape beside the hooks:
 POST   /hooks/formats/{id}/pick    {"candidate_id": optional} put it on a video this week;
@@ -45,8 +49,9 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, 
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from tce.api.private_access import require_private_workspace, scoped_editor_workspace, studio_pilot
+from tce.api.private_access import require_private_access, require_private_workspace, scoped_editor_workspace, studio_pilot
 from tce.api.routers.editorial import get_editorial_sessionmaker
+from tce.api.routers import trends_business
 from tce.editorial import lineup as lineup_service
 from tce.editorial.common import open_session
 from tce.hooks import ai_match, format_library, format_script, formats, hook_number, library, owner_proofs, script_fit, trend_idea, trending
@@ -66,12 +71,17 @@ async def require_owner(
     return ws
 
 
+router.include_router(trends_business.routes(require_owner))
+
+
 class FavoriteRequest(BaseModel):
     on: bool = True
 
 
 class PickRequest(BaseModel):
     candidate_id: str | None = None
+    move_from: str | None = None
+    keep_packet_id: uuid.UUID | None = None
     inputs: dict[str, Any] | None = None
 
 
@@ -129,6 +139,12 @@ async def set_upload_opening(upload_id: uuid.UUID, body: UploadOpeningRequest, w
             RecordingUpload.id == upload_id, RecordingUpload.workspace_id == ws).with_for_update())).scalar_one_or_none()
         if row is None:
             raise HTTPException(404, detail="Recording not found")
+        if body.hook_id == "proof-pop":
+            from tce.hooks import auto_inputs
+            from tce.production.creatorz import reels
+
+            if not reels.pictures_of(row.edit_plan):
+                inputs = auto_inputs.attach_choice(ws, row.candidate_id, body.hook_id, inputs)
         chosen = edit_open.version(body.hook_id, row.candidate_id, row.packet_id, inputs)
         prior = edit_open.frozen(row)
         existing_style = ((row.edit_plan or {}).get("overrides") or {}).get("style")
@@ -396,6 +412,26 @@ async def decide_format(
     return await _page(ws, _week_key(), lineup, editor_key)
 
 
+@router.get("/studio-memory", dependencies=[Depends(require_private_access)])
+async def get_studio_memory(
+    response: Response,
+    topic: uuid.UUID | None = None,
+    ws: uuid.UUID = Depends(require_private_workspace),
+    sm: Any = Depends(get_editorial_sessionmaker),
+) -> dict[str, Any]:
+    """Owner voice pilot only. Scoped studio clients cannot read these notes."""
+    from tce.editorial.news_rules import owner_policy
+    from tce.editorial.studio_memory import studio_memory
+
+    # require_owner permits studio pilot clients. Require the owner's private
+    # principal above AND a configured owner workspace, even for service keys.
+    if not owner_policy(ws):
+        raise HTTPException(status_code=403, detail="Not available for this workspace")
+    response.headers["Cache-Control"] = "private, no-store"
+    async with open_session(sm) as db:
+        return await studio_memory(db, ws, topic)
+
+
 @router.get("/trend-ideas")
 async def get_trend_ideas(ws: uuid.UUID = Depends(require_owner)) -> dict[str, Any]:
     """T-26074: what TCE's talk opens with: each trend he said yes to and its idea."""
@@ -418,6 +454,70 @@ async def format_drawing(format_id: str, step_id: str, ws: uuid.UUID = Depends(r
     if svg is None:
         raise HTTPException(status_code=404, detail="No drawing for that step")
     return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "private, max-age=86400"})
+
+
+class OpeningListRequest(BaseModel):
+    openings: list[Any]
+    by: str = "owner"
+    expect: list[str] | None = None
+
+
+async def _opening_video(sm: Any, ws: uuid.UUID, candidate_id: str) -> dict[str, Any]:
+    """The video on this week's list (filmed ones too), or a 404."""
+    lineup = await _lineup(sm, ws)
+    video = next((v for v in list(lineup.get("primary") or []) + list(lineup.get("reserve") or [])
+                  if v.get("candidate_id") == candidate_id), None)
+    if video is None:
+        raise HTTPException(404, detail={"code": "not_this_week",
+                                         "message": "That video is not on this week's list."})
+    return video
+
+
+@router.get("/openings/{candidate_id}")
+async def get_opening_list(
+    candidate_id: str, ws: uuid.UUID = Depends(require_owner), sm: Any = Depends(get_editorial_sessionmaker),
+) -> dict[str, Any]:
+    """T-28289: his ordered openings for one video (up to three), what is on it now,
+    and every opening he can name."""
+    video = await _opening_video(sm, ws, candidate_id)
+    out = library.opening_list(ws, candidate_id)
+    return {**out, "title": video.get("title") or "", "filmed": bool(video.get("filmed")),
+            "choices": library.all_opening_choices()}
+
+
+@router.put("/openings/{candidate_id}")
+async def put_opening_list(
+    candidate_id: str, body: OpeningListRequest, ws: uuid.UUID = Depends(require_owner),
+    sm: Any = Depends(get_editorial_sessionmaker),
+) -> dict[str, Any]:
+    """Save the list, first choice first. It does not move what is on the video: the
+    first opening goes on through the pick (POST /hooks/{id}/pick or formats/{id}/pick)."""
+    video = await _opening_video(sm, ws, candidate_id)
+    try:
+        previous = await library.set_opening_list(ws, candidate_id, body.openings, by=body.by, expect=body.expect)
+    except library.HookError as error:
+        raise _http(error) from None
+    out = library.opening_list(ws, candidate_id)
+    return {**out, "title": video.get("title") or "", "filmed": bool(video.get("filmed")),
+            "previous": previous}
+
+
+class NoVisualRequest(BaseModel):
+    off: bool = True
+
+
+@router.post("/no-visual/{candidate_id}")
+async def set_no_visual(
+    candidate_id: str, body: NoVisualRequest, ws: uuid.UUID = Depends(require_owner),
+    sm: Any = Depends(get_editorial_sessionmaker),
+) -> dict[str, Any]:
+    """T-28433: "unless I asked for no hooks". His no for one video of this week; the
+    recording screen then offers no visual hook on it until he takes it back."""
+    lineup = await _lineup(sm, ws)
+    if candidate_id not in {v.get("candidate_id") for v in library.week_videos(lineup)}:
+        raise HTTPException(status_code=400, detail="That video is not on this week's list to record.")
+    await library.set_no_visual(ws, candidate_id, body.off)
+    return {"candidate_id": candidate_id, "no_visual_hook": library.no_visual(ws, candidate_id)}
 
 
 @router.get("/for/{candidate_id}")
@@ -536,10 +636,24 @@ async def pick_hook(
 ) -> dict[str, Any]:
     lineup = await _lineup(sm, ws)
     week = _week_key()
+    keep_words = body.keep_packet_id is not None
+    inputs = _opening_inputs(hook_id, body.inputs) if body.inputs is not None else None
+    if keep_words:
+        if not body.candidate_id or body.move_from is not None:
+            raise HTTPException(422, "Choose the video to use with this script.")
+        packet = await script_fit._current_packet(sm, ws, body.candidate_id)
+        if not packet or packet.id != body.keep_packet_id or packet.status not in ("ready", "exported"):
+            raise HTTPException(409, "The script changed. Refresh before recording.")
+        text = " ".join(map(str, packet.script_phrases or [])).strip()
+        opening = hook_number.opening_text(packet).strip()
+        if opening and not text.startswith(opening):
+            text = f"{opening} {text}".strip()
+        offer = library.recommend(ws, body.candidate_id, text)
+        if not offer or offer["id"] != hook_id or (offer.get("inputs") or {}) != (inputs or {}):
+            raise HTTPException(409, "The visual recommendation changed. Refresh before recording.")
     try:
-        entry = await library.pick(ws, week, hook_id, lineup, body.candidate_id,
-                                   _opening_inputs(hook_id, body.inputs) if body.inputs is not None else None,
-                                   start_script=True)
+        entry = await library.pick(ws, week, hook_id, lineup, body.candidate_id, inputs,
+                                   start_script=not keep_words, move_from=body.move_from, keep_words=keep_words)
     except library.HookError as error:
         raise _http(error) from None
     if entry.get("start_writer"):
@@ -601,9 +715,13 @@ async def hook_number_for_video(
 async def unpick_hook(
     hook_id: str, ws: uuid.UUID = Depends(require_owner), sm: Any = Depends(get_editorial_sessionmaker),
     editor_key: EditorKey = None,
+    candidate_id: str | None = None,
 ) -> dict[str, Any]:
     if hook_id not in BY_ID:
         raise HTTPException(status_code=404, detail="That hook is not in the library")
-    await library.unpick(ws, _week_key(), hook_id)
+    try:
+        await library.unpick(ws, _week_key(), hook_id, candidate_id)
+    except library.HookError as error:
+        raise _http(error) from None
     lineup = await _lineup(sm, ws)
     return await _page(ws, _week_key(), lineup, editor_key)
