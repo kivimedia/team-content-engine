@@ -378,8 +378,11 @@ async def _week_context(db: AsyncSession, ws: uuid.UUID) -> str:
         return " - filmed already" if item.get("filmed") else ""
 
     lines = ["This is his recording list for the week.", ""]
+    if "format_targets" in payload:
+        lines.append(f"Weekly targets: {payload['format_targets']}. A short is one useful move and payoff in 15-20 seconds. A medium teaches a worked example and a check in 30-60 seconds. Keep regular stories at their existing length.")
     for item in payload["primary"]:
-        lines.append(f"{item['rank']}. {item['title']} ({item['lane_label']}){done(item)}")
+        length = f", {item['video_format']}" if item.get("video_format") else ""
+        lines.append(f"{item['rank']}. {item['title']} ({item['lane_label']}{length}){done(item)}")
     if payload["reserve"]:
         lines.append("")
         lines.append("In reserve:")

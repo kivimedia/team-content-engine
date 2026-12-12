@@ -49,7 +49,13 @@ from tce.models.recording_session import RecordingChunk, RecordingClip, Recordin
 
 DEFAULT_PRIMARY_SLOTS = 3
 MIN_VIDEOS_PER_WEEK = 1
-MAX_VIDEOS_PER_WEEK = 15
+MAX_VIDEOS_PER_WEEK = 50
+
+
+def week_limit(ws: uuid.UUID) -> int:
+    from tce.editorial import news_rules
+
+    return MAX_VIDEOS_PER_WEEK if news_rules.owner_policy(ws) else 15
 
 # The owner lanes a topic he added anyway may be set to (gates._override.lane).
 OWNER_LANES = ("build", "coaching", "ai_news", "other")
@@ -497,10 +503,11 @@ async def set_post_rules(db: AsyncSession, ws: uuid.UUID, rules: str) -> str:
 async def set_videos_per_week(db: AsyncSession, ws: uuid.UUID, count: int) -> int:
     """Save his number, and apply it to this week and every week already started
     after it: a week he is in the middle of follows the setting he just chose."""
-    if not isinstance(count, int) or not MIN_VIDEOS_PER_WEEK <= count <= MAX_VIDEOS_PER_WEEK:
+    limit = week_limit(ws)
+    if not isinstance(count, int) or not MIN_VIDEOS_PER_WEEK <= count <= limit:
         raise LineupError(
             "bad_count",
-            f"choose between {MIN_VIDEOS_PER_WEEK} and {MAX_VIDEOS_PER_WEEK} videos a week",
+            f"choose between {MIN_VIDEOS_PER_WEEK} and {limit} videos a week",
             status=400,
         )
     row = (
@@ -516,6 +523,8 @@ async def set_videos_per_week(db: AsyncSession, ws: uuid.UUID, count: int) -> in
         )
     )
     for week in weeks.scalars().all():
+        if week.primary_slots != count:
+            week.revision += 1
         week.primary_slots = count
     await db.flush()
     return count
@@ -1404,6 +1413,14 @@ async def lineup_to_json(
     owner = news_rules.owner_policy(ws)
     source_counts = {"calls": 0, "builds": 0, "news": 0, "other": 0}
     if owner:
+        from tce.editorial import packets as packets_module, video_formats
+
+        for row in rendered:
+            cid = uuid.UUID(row["candidate_id"])
+            candidate = candidates.get(cid)
+            if candidate:
+                row["video_format"] = video_formats.assignment(candidate)
+                row["timing"] = packets_module.format_script_check(candidate, packets.get(cid))
         for row in primary:
             category = row.get("source_category") or "other"
             source_counts[category] += 1
@@ -1429,7 +1446,7 @@ async def lineup_to_json(
         "reserve": reserve,
         # Information, not a rule. An unbalanced week is visible and allowed.
         "mix": mix,
-        **({"source_counts": source_counts} if owner else {}),
+        **({"source_counts": source_counts, "format_targets": video_formats.split_targets(lineup.primary_slots)} if owner else {}),
         # Scripts waiting to be filmed: a filmed topic's script is used (28-Sep), and
         # so is one he recorded whose video is still arriving (10-Dec).
         "ready_count": sum(

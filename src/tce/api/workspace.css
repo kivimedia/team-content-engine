@@ -966,3 +966,28 @@ input,textarea,select { font-size:max(16px,1rem); }
 /* 8-Dec (T-28067): the Hootsuite card on Settings: his profiles, one per line. */
 .hs-profiles { margin: .25rem 0 .75rem; padding-left: 1.1rem; display: grid; gap: .3rem; color: var(--ink, #13231b); }
 .hs-profiles li { overflow-wrap: anywhere; }
+
+/* Weekly formats use the same controls as the recording list. */
+.format-panel { background: var(--white); border: 2px solid var(--ink); padding: clamp(12px, 2.4vw, 22px); border-radius: 12px; margin: 18px 0; overflow-wrap: anywhere; }
+.format-panel h2 { margin: 0 0 14px; }
+.format-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px; margin-bottom: 16px; }
+.format-grid strong, .format-panel small { display: block; }
+.format-panel small, .format-note small { color: var(--helper); font-size: .92rem; line-height: 1.45; }
+.format-grid strong span { color: var(--lake); white-space: nowrap; }
+.format-grid progress { width: 100%; height: 10px; accent-color: var(--lake); }
+.format-list { max-height: min(52dvh,550px); overflow-y: auto; padding: 0 8px 6px; }
+.format-pick, .format-result, .format-footer { border-top: 1px solid var(--line); padding: 12px 0; }
+.format-pick label { display: flex; min-height: 46px; align-items: center; cursor: pointer; gap: 12px; }
+.format-pick input { flex: 0 0 22px; width: 22px; height: 22px; accent-color: var(--lake); }
+.format-pick select { width: 100%; min-height: 46px; padding: 6px; border: 1px solid var(--helper); background: var(--paper); border-radius: 6px; margin-bottom: 8px; }
+.format-pick p, .format-result p { margin: 6px 0 12px; }
+.format-note { padding: 8px 0; color: var(--body); }
+.format-note summary { cursor: pointer; padding: 12px 0; color: var(--lake); }
+.format-note li { margin: 5px 0; }
+#formatCount { color: var(--ink); font-weight: 600; margin-bottom: 8px; }
+@media (max-width: 560px) {
+  .format-grid { grid-template-columns: auto; gap: 10px; }
+  .format-grid > div { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; align-items: center; }
+  .format-grid small:last-child { text-align: end; }
+  .format-panel .btn-row > button { flex: 1 0 auto; max-width: 100%; }
+}
