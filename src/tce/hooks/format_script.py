@@ -46,6 +46,8 @@ plain spoken words, one breath each.
   name of one or two words, as it would sit on a list.
 - Every line is under 25 words. The opening line names the one thing and does
   not say the format's words yet. The close is one line, then stop.
+- A line is only the words said out loud: no gestures, stage directions or
+  bracketed notes for the speaker to work out (T-28622).
 - Same language as the current script. No hype, no long dashes, no emojis.
 
 Return only JSON matching the schema."""

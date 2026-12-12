@@ -47,6 +47,76 @@ def submission_url(value: str) -> str:
     return urlunsplit(("https", host, parts.path or "/", urlencode(query), ""))
 
 
+def public_primary_url(value: str | None) -> str | None:
+    """Prepare a publisher receipt for display. A few verified legacy feeds stored HTTP."""
+    from tce.services.url_fetcher import is_primary_announcement
+
+    if not value:
+        return None
+    if value.startswith("http://") and is_primary_announcement(value):
+        value = "https://" + value[len("http://"):]
+    try:
+        url = submission_url(value)
+        parsed = urlsplit(url)
+        if (not parsed.path.strip("/") or (parsed.hostname or "").endswith(".localhost")
+                or "\\" in value or any(ord(ch) < 32 for ch in value)):
+            return None
+        return url
+    except ValueError:
+        return None
+
+
+async def parked_news_stories(db: Any, ws: uuid.UUID) -> tuple[set[uuid.UUID], set[str]]:
+    """Explicitly put-away primary stories, including candidates later withdrawn by the engine."""
+    from tce.models.editorial_workspace import TopicDecision
+
+    stories = (await db.execute(
+        select(NewsItem.id, NewsItem.primary_url).join(TopicCandidate, TopicCandidate.news_item_id == NewsItem.id)
+        .join(TopicDecision, TopicDecision.candidate_id == TopicCandidate.id)
+        .where(NewsItem.workspace_id == ws, TopicCandidate.workspace_id == ws,
+               TopicDecision.workspace_id == ws, TopicDecision.decision == "away").distinct()
+    )).all()
+    return {i for i, _ in stories}, {url for _, value in stories if (url := public_primary_url(value))}
+
+
+async def saved_news_fields(
+    db: Any, ws: uuid.UUID, candidates: list[TopicCandidate], *, include_parks: bool = False
+) -> dict[uuid.UUID, dict[str, Any]]:
+    """Public receipt for each saved pitch's originating article, independently of other cited news."""
+    from tce.models.editorial import EvidenceSource
+
+    candidates = [c for c in candidates if c.workspace_id == ws and c.news_item_id]
+    if not candidates:
+        return {}
+    rows = (await db.execute(
+        select(NewsItem.id, NewsItem.evidence_source_id, NewsItem.primary_url, NewsItem.published_at,
+               NewsItem.publisher, NewsItem.source_tier, NewsItem.editorial_meta)
+        .join(EvidenceSource, EvidenceSource.id == NewsItem.evidence_source_id)
+        .where(NewsItem.workspace_id == ws, EvidenceSource.workspace_id == ws,
+               EvidenceSource.source_kind == "news_item", NewsItem.id.in_({c.news_item_id for c in candidates}),
+               NewsItem.matched.is_(True), NewsItem.superseded_by.is_(None),
+               NewsItem.content_sha256.is_not(None), NewsItem.published_at <= datetime.utcnow())
+    )).all()
+    by_id = {r.id: r for r in rows}
+    parked_ids, parked_urls = await parked_news_stories(db, ws) if include_parks else (set(), set())
+    result: dict[uuid.UUID, dict[str, Any]] = {}
+    for candidate in candidates:
+        item = by_id.get(candidate.news_item_id)
+        fields: dict[str, Any] = {}
+        url = public_primary_url(item.primary_url) if item else None
+        if candidate.news_item_id in parked_ids or (url and url in parked_urls):
+            fields["news_story_parked"] = True
+        if (item and url and (item.source_tier in ("1a", "1b")
+                             or (item.editorial_meta or {}).get("primary_source_verified") is True)
+                and any(isinstance(c, dict) and c.get("source_kind") == "news_item"
+                        and c.get("source_id") == str(item.evidence_source_id)
+                        for c in candidate.citations_private or [])):
+            fields["news_source"] = {"url": url, "date": item.published_at.date().isoformat(),
+                                     "publisher": item.publisher or urlsplit(url).hostname}
+        result[candidate.id] = fields
+    return result
+
+
 def category(candidate: TopicCandidate | None, item: NewsItem | None = None) -> str:
     value = ((candidate.gates or {}).get("_news_category") if candidate else None)
     value = value or ((item.editorial_meta or {}).get("news_category") if item else None)

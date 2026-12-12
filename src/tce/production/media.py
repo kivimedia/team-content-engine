@@ -89,8 +89,22 @@ async def probe_media(path: str | Path) -> dict[str, Any]:
     data = json.loads(out.decode("utf-8", "replace") or "{}")
     streams = data.get("streams") or []
     duration = (data.get("format") or {}).get("duration")
+
+    # 3-Dec (T-27298): the container length is the longest stream. A first part with
+    # 29.4 s of picture had sound timestamps running to 14,235 s, so each stream's own
+    # length is read too (None where the file does not say, as a phone's webm).
+    def stream_length(kind: str) -> float | None:
+        item = next((x for x in streams if x.get("codec_type") == kind), None)
+        value = (item or {}).get("duration")
+        try:
+            return float(value) if value not in (None, "N/A") else None
+        except ValueError:
+            return None
+
     return {
         "duration_s": float(duration) if duration not in (None, "N/A") else None,
+        "video_duration_s": stream_length("video"),
+        "audio_duration_s": stream_length("audio"),
         "has_audio": any(item.get("codec_type") == "audio" for item in streams),
         "has_video": any(item.get("codec_type") == "video" for item in streams),
         "format_name": (data.get("format") or {}).get("format_name"),
@@ -100,6 +114,7 @@ async def probe_media(path: str | Path) -> dict[str, Any]:
                 "codec": item.get("codec_name"),
                 "width": item.get("width"),
                 "height": item.get("height"),
+                "time_base": item.get("time_base"),
             }
             for item in streams
         ],
@@ -164,7 +179,10 @@ async def transcribe_local(
     duration_s: float | None,
     on_status: StatusCallback,
     timeout_s: float = 3600.0,
+    hotwords: str | None = None,
 ) -> list[dict[str, Any]]:
+    """`hotwords`: the workspace's names to listen for (9-Dec); none = the request
+    exactly as before."""
     if not ws_url:
         raise StepUnavailableError(
             "Transcription unavailable: no local transcription worker is configured "
@@ -179,17 +197,16 @@ async def transcribe_local(
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout_s)) as session:
             async with session.ws_connect(ws_url, max_msg_size=0) as ws:
-                await ws.send_str(
-                    json.dumps(
-                        {
-                            "lesson_id": p.stem,
-                            "title": "",
-                            "filename": p.name,
-                            "video_seconds": duration_s or 0,
-                            "language": language or None,
-                        }
-                    )
-                )
+                meta: dict[str, Any] = {
+                    "lesson_id": p.stem,
+                    "title": "",
+                    "filename": p.name,
+                    "video_seconds": duration_s or 0,
+                    "language": language or None,
+                }
+                if hotwords:
+                    meta["hotwords"] = hotwords
+                await ws.send_str(json.dumps(meta))
                 await on_status(
                     f"Sending {p.stat().st_size // 1_000_000} MB to local faster-whisper worker"
                 )
@@ -226,6 +243,7 @@ async def transcribe_clip(
     ws_url: str,
     language: str | None = None,
     timeout_s: float = 240.0,
+    hotwords: str | None = None,
 ) -> dict[str, Any]:
     """One short stretch of a recording heard again on its own (29-Sep, the second
     listen). Returns the worker's answer: words with times from the stretch's start,
@@ -236,11 +254,14 @@ async def transcribe_clip(
     TimeoutError instead of holding the automatic edit forever."""
     if end <= start:
         raise ValueError(f"an empty stretch: {start:.2f} to {end:.2f} s")
-    return await asyncio.wait_for(_transcribe_clip(path, start, end, ws_url, language), timeout_s)
+    return await asyncio.wait_for(
+        _transcribe_clip(path, start, end, ws_url, language, hotwords), timeout_s
+    )
 
 
 async def _transcribe_clip(
-    path: str | Path, start: float, end: float, ws_url: str, language: str | None
+    path: str | Path, start: float, end: float, ws_url: str, language: str | None,
+    hotwords: str | None = None,
 ) -> dict[str, Any]:
     ff = ffmpeg_path()
     if not ws_url or not ff:
@@ -257,10 +278,13 @@ async def _transcribe_clip(
         raise RuntimeError(f"could not cut the stretch at {start:.1f} s: {err.decode(errors='replace')[-160:]}")
     async with aiohttp.ClientSession() as session:
         async with session.ws_connect(ws_url, max_msg_size=0) as ws:
-            await ws.send_str(json.dumps({
+            meta: dict[str, Any] = {
                 "lesson_id": f"clip-{start:.2f}", "title": "", "filename": "clip.wav",
                 "video_seconds": end - start, "language": language, "clip": True,
-            }))
+            }
+            if hotwords:
+                meta["hotwords"] = hotwords
+            await ws.send_str(json.dumps(meta))
             await ws.send_bytes(audio)
             async for msg in ws:
                 if msg.type != aiohttp.WSMsgType.TEXT:
@@ -642,6 +666,81 @@ async def render_edit(
         for f in (burn, soft, part, graph, listen):
             f.unlink(missing_ok=True)
     return out
+
+
+def speed_value(speed: Any) -> float:
+    """A render's speed as a number; 1.0 (as recorded) for an edit made before speeds."""
+    try:
+        value = float(speed)
+    except (TypeError, ValueError):
+        return 1.0
+    return value if 0.5 <= value <= 2.0 else 1.0
+
+
+def speed_path(edited: str | Path, speed: Any) -> Path:
+    """The copy of an edit that plays at `speed`, beside it: "<name>-x1.25.mp4"."""
+    p = Path(edited)
+    return p.with_name(f"{p.stem}-x{speed_value(speed):g}{p.suffix}")
+
+
+def speed_args(speed: Any) -> list[str]:
+    """ffmpeg filters that play a file at `speed` with the voice at its own pitch
+    (T-27469); none at 1x. atempo takes 0.5 to 2 in one step."""
+    value = speed_value(speed)
+    if abs(value - 1.0) < 1e-6:
+        return []
+    return ["-filter:v", f"setpts=PTS/{value:g}", "-filter:a", f"atempo={value:g}"]
+
+
+def clear_speed_copies(edited: str | Path, keep: Path | None = None) -> None:
+    """Remove the speed copies of an edit other than `keep`, so a download never serves
+    the copy of an earlier speed."""
+    p = Path(edited)
+    for old in p.parent.glob(f"{glob_escape(p.stem)}-x*{p.suffix}"):
+        if keep is None or old.resolve() != Path(keep).resolve():
+            old.unlink(missing_ok=True)
+
+
+def glob_escape(text: str) -> str:
+    return "".join(f"[{c}]" if c in "*?[" else c for c in text)
+
+
+async def make_speed_copy(out: str | Path, speed: Any, on_status: StatusCallback) -> Path | None:
+    """The edit at its speed, full quality, for everything that leaves TCE (T-27469, Ziv
+    3-Dec: "by default one twenty five x"). The edit itself stays on the recording's
+    clock, so every note time, caption and check still reads it as before; the player
+    plays it at the same speed. None at 1x. A failure leaves no half file, and the
+    download then gives the edit as recorded rather than a wrong one."""
+    out = Path(out)
+    args = speed_args(speed)
+    target = speed_path(out, speed)
+    if not args:
+        clear_speed_copies(out)
+        return None
+    ff = ffmpeg_path()
+    if not ff:
+        raise StepUnavailableError("Render unavailable: ffmpeg is not installed on this server")
+    part = out.parent / f".{target.stem}-{os.urandom(4).hex()}{out.suffix}"
+    value = speed_value(speed)
+    try:
+        await on_status(f"Making the {value:g}x copy that gets downloaded and posted")
+        # The picture is not encoded again: its frames keep their bytes and only their
+        # times shrink (a 30 fps edit plays 37.5 frames a second at 1.25x), so the copy
+        # has the edit's full quality and takes seconds, not a second full encode (a
+        # 3-minute edit: 7 s instead of over 10 min on the server). Only the sound is
+        # made again, sped up at its own pitch.
+        await _ffmpeg(
+            ff,
+            ["-y", "-itsscale", f"{1 / value:.6g}", "-i", str(out), "-i", str(out),
+             "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-filter:a", f"atempo={value:g}",
+             "-c:a", "aac", "-b:a", "160k", "-ar", str(SAMPLE_RATE), "-movflags", "+faststart", str(part)],
+            cwd=out.parent,
+        )
+        os.replace(part, target)
+        clear_speed_copies(out, keep=target)
+    finally:
+        part.unlink(missing_ok=True)
+    return target
 
 
 async def make_light_copy(out: str | Path, on_status: StatusCallback) -> None:

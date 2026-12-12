@@ -78,7 +78,10 @@ def read_store(ws: uuid.UUID) -> dict[str, Any]:
         out["proposals"] = [p for p in data["proposals"] if isinstance(p, dict) and p.get("video_id")]
     # T-25834: the trend formats picked for each week and their looked-up examples
     # T-26074: his yes or no on each trend ("format_wants"); a key missing here is erased on the next save
-    for key in ("format_weeks", "format_examples", "format_wants", "format_packets", "video_openings"):
+    # T-28289: "opening_lists" is his ordered openings per video, up to three
+    # T-28433: "no_visual" is the videos he said should have no visual hook
+    for key in ("format_weeks", "format_examples", "format_wants", "format_packets", "video_openings",
+                "opening_lists", "no_visual"):
         if isinstance(data.get(key), dict):
             out[key] = data[key]
     return out
@@ -237,6 +240,8 @@ async def pick(
         if chosen:
             picks = [p for p in picks if p.get("candidate_id") != chosen]
             bindings[chosen] = hook_id
+            # T-28433: picking a hook for a video undoes an earlier "no visual hook" on it
+            (data.get("no_visual") or {}).pop(str(chosen), None)
         picks.append(entry)
         data["weeks"][week] = picks
         write_store(ws, data)
@@ -409,6 +414,201 @@ async def library(ws: uuid.UUID, week: str, lineup: dict[str, Any], preview_url:
             "accent": (data.get("style") or {}).get("accent"),
             "swatches": [{"hex": h, "name": n} for h, n in SWATCHES],
         },
+    }
+
+
+# T-28289 (9-Dec): his ordered list of openings for one video, up to three. The first
+# is the one he wants on the video; the second and third are next in line, in his
+# order, for when the one before cannot be used. Unlike a weekly pick, one opening
+# may sit on several videos' lists. Each item may carry his note ("only if the
+# script has a real number").
+MAX_OPENINGS = 3
+
+
+def _norm(text: Any) -> str:
+    return " ".join("".join(c if c.isalnum() else " " for c in str(text or "").lower()).split())
+
+
+def opening_choice(value: Any) -> dict[str, str] | None:
+    """An opening by id or by its name as he says it: a hook, or a whole-video format."""
+    from tce.hooks import formats
+
+    key = str(value or "").strip()
+    hook = BY_ID.get(key)
+    if hook is not None:
+        return {"id": hook.id, "name": hook.name, "kind": "hook"}
+    fmt = formats.BY_ID.get(key)
+    if fmt is not None:
+        return {"id": fmt.id, "name": fmt.name, "kind": "format"}
+    said = _norm(key)
+    if not said:
+        return None
+    for hook in HOOKS:
+        if _norm(hook.name) == said or _norm(hook.id) == said:
+            return {"id": hook.id, "name": hook.name, "kind": "hook"}
+    trimmed = said.removesuffix(" format").removesuffix(" trend").strip()
+    for fmt in formats.FORMATS:
+        if _norm(fmt.name) in (said, trimmed) or _norm(fmt.id) in (said, trimmed):
+            return {"id": fmt.id, "name": fmt.name, "kind": "format"}
+    return None
+
+
+def all_opening_choices() -> list[dict[str, str]]:
+    from tce.hooks import formats
+
+    return ([{"id": h.id, "name": h.name, "kind": "hook"} for h in HOOKS]
+            + [{"id": f.id, "name": f.name, "kind": "format"} for f in formats.FORMATS])
+
+
+def clean_opening_list(items: Any) -> list[dict[str, str]]:
+    """[id or name or {"id", "note"}] -> [{"id", "note"}], checked; raises HookError."""
+    if not isinstance(items, list):
+        raise HookError("bad_openings", "Send the openings as a list, first choice first.", status=422)
+    if len(items) > MAX_OPENINGS:
+        raise HookError("too_many", f"A video takes up to {MAX_OPENINGS} openings, in order.", status=422)
+    out: list[dict[str, str]] = []
+    for item in items:
+        raw, note = (item.get("id"), item.get("note")) if isinstance(item, dict) else (item, None)
+        choice = opening_choice(raw)
+        if choice is None:
+            raise HookError("unknown_opening", f"“{str(raw)[:60]}” is not an opening in the library.", status=422)
+        if any(o["id"] == choice["id"] for o in out):
+            raise HookError("repeated", f"{choice['name']} is on this video's list twice.", status=422)
+        note = str(note or "").strip()
+        if len(note) > 200:
+            raise HookError("long_note", "Keep each opening's note under 200 characters.", status=422)
+        out.append({"id": choice["id"], **({"note": note} if note else {})})
+    return out
+
+
+def opening_list(ws: uuid.UUID, candidate_id: str) -> dict[str, Any]:
+    """His list for one video, with the names, and what is on the video right now."""
+    from tce.hooks import edit_open, format_library
+
+    data = read_store(ws)
+    saved = (data.get("opening_lists") or {}).get(str(candidate_id)) or {}
+    openings = []
+    for place_no, item in enumerate(saved.get("openings") or [], start=1):
+        choice = opening_choice(item.get("id")) if isinstance(item, dict) else None
+        if choice is not None:
+            openings.append({"place": place_no, **choice, "note": item.get("note") or ""})
+    hook = BY_ID.get(edit_open.selected(ws, candidate_id))
+    fmt = format_library.format_on(ws, candidate_id)
+    on_video = []
+    if fmt is not None:
+        on_video.append({"id": fmt[0].id, "name": fmt[0].name, "kind": "format"})
+    if hook is not None:
+        on_video.append({"id": hook.id, "name": hook.name, "kind": "hook"})
+    first = openings[0]["id"] if openings else None
+    return {
+        "candidate_id": str(candidate_id),
+        "openings": openings,
+        "on_video": on_video,
+        "first_is_on": first is None or any(o["id"] == first for o in on_video),
+        "set_by": saved.get("by"),
+        "at": saved.get("at"),
+    }
+
+
+async def set_opening_list(
+    ws: uuid.UUID, candidate_id: str, items: Any, *, by: str = "owner", expect: list[str] | None = None,
+) -> list[dict[str, str]]:
+    """Save his ordered list for one video and return the list it replaced.
+
+    `expect` (the ids as last read) stops a stale write: when the list changed since,
+    nothing is saved. An empty list clears it."""
+    cleaned = clean_opening_list(items)
+    async with _LOCK:
+        data = read_store(ws)
+        lists = data.setdefault("opening_lists", {})
+        previous = list((lists.get(str(candidate_id)) or {}).get("openings") or [])
+        if expect is not None and [p.get("id") for p in previous] != list(expect):
+            raise HookError("changed_since", "This video's openings changed since they were read. Read them again.")
+        if cleaned:
+            lists[str(candidate_id)] = {"openings": cleaned, "by": by[:20], "at": _now()}
+        else:
+            lists.pop(str(candidate_id), None)
+        write_store(ws, data)
+        return previous
+
+
+# T-28433 (10-Dec call): "I expect TCE to suggest a hook on every single video that I
+# do, it should offer me a hook and should recommend a hook unless I already said which
+# hook, or if I asked for no hooks. Visual hooks should be the norm, the standard and the
+# default." A video with no visual hook gets one recommended on the recording screen.
+
+
+def no_visual(ws: uuid.UUID, candidate_id: str) -> bool:
+    """True when he said this video should have no visual hook."""
+    return str(candidate_id) in (read_store(ws).get("no_visual") or {})
+
+
+async def set_no_visual(ws: uuid.UUID, candidate_id: str, off: bool) -> None:
+    """Record (or take back) his "no visual hook on this video"."""
+    async with _LOCK:
+        data = read_store(ws)
+        marks = data.setdefault("no_visual", {})
+        if off:
+            marks[str(candidate_id)] = {"at": _now()}
+        else:
+            marks.pop(str(candidate_id), None)
+        write_store(ws, data)
+
+
+def recommend(ws: uuid.UUID, candidate_id: str, text: str, *, has_format: bool = False) -> dict[str, Any] | None:
+    """The visual hook TCE recommends for a video that has none yet, with why, and two
+    others he can take instead. None when the video already has a hook or a trend
+    format, or he said no visual hook on it.
+
+    Order: the first hook on his own ordered list for the video (T-28289); then a hook
+    whose rule fits words in its script; then his favorites; then any hook that fits
+    every opening. Hooks already on another of this week's videos go after the rest,
+    so the week does not open the same way twice. Hooks that need a picture, a marked
+    moment or a viewer comment are never recommended: every offer is one tap."""
+    from tce.hooks import edit_open
+    from tce.hooks.catalog import menu
+
+    cid = str(candidate_id)
+    data = read_store(ws)
+    if has_format or cid in (data.get("no_visual") or {}) or BY_ID.get(edit_open.selected(ws, cid)):
+        return None
+    saved = ((data.get("opening_lists") or {}).get(cid) or {}).get("openings") or []
+    listed = [item.get("id") for item in saved if isinstance(item, dict)]
+    if listed and listed[0] not in BY_ID:
+        return None  # his first choice is a whole-video format: he already said which
+    on_other = {h for c, h in (data.get("video_openings") or {}).items() if h and c != cid}
+    favorites = data.get("favorites") or []
+    candidates = menu(text, limit=len(HOOKS))
+    rank = {item["id"]: i for i, item in enumerate(candidates)}
+    fitted = [item for item in candidates if item["why"] != "It fits any opening."]
+
+    def order(item: dict[str, str]) -> tuple[int, int, int, int]:
+        return (item["id"] in on_other, item not in fitted, item["id"] not in favorites, rank[item["id"]])
+
+    candidates.sort(key=order)
+    first: dict[str, str] | None = None
+    for hook_id in listed:
+        hook = BY_ID.get(hook_id)
+        if hook is not None and not PREREQUISITES.get(hook_id):
+            first = {"id": hook.id, "name": hook.name, "what": hook.what,
+                     "why": "It is first on your own list of openings for this video."}
+            break
+    if first is None:
+        if not candidates:
+            return None
+        first = dict(candidates[0])
+        if first["id"] in favorites and first not in fitted:
+            first["why"] = "One of your favorite hooks, and it fits any opening."
+    hook = BY_ID[first["id"]]
+    others = [dict(item) for item in candidates if item["id"] != first["id"]][:2]
+    return {
+        "id": hook.id,
+        "name": hook.name,
+        "what": hook.what,
+        "record": hook.record,
+        "coach": list(hook.coach) or [hook.record],
+        "why": first["why"],
+        "others": others,
     }
 
 

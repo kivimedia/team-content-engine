@@ -61,11 +61,11 @@ HOOKS: tuple[Hook, ...] = (
         "punch-in",
         "Punch-in zoom on the key word",
         "The picture snaps in close on the one word that matters, then back out.",
-        "Say the hook line straight to the lens and lean in a little on the key word.",
+        "Say the hook line straight to the lens, as written; the edit zooms in on the key word.",
         coach=(
             "Stand at arm's length, eyes on the lens.",
             "Keep your hands below your chin so the close frame stays clean.",
-            "Lean in a little on the key word, then settle back.",
+            "Say the key word clearly, as written; the edit zooms in on it.",
         ),
         script_need="one key word in the first line worth zooming in on",
     ),
@@ -97,31 +97,31 @@ HOOKS: tuple[Hook, ...] = (
         "freeze-stamp",
         "Freeze frame with a stamp",
         "The picture freezes on the key word, a short label stamps on, then it plays on.",
-        "Make one clear face or gesture on the key word and hold it for half a beat.",
+        "Say the key word clearly, as written; the edit freezes on it and stamps the label.",
         fits=(r"\bmistakes?\b", r"\bwrong\b", r"\bstop\b", r"\bnever\b", r"\bdon'?t\b", r"\bmyths?\b",
               r"\bnot\b", r"\bfail", r"\btrap"),
         fit_reason="it calls something out, and the stamp names it",
         coach=(
             "Stand at arm's length, face well lit.",
-            "Make one clear face or gesture on the key word.",
-            "Hold it for half a beat, then carry on talking.",
+            "Say the key word clearly, as written.",
+            "Carry straight on; the edit freezes the picture on the word.",
         ),
         script_need="an early word that names the mistake or the wrong belief, short enough for a two or three word stamp",
     ),
     Hook(
         "split-screen",
         "Split screen: before and after",
-        "Two moments side by side, the question and the answer, then the answer takes the screen.",
-        "Say the problem early and the result later in the same take; TCE puts the two side by side.",
+        "Two moments side by side, the before and the after, then the after takes the screen.",
+        "Read the opening as written: the Before line, then the After line. TCE puts the two side by side.",
         fits=(r"\bbefore\b", r"\bafter\b", r"\bused to\b", r"\binstead\b", r"\bvs\.?\b", r"\bversus\b",
               r"\bagain\b", r"\bfrom .{1,40} to\b"),
         fit_reason="it has a before and an after to put side by side",
         coach=(
             "Stay in the same spot and framing for the whole take.",
-            "Use your hands when you say the problem and again for the result.",
-            "Say the problem early and the result later; TCE puts them side by side.",
+            "Read the Before line, then the After line, word for word.",
+            "Carry straight on with the script; TCE puts the two side by side.",
         ),
-        script_need="a clear before and a clear after, the problem said early and the result said later",
+        script_need="two spoken lines word for word: “Before: ” and the problem, “After: ” and the result",
     ),
     Hook(
         "big-number",
@@ -161,7 +161,7 @@ HOOKS: tuple[Hook, ...] = (
         fit_reason="it makes a claim a picture of yours can prove",
         coach=(
             "Stand a little higher in the frame; the picture pops in under you.",
-            "Point down on the claim, toward where the proof appears.",
+            "Say the claim as written; the proof pops in under you on it.",
             "Attach the picture that proves it to the take, and say the claim it proves.",
         ),
         script_need="a claim in the first lines that one of his own screenshots or results can prove",
@@ -200,7 +200,7 @@ HOOKS: tuple[Hook, ...] = (
         "Nothing special: say your first line straight to the lens, your chin a little above the middle of the frame.",
         coach=(
             "Stand at arm's length, centered, your chin a little above the middle of the frame.",
-            "Raise one hand to chest height in front of the title, so it tucks behind your hand like the reel.",
+            "Hands low and still; the title sits just under your chin.",
             "Say your first line straight to the lens; the small captions follow each word.",
         ),
         script_need="a two-word title of short words for behind his head, and a first line of eight to twelve words for the small captions",
@@ -227,7 +227,7 @@ NEW_OPENINGS = (
     Hook("hands-sound-first", "Hands and sound first", "A close crop on the hands opens with the original action sound.",
          "Begin with a clearly audible action in the frame, then explain it.",
          coach=("Frame your hands and the object before pressing record.", "Make the sound on camera before your first spoken line."),
-         script_need="a short explanation immediately following the recorded action",
+         script_need="name the one action from the script to film, then explain it in the next spoken line",
          requires=("action_s", "original_action_audio")),
     Hook("beat-the-clock", "Beat the clock", "A countdown starts over the actual challenge and the result is revealed on time.",
          "Record the timed challenge continuously and mark its start and finish.",
@@ -380,6 +380,66 @@ WAITING: tuple[Hook, ...] = (
         waiting_for=_TAKE + "you clapping or high fiving on the beat of a sound.",
     ),
 )
+
+
+# T-28622 (11-Dec-2026). Ziv rejected "do something with your hand so you know which
+# is before and which is after": he points at a hook, TCE does the homework. Every
+# opening is the exact words he says; the edit does the visual part.
+SPOKEN_ONLY = (
+    "Write only the exact words he says out loud. Never a gesture, a stage direction or an "
+    "instruction for him to work out: whatever the hook needs (a before and an after, a number, "
+    "a key word) is in the spoken words themselves. If this script has nothing real for the hook, "
+    "build it from the script's own facts, never invent one."
+)
+SPLIT_EXAMPLE = (
+    "The shape only, never its facts: “Before: seven sections and three questions, just to "
+    "approve one post. After: the caption, the photos, a time, and one word. Approve.”"
+)
+
+# A direction in place of words: anything in brackets or stars, or a body cue. Spoken
+# phrases that only sound like one ("hold up", "this points to") are left alone.
+_STAGE = re.compile(
+    r"[\[(*][^\])*]{1,80}[\])*]"
+    r"|\b(?:gestures?|stage directions?|use your hands?|raise (?:your|one|a) hand|point down"
+    r"|(?:point|nod|wave|gesture|look)(?:s|ing)? (?:at|to|toward|into) the (?:camera|lens|screen))\b",
+    re.I,
+)
+# A label opening a spoken line: "Before: ..." in any language ("Avant : ...").
+_LABEL = re.compile(r"(?:^|(?<=[.!?\u2026]))\s*([^\s:.!?,]{2,20})\s?:\s+")
+
+
+def before_after(text: str) -> tuple[str, str] | None:
+    """The Before line and the After line of a split-screen opening, or None.
+
+    Two labelled spoken lines with different labels, the first label opening the
+    text: "Before: seven sections. After: one word." Any language's labels count."""
+    line = (text or "").strip()
+    found = list(_LABEL.finditer(line))
+    if len(found) < 2 or found[0].start() != 0:
+        return None
+    first, second = found[0], found[1]
+    before = line[first.end():second.start()].strip()
+    after = line[second.end():(found[2].start() if len(found) > 2 else len(line))].strip()
+    if first.group(1).casefold() == second.group(1).casefold() or not before or not after:
+        return None
+    return before, after
+
+
+def words_problem(hook: Hook, text: str) -> str | None:
+    """Why an opening written for `hook` is not ready to read out, or None.
+
+    Every hook: no gesture or stage direction in the words. Split screen: the
+    opening is a Before line then an After line, said word for word."""
+    line = (text or "").strip()
+    stage = _STAGE.search(line)
+    if stage:
+        return (f"The opening for {hook.name} came back with a direction in it (“{stage.group(0)}”) "
+                "instead of only the words to say, so the script kept its opening.")
+    if hook.id == "split-screen" and before_after(line) is None:
+        others = ", ".join(m["name"] for m in menu(line, current=hook.id))
+        return ("This script has no real before and after to say, so the script kept its opening. "
+                + (f"Hooks that fit it: {others}." if others else "Choose another hook."))
+    return None
 
 
 def matches(hook: Hook, text: str) -> str | None:

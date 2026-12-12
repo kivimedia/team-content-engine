@@ -124,3 +124,15 @@ def test_packet_writer_sees_only_a_cited_public_solution(monkeypatch):
     citation["code_refs"][0]["repo"] = "kivimedia/private-coach"
     assert "VERIFIED PUBLIC SOLUTION" not in packets.build_packet_prompt("strategy", item)
 
+
+
+def test_owner_copywriting_flag_survives_selection_without_relabeling_other_workspaces(monkeypatch):
+    monkeypatch.setattr(selector.news_rules, "owner_policy", lambda ws: ws == OWNER)
+    for workspace in (OWNER, CLIENT):
+        pm = source_moment("github_commit_group", ws=workspace)
+        raw = {**proposed([pm], pm.id), "copywriting_lesson": True}
+        accepted, rejected = selector.enforce_candidates([raw], [pm], {pm.id})
+        assert not rejected
+        assert accepted[0]["gates"].get("_copywriting_lesson") is (True if workspace == OWNER else None)
+    assert "copywriting_lesson" in selector.OWNER_OUTPUT_SCHEMA["properties"]["candidates"]["items"]["required"]
+    assert "copywriting_lesson" not in selector.OUTPUT_SCHEMA["properties"]["candidates"]["items"]["properties"]

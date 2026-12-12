@@ -37,6 +37,7 @@ from tce.editorial.spoken_hooks import CRITIC_RULE as SPOKEN_HOOKS_CRITIC_RULE
 from tce.editorial.spoken_hooks import prompt_rule as spoken_hooks_rule
 from tce.editorial.voice import HOOK_RULE, first_banned
 from tce.llm import LLMRequest, LLMUnavailable
+from tce.hooks import catalog as _hook_catalog
 from tce.hooks import hook_number, number_sources
 from tce.models.editorial import EvidenceSource, RecordingPacket, TopicCandidate
 from tce.models.llm_job import LLMJob
@@ -1296,6 +1297,9 @@ def build_more_hooks_prompt(
                 indent=1,
             )
             + f'\nStart each rationale with "Fits {visual_hook.name}: " and say what in the line the edit uses.'
+            # T-28622: the words, never a gesture for him to work out.
+            + "\n" + _hook_catalog.SPOKEN_ONLY
+            + ("\n" + _hook_catalog.SPLIT_EXAMPLE if getattr(visual_hook, "id", "") == "split-screen" else "")
         )
     return "\n\n".join(
         [
@@ -2063,6 +2067,12 @@ async def choose_hook(
     options = hook_scripts.switch_options(
         options, original.selected_hook_id, original, hook_id, target
     )
+    # He chose this opening himself (T-27290): it is the one recommended to him
+    # on his next Record press for this video, not the first one written.
+    for option in options:
+        option.pop("chosen_by", None)
+        if str(option.get("id")) == str(hook_id):
+            option["chosen_by"] = "owner"
     phrases = list(target["script_phrases"])
     phrases[0] = str(selected.get("text") or "").strip()
     if selected.get("required_number"):
@@ -2137,6 +2147,149 @@ async def choose_hook(
     original.status = "superseded"
     await session.flush()
     return clone
+
+
+OWN_HOOK_MAX_CHARS = 280
+OWN_HOOK_QUESTION = "Whatever this line makes the viewer ask; the script answers it."
+OWN_HOOK_RATIONALE = (
+    "Ziv wrote this opening himself. Say it word for word and write the script to follow from it."
+)
+
+
+async def add_own_hook(
+    session: AsyncSession,
+    workspace_id: uuid.UUID | str,
+    packet_id: uuid.UUID | str,
+    text: str,
+) -> tuple[RecordingPacket, str]:
+    """Add an opening he wrote himself, as a new version; returns it and its id (T-27344).
+
+    His words on the 3-Dec call: show the recommended opening, let him change it
+    or define it. The suggested ones could only be picked; now his own line joins
+    the list (marked written_by "owner") and is chosen like any other, so its whole
+    script is written to follow from it before the opening changes. A line already
+    on the list is that opening, not a second copy. Same freezes as a pick: only
+    the current version, and never while a take set is in progress.
+    """
+    ws = coerce_uuid(workspace_id)
+    line = " ".join(str(text or "").split())
+    if not line:
+        raise PacketValidationError("write the opening line first")
+    if len(line) > OWN_HOOK_MAX_CHARS:
+        raise PacketValidationError(
+            f"an opening is one or two sentences; this one is {len(line)} characters, "
+            f"keep it under {OWN_HOOK_MAX_CHARS}"
+        )
+    original = (
+        await session.execute(
+            select(RecordingPacket).where(
+                RecordingPacket.workspace_id == ws,
+                RecordingPacket.id == coerce_uuid(packet_id),
+            )
+        )
+    ).scalar_one_or_none()
+    if original is None:
+        raise PacketValidationError("packet not found")
+    in_progress = (
+        await session.execute(
+            select(RecordingSession.packet_version).where(
+                RecordingSession.workspace_id == ws,
+                RecordingSession.candidate_id == original.candidate_id,
+                RecordingSession.status.in_(RECORDING_IN_PROGRESS_STATUSES),
+            )
+        )
+    ).first()
+    if in_progress is not None:
+        raise PacketValidationError(
+            f"a take set is in progress on packet version {in_progress[0]}; "
+            "finish that session before changing the opening"
+        )
+    if original.status == "superseded":
+        raise PacketValidationError(
+            f"this is script version {original.version} and the script has a newer version; "
+            "nothing was changed. Write the opening on the current version"
+        )
+    options = [dict(o) for o in (original.hook_options or []) if isinstance(o, dict)]
+    if not options or not list(original.script_phrases or []):
+        raise PacketValidationError("this script has no openings to add to")
+    same = next(
+        (o for o in options if str(o.get("text") or "").strip().casefold() == line.casefold()),
+        None,
+    )
+    if same is not None:
+        return original, str(same.get("id"))
+    if len(options) >= MAX_HOOK_OPTIONS:
+        # Room for his line: the last suggested opening nobody is using goes.
+        spare = next(
+            (
+                o
+                for o in reversed(options)
+                if str(o.get("id")) != str(original.selected_hook_id)
+                and o.get("chosen_by") != "owner"
+                and o.get("written_by") != "owner"
+            ),
+            None,
+        )
+        if spare is None:
+            raise PacketValidationError(
+                f"this script already has {MAX_HOOK_OPTIONS} openings of your own; "
+                "pick one of them"
+            )
+        options.remove(spare)
+    base = next(
+        (o for o in options if str(o.get("id")) == str(original.selected_hook_id)), options[0]
+    )
+    ids = {str(o.get("id")) for o in (original.hook_options or []) if isinstance(o, dict)}
+    index = len(ids) + 1
+    while f"h{index}" in ids:
+        index += 1
+    hook_id = f"h{index}"
+    options.append(
+        {
+            "id": hook_id,
+            "text": line,
+            "question": OWN_HOOK_QUESTION,
+            "payoff_phrase_id": str(base.get("payoff_phrase_id") or ""),
+            "moment_ids": list(base.get("moment_ids") or []),
+            "rationale": OWN_HOOK_RATIONALE,
+            "written_by": "owner",
+        }
+    )
+    maximum = (
+        await session.execute(
+            select(func.max(RecordingPacket.version)).where(
+                RecordingPacket.workspace_id == ws,
+                RecordingPacket.candidate_id == original.candidate_id,
+            )
+        )
+    ).scalar_one() or 0
+    now = datetime.now(UTC).replace(tzinfo=None)
+    clone = RecordingPacket(
+        workspace_id=ws,
+        candidate_id=original.candidate_id,
+        version=int(maximum) + 1,
+        bullets=list(original.bullets or []),
+        script_phrases=list(original.script_phrases or []),
+        facebook_post=original.facebook_post,
+        linkedin_post=original.linkedin_post,
+        interviewer_prompt=original.interviewer_prompt,
+        hook_options=options,
+        selected_hook_id=original.selected_hook_id,
+        beats=list(original.beats or []),
+        citations_private=list(original.citations_private or []),
+        prompt_version=original.prompt_version,
+        news_block=original.news_block,
+        format=original.format,
+        job_id=original.job_id,
+        created_at=now,
+        updated_at=now,
+    )
+    # The words being recorded did not change; the verdict is still its own.
+    await take_own_verdict(session, ws, clone)
+    session.add(clone)
+    original.status = "superseded"
+    await session.flush()
+    return clone, hook_id
 
 
 # ---------------------------------------------------------------------------

@@ -434,7 +434,10 @@ def test_the_weeks_final_ranking_is_his_not_ziv_coaching():
         assert banned not in lanes_text
     assert "mentalism" in lanes_text and "explains how an effect is done" in lanes_text
     src = inspect.getsource(selector._global_rank)
-    assert "rank_system_for(lane_profile.profile_for(ws))" in src and "RANK_LANES_PROMPT_VERSION" in src
+    assert selector.rank_system_for(lane_profile.PROFILES["performer"], owner=True) == lanes_text
+    assert "AI builders" in selector.rank_system_for(None, owner=True)
+    assert "rank_system_for(lane_profile.profile_for(ws), owner=news_rules.owner_policy(ws))" in src
+    assert "RANK_LANES_PROMPT_VERSION" in src
 
 
 def test_the_orchestrator_hands_its_workspace_to_each_agent():

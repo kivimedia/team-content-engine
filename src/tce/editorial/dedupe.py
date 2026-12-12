@@ -105,6 +105,35 @@ def _field(row: Any, name: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _distinct_build_demo(candidate: Any, existing: Any) -> bool:
+    """A verified central build may share a headline without demonstrating the same job."""
+    if not isinstance(candidate, dict):
+        return False
+    gates = candidate.get("gates") or {}
+    if gates.get("_primary_source_kind") != "github_commit_group" or not gates.get("_solution_central"):
+        return False
+    prior = existing if isinstance(existing, dict) else {
+        key: getattr(existing, key, None) for key in ("title", "lesson", "moment_ids", "public_angle")
+    }
+    if set(candidate.get("moment_ids") or []) & set(prior.get("moment_ids") or []):
+        return False
+    if tokens(candidate.get("title")) == tokens(prior.get("title")):
+        return False
+    old_angle = tokens(prior.get("public_angle"))
+    new_angle = tokens(candidate.get("public_angle"))
+    if not old_angle or not new_angle:
+        return False
+    # Only words in both the proposed demonstration and its cited build can distinguish
+    # it. A different repository, date or benefit on its own supplies no such detail.
+    cited_words = frozenset().union(*(
+        tokens(c.get("excerpt_private")) for c in candidate.get("citations_private") or []
+        if c.get("source_kind") == "github_commit_group"
+    ))
+    demonstration = (new_angle & cited_words) - tokens(candidate.get("title"))
+    previous = old_angle | tokens(prior.get("lesson")) | tokens(prior.get("title"))
+    return len(demonstration - previous) >= 3 and len(demonstration & previous) * 2 < len(demonstration)
+
+
 def find_duplicate(candidate: Any, existing: list[Any]) -> tuple[Any, Similarity] | None:
     """The idea on the list that this candidate repeats, and how close it is.
 
@@ -115,7 +144,7 @@ def find_duplicate(candidate: Any, existing: list[Any]) -> tuple[Any, Similarity
     best: tuple[Any, Similarity] | None = None
     for row in existing:
         score = compare(title, lesson, _field(row, "title"), _field(row, "lesson"))
-        if not score.repeat:
+        if not score.repeat or _distinct_build_demo(candidate, row):
             continue
         if best is None or score.title > best[1].title:
             best = (row, score)

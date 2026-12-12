@@ -274,14 +274,21 @@ def client_posting_detail(language: str) -> str:
 
 
 def is_client_workspace(ws: Any, persona: Any = None) -> bool:
-    """A client workspace: not an owner workspace, and with a persona, idea lanes or its
-    own language (config, so it holds even when its profile cannot be read). TCE never
-    posts for one: the schedule-* skills post to the owner's accounts."""
+    """A client workspace: not an owner workspace, and with its own client login, a
+    persona, idea lanes or its own language (config, so it holds even when its profile
+    cannot be read). TCE never posts for one: the schedule-* skills post to the owner's
+    accounts."""
+    from tce.api.private_access import scoped_editor_keys
     from tce.db.workspace_filter import owner_workspace_ids, workspace_language
     from tce.editorial.lane_profile import profile_for
 
     if ws is None or ws in owner_workspace_ids():
         return False
+    # 9-Dec (T-28067): a workspace with its own client login is a client's from the day
+    # the login exists, before its profile is written. The Integral Approach had a login
+    # and no profile, so its Library offered posting through the owner's own accounts.
+    if any(str(login_ws) == str(ws) for _key, login_ws in scoped_editor_keys()):
+        return True
     return persona is not None or profile_for(ws) is not None or workspace_language(ws) != "en"
 
 
@@ -293,13 +300,13 @@ def copy_system(persona: Any = None) -> str:
     """COPY_SYSTEM for an owner workspace; his own rules for a client workspace."""
     if persona is None:
         return COPY_SYSTEM
-    he = getattr(persona, "language", "en") == "he"
-    lang = (
-        "Write in natural spoken Israeli Hebrew, the way he talks to a friend - never "
-        "translated, never formal. Hashtags may be Hebrew or English. "
-        if he
-        else ""
-    )
+    language = getattr(persona, "language", "en")
+    lang = {
+        "he": "Write in natural spoken Israeli Hebrew, the way he talks to a friend - never "
+        "translated, never formal. Hashtags may be Hebrew or English. ",
+        "fr": "Write in natural spoken French, the way he talks to a friend - never "
+        "translated, never formal. Hashtags may be French or English. ",
+    }.get(language, "")
     return (
         f"You write the social posts for {persona.name}'s walk-and-talk videos. Write from what "
         "he SAYS in the video - never add examples, events, audiences, numbers or claims he did "
@@ -487,7 +494,9 @@ _PATTERNS = {
     "youtube": re.compile(r"video id=(\S+)"),
     "linkedin": re.compile(r"linkedin_post_id=(\S+)"),
 }
-_ROW = re.compile(r"(?:Row created: id=|db_id=|post_id=|Scheduled[^\n]*?id=)([0-9a-f-]{8,})")
+# 3-Dec (T-27266): the YouTube skill names its row on "Queued: id=" before the upload;
+# without it a scheduled Short kept no row id, and its outcome could not be asked.
+_ROW = re.compile(r"(?:Row created: id=|Queued: id=|db_id=|post_id=|Scheduled[^\n]*?id=)([0-9a-f-]{8,})")
 
 
 def read_result(platform: str, stdout: str) -> dict[str, Any]:
@@ -508,11 +517,14 @@ def read_result(platform: str, stdout: str) -> dict[str, Any]:
     return {"post_id": post_id, "url": url, "row_id": row.group(1) if row else None}
 
 
-def social_encode_args(src: Path, out: Path) -> list[str]:
+def social_encode_args(src: Path, out: Path, speed: Any = None) -> list[str]:
     """One upload-sized copy for every platform: Instagram Reels refuse files over
-    100 MB, and the edit of a 3-minute walk is ~190 MB (ig-skill-video-flow recipe)."""
+    100 MB, and the edit of a 3-minute walk is ~190 MB (ig-skill-video-flow recipe).
+    `speed` (T-27469): the render's speed, so what is posted plays at it (1.25x by default)."""
+    from tce.production.media import speed_args
+
     return [
-        "-y", "-i", str(src),
+        "-y", "-i", str(src), *speed_args(speed),
         "-c:v", "libx264", "-preset", "medium", "-b:v", "2800k", "-maxrate", "3500k",
         "-bufsize", "5000k", "-profile:v", "high", "-level", "4.0", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-map", "0:v:0", "-map", "0:a:0",

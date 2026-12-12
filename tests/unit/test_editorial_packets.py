@@ -415,6 +415,23 @@ async def test_choose_hook_creates_immutable_packet_version(editorial_sessionmak
     assert rows[1].script_phrases[0] == "The best course outline does not begin with lessons."
 
 
+async def test_choose_hook_remembers_the_opening_he_picked_himself(editorial_sessionmaker, fake_llm):
+    """T-27290: an opening he picked by hand is recommended on his next Record press."""
+    ws = uuid.uuid4()
+    async with editorial_sessionmaker() as s:
+        candidate = await make_candidate(s, ws)
+    built = await packets.build_packet(editorial_sessionmaker, ws, candidate.id)
+    original_id = uuid.UUID(built.packet["id"])
+    assert not any(o.get("chosen_by") for o in built.packet["hook_options"])
+    clone = await choose(editorial_sessionmaker, ws, original_id, "hook-2")
+    marked = {o["id"]: o.get("chosen_by") for o in clone.hook_options}
+    assert [k for k, v in marked.items() if v] == ["hook-2"] and marked["hook-2"] == "owner"
+    # Picking again moves the mark; only one opening is ever his pick.
+    again = await choose(editorial_sessionmaker, ws, clone.id, "hook-1")
+    marked = {o["id"]: o.get("chosen_by") for o in again.hook_options}
+    assert [k for k, v in marked.items() if v] == ["hook-1"]
+
+
 # ------------------------------------------------------------ a new version's own verdict
 #
 # Ziv, 28-Sep-2026, asked to fix "Switching a script's opening line keeps the old

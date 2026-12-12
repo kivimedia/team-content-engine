@@ -35,7 +35,7 @@
            just a microphone on the top." The microphone is the one button: it starts the call and the editor
            speaks first. 27-Nov (release 2): typing is a keyboard inside the call, and on the chapters page
            one line in Everything else; Film this session sits there too, and up here only on a chapter. -->
-      <button id="bookMic" class="book-mic" type="button" aria-pressed="false" aria-label="Talk to the editor" aria-controls="editorPanel"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11z"/></svg></button>
+      <button id="bookMic" class="book-mic" type="button" aria-pressed="false" aria-label="Talk to the editor" aria-controls="editorPanel"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11z"/></svg><span id="micLabel">Talk</span></button>
     </div>
     <!-- 18-Nov-2026 (T-22863): while the chat is hidden and the editor call is still on, this
          line stays in the top bar, like a Zoom call with its chat closed. It is a row of the bar,
@@ -101,16 +101,36 @@
       <!-- 27-Nov-2026 (T-25211 release 2), Ziv: "Something about the UI is very overwhelming and it
            needs to be simple: I go in, I start a conversation". The first screen is the chapter that
            is next, one line about the microphone, and one fold; everything else is inside it. -->
+      <aside id="lastChapter" hidden aria-labelledby="lastTitle">
+        <span id="lastNumber"></span>
+        <h2 id="lastTitle"></h2>
+        <p id="lastRecap"></p>
+      </aside>
       <section id="reviewFocus" class="review-focus" aria-labelledby="reviewTitle" hidden>
         <p id="reviewContext" class="part"></p>
         <h1 id="reviewTitle"></h1>
+        <div id="sessionOutline" hidden>
+          <p id="focusIdea"></p>
+          <h2 id="outlineHeading">Chapter outline</h2>
+          <ol id="focusBeats" class="plan-covers"></ol>
+          <section id="discussion" aria-labelledby="discussionTitle">
+            <h2 id="discussionTitle">Where we left off</h2>
+            <p id="focusQuestion"></p>
+            <div id="keyboardSlot"></div>
+          </section>
+        </div>
         <p id="micHint" class="mic-hint">Tap the microphone at the top to talk it through with the editor. It catches you up first.</p>
-        <a id="reviewNext" class="review-link" hidden></a>
+        <div class="reading-links">
+          <a id="reviewNext" class="review-link" hidden></a>
+          <button id="reviseChapter" type="button" class="btn quiet" hidden>Ask for a new draft</button>
+        </div>
+        <p id="versionProgress" role="status" hidden></p>
       </section>
+      <a id="writingNext" hidden></a>
       <details id="everythingElse" class="book-disclosure everything-else">
-      <summary id="everythingSummary">Everything else</summary>
+      <summary id="everythingSummary">Chapters and tools</summary>
       <div class="everything-tools">
-        <button id="listTalk" class="type-toggle" type="button" aria-controls="editorPanel" aria-expanded="false"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path fill="currentColor" d="M20 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zM11 8h2v2h-2zm0 3h2v2h-2zM8 8h2v2H8zm0 3h2v2H8zm-1 2H5v-2h2zm0-3H5V8h2zm9 7H8v-2h8zm0-4h-2v-2h2zm0-3h-2V8h2zm3 3h-2v-2h2zm0-3h-2V8h2z"/></svg>Type to the editor, no call</button>
+        <button id="listTalk" class="type-toggle" type="button" aria-controls="editorPanel" aria-expanded="false"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path fill="currentColor" d="M20 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zM11 8h2v2h-2zm0 3h2v2h-2zM8 8h2v2H8zm0 3h2v2H8zm-1 2H5v-2h2zm0-3H5V8h2zm9 7H8v-2h8zm0-4h-2v-2h2zm0-3h-2V8h2zm3 3h-2v-2h2zm0-3h-2V8h2z"/></svg>Type to the editor</button>
         <button id="filmButton" class="film-button" type="button" aria-pressed="false" hidden>Film this session</button>
       </div>
       <!-- 18-Nov-2026 (T-22864): the book editor as an agent, like KM BOT. -->
@@ -135,6 +155,7 @@
     </section>
 
     <section id="chapterView" hidden aria-label="Chapter">
+      <div id="chapterRecap"></div>
       <div class="chapter-head">
         <p id="chapterPart" class="part"></p>
         <h1 id="chapterTitle"></h1>
@@ -149,18 +170,19 @@
         <p id="planLead" class="plan-lead"></p>
         <h2 class="plan-h">The big idea</h2>
         <p id="planIdea" class="plan-idea"></p>
-        <h2 class="plan-h">What it covers, in order</h2>
+        <h2 class="plan-h">Chapter outline</h2>
         <ol id="planCovers" class="plan-covers"></ol>
         <div id="planQuestionBox" class="plan-question" hidden>
-          <h2 class="plan-h">One question for you</h2>
+          <h2 class="plan-h">Talk it through</h2>
           <p id="planQuestion"></p>
         </div>
+        <div id="planKeyboard"></div>
         <div class="plan-actions">
-          <button id="layoutApprove" class="btn approve" type="button">The layout is right</button>
+          <button id="layoutApprove" class="btn approve" type="button">Approve outline</button>
           <p id="layoutApprovedLine" class="plan-approved" hidden></p>
           <button id="writeButton" class="btn primary" type="button" hidden>Write this chapter</button>
           <p id="writeAskedLine" class="plan-asked" hidden></p>
-          <button id="layoutReopen" class="btn quiet" type="button" hidden>Change the layout</button>
+          <button id="layoutReopen" class="btn quiet" type="button" hidden>Change outline</button>
           <!-- 23-Nov-2026 (wait-less B9): one tap to the next chapter that waits on him. -->
           <button id="planNextReview" class="btn primary next-review" type="button" hidden>Next to review<small></small></button>
         </div>
@@ -168,9 +190,12 @@
           <summary>Your own outline lines</summary>
           <div id="planOutlineText" class="layout-text"></div>
         </details>
-        <div id="planNotes" class="plan-notes" hidden></div>
+        <details id="noteHistory" class="plan-outline" hidden>
+          <summary>Notes and history</summary>
+          <div id="planNotes" class="plan-notes"></div>
+        </details>
         <form id="planNoteForm" class="plan-note-form">
-          <label for="planNoteText">A note on this layout</label>
+          <label for="planNoteText">A note on this outline</label>
           <textarea id="planNoteText" rows="2" placeholder="What to change, add or drop"></textarea>
           <button class="btn quiet" type="submit">Save note</button>
         </form>
