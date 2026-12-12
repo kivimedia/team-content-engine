@@ -698,9 +698,38 @@ class BookStore:
             return state["episodes"]
 
 
+_EDITOR_RUNS = Path("/opt/kmbot-activity/book-editor/live")
+
+
+def _writing_versions(record: EditorRecord) -> set[tuple[int, int]]:
+    """KM Bot's live per-run markers, narrowed to writes of this book's version files."""
+    result: set[tuple[int, int]] = set()
+    now = time.time()
+    try:
+        runs = list(_EDITOR_RUNS.iterdir())
+    except OSError:
+        return result
+    for run in runs:
+        try:
+            stat = run.stat()
+            if not 0 <= now - stat.st_mtime < 30 or not 0 < stat.st_size < 8192 or run.is_symlink() or not run.is_file():
+                continue
+            row = json.loads(run.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(row, dict) or row.get("agent") != "book-editor" or row.get("tool") not in ("Write", "Edit"):
+            continue
+        path = Path(str(row.get("detail") or ""))
+        match = _VERSION_FILE.fullmatch(path.name)
+        if match and path.parent in (record.dir, Path(record.dir.name), Path(".")):
+            result.add((int(match[1]), int(match[2])))
+    return result
+
+
 def summary(store: BookStore) -> list[dict[str, Any]]:
     """The chapter list as the page draws it."""
     state = store.state()
+    writing = _writing_versions(store.record) if store.record is not None else set()
     out = []
     for c in store.chapters():
         if store.record is not None:
@@ -718,6 +747,8 @@ def summary(store: BookStore) -> list[dict[str, Any]]:
             "big_idea": (c.get("layout") or {}).get("big_idea", ""),
             "layout_status": c.get("layout_status", ""),
             "write_requested_at": c.get("write_requested_at"),
+            "writing": (c.get("phase") in ("approved_unwritten", "ready")
+                        and any(n == c["n"] and version > c.get("version", 0) for n, version in writing)),
             "n": c["n"], "title": c["title"], "part": c.get("part", ""),
             "paragraphs": len(c["paragraphs"]) if readable else 0, "words": words,
             "minutes": max(1, round(words / 150)) if words else 0,
