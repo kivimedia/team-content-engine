@@ -27,7 +27,6 @@ import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlsplit
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,7 +49,7 @@ from tce.editorial.lineup import (
     taken_candidate_ids,
 )
 from tce.models.editorial import RecordingPacket, TopicCandidate
-from tce.models.editorial_workspace import TOPIC_DECISIONS, IdeaResearch, TopicDecision, TopicDecisionChange, WeeklyLineupItem
+from tce.models.editorial_workspace import TOPIC_DECISIONS, TopicDecision, WeeklyLineupItem
 
 # Filter keys the inbox offers, in the order the chips are shown.
 #
@@ -92,7 +91,7 @@ OWNER_FILTER_LABELS = {
     **FILTER_LABELS,
     "copy": "Copywriting ideas",
     "all": "All ideas",
-    "improve": "AI research",
+    "improve": "AI work",
     "discuss": "Needs my thinking",
     "away": "Bad",
     "calls": "From my calls",
@@ -409,88 +408,17 @@ def _row_to_json(
     }
 
 
-def _web_link(value: Any) -> str:
-    if not isinstance(value, str) or "\\" in value or any(c.isspace() for c in value):
-        return ""
-    try:
-        url = urlsplit(value)
-        if url.scheme in ("http", "https") and url.hostname and url.username is None:
-            return value
-    except ValueError:
-        pass
-    return ""
-
-
-def _review_result(job: IdeaResearch | None, requested: datetime | None) -> dict[str, Any]:
-    """Only display evidence belonging to this request, including a reused running pass."""
-    from tce.editorial.voice_agent import RESEARCH_STALE_AFTER
-
-    if not job or (job.finished_at and requested and job.finished_at < requested):
-        return {"status": "missing"}
-    if job.state == "running" and job.created_at:
-        age = datetime.now(UTC).replace(tzinfo=None) - job.created_at
-        if age < RESEARCH_STALE_AFTER:
-            return {"status": "running"}
-    if job.state != "done":
-        return {"status": "failed"}
-    evidence = [
-        {"title": e.get("title") or "", "excerpt": e.get("excerpt") or e.get("lesson") or ""}
-        for e in job.evidence or [] if isinstance(e, dict) and (e.get("title") or e.get("excerpt") or e.get("lesson"))
-    ]
-    web = [
-        {"title": w.get("title") or link, "url": link, "description": w.get("description") or ""}
-        for w in job.web or [] if isinstance(w, dict) and (link := _web_link(w.get("url")))
-    ]
-    return {
-        "status": "ready" if web or evidence else "empty",
-        "web_available": job.web_status == "searched",
-        "web": web,
-        "evidence": evidence,
-    }
-
-
-async def _review_queue(
-    db: AsyncSession, ws: uuid.UUID, decisions: dict[uuid.UUID, TopicDecision], page: list[dict[str, Any]]
-) -> dict[str, int]:
-    """Count all eligible requests across filters, return sources only on visible rows."""
-    counts = {"ready": 0, "running": 0, "attention": 0}
-    waiting = {cid: d for cid, d in decisions.items() if d.decision == "improve"}
-    if not waiting:
-        return counts
-    visible = {r["candidate_id"]: r for r in page if r["decision"] == "improve"}
-    job = IdeaResearch
-    latest = (
-        select(job.id, func.row_number().over(
-            partition_by=job.candidate_id, order_by=(job.created_at.desc(), job.id.desc())
-        ).label("position"))
-        .where(job.workspace_id == ws, job.candidate_id.in_(waiting))
-        .subquery()
-    )
-    # A second click or note updates TopicDecision.decided_at without requesting
-    # a fresh pass. Use the last actual transition, ignoring undone changes.
-    change = TopicDecisionChange
-    started = (
-        select(change.candidate_id, func.max(change.decided_at).label("requested"))
-        .where(change.workspace_id == ws, change.candidate_id.in_(waiting),
-               change.after == "improve", change.before.is_distinct_from("improve"), change.undone_at.is_(None))
-        .group_by(change.candidate_id)
-        .subquery()
-    )
-    result = await db.execute(
-        select(job, started.c.requested)
-        .join(latest, latest.c.id == job.id)
-        .outerjoin(started, started.c.candidate_id == job.candidate_id)
-        .where(latest.c.position == 1)
-    )
-    jobs = {r.candidate_id: (r, requested) for r, requested in result}
-    for cid, decision in waiting.items():
-        task, requested = jobs.get(cid, (None, None))
-        review = _review_result(task, requested or decision.decided_at)
-        status = review["status"]
-        counts[status if status in counts else "attention"] += 1
-        if str(cid) in visible:
-            visible[str(cid)]["research"] = review
-    return counts
+def _pitch_status(candidate: TopicCandidate, decision: TopicDecision | None) -> dict[str, Any]:
+    """Expose only the status or the previous public pitch, never research or prompts."""
+    gates = candidate.gates or {}
+    if decision and decision.decision == "improve":
+        state = (gates.get("_pitch_request") or {}).get("state")
+        status = {"research": "running", "writing": "writing", "failed": "failed"}.get(state, "missing")
+        return {"research": {"status": status}}
+    history = gates.get("_pitch_revisions") or []
+    if history and decision and not decision.decision and decision.decided_by == "tce":
+        return {"pitch_revision": {k: history[-1][k] for k in ("title", "lesson", "updated_at")}}
+    return {}
 
 
 async def list_topics(
@@ -540,6 +468,7 @@ async def list_topics(
     taken = await taken_candidate_ids(db, ws, ids)
 
     rows: list[dict[str, Any]] = []
+    research_counts = {"running": 0, "ready": 0, "attention": 0}
     withheld = 0
     for candidate in candidates:
         decision = decisions.get(candidate.id)
@@ -568,10 +497,20 @@ async def list_topics(
         ):
             withheld += 1
             continue
+        progress = _pitch_status(candidate, decision) if owner else {}
+        if "research" in progress:
+            running = progress["research"]["status"] in ("running", "writing")
+            research_counts["running" if running else "attention"] += 1
+        elif "pitch_revision" in progress and not taken_undecided and _matches("best", candidate, decision):
+            research_counts["ready"] += 1
         if not _matches(filter_key, candidate, decision):
             continue
-        rows.append(_row_to_json(candidate, brief, decision, counts.get(candidate.id, 0)))
+        row = _row_to_json(candidate, brief, decision, counts.get(candidate.id, 0))
+        row.update(progress)
+        rows.append(row)
 
+    if owner and filter_key == "best":
+        rows.sort(key=lambda r: r.get("pitch_revision", {}).get("updated_at", ""), reverse=True)
     total = len(rows)
     page = rows[offset : offset + limit]
     if owner and page:
@@ -595,7 +534,7 @@ async def list_topics(
     return {
         "filter": filter_key,
         "filter_label": tab_labels[filter_key],
-        **({"research_counts": await _review_queue(db, ws, decisions, page)} if owner else {}),
+        **({"research_counts": research_counts} if owner else {}),
         "filters": [{"key": k, "label": tab_labels[k]} for k in tab_keys],
         "topics": page,
         "total": total,

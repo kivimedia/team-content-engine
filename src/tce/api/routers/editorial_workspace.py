@@ -277,8 +277,8 @@ async def decide_topic(
     """The first decisions. Only `improve` asks the engine for anything.
 
     `improve` (Needs AI work, T-22744) files the idea out of every waiting list
-    and starts a fresh research pass on it in the background, the same pass the
-    voice call's research tool starts. Asking again while one runs reuses it.
+    and requests research. For the owner, a saved request then follows the
+    subscription writer through to a revised pitch in Needs review.
 
     `this_week` also puts the topic in the week, because choosing it and listing
     it are the same act from his side, and every other decision takes it off the
@@ -379,9 +379,20 @@ async def decide_topic(
                 status=status,
             )
             research_id = None
-            if after == "improve" and before != "improve":
-                research, created = await voice_agent.start_research(db, ws, cid, by=body.by)
-                research_id = research.id
+            pitch_requested = False
+            if after == "improve":
+                from tce.editorial import news_rules, pitch_work
+
+                owner = news_rules.owner_policy(ws)
+                pending = pitch_work.request_for(candidate) if owner else {}
+                retry = owner and (pending.get("state") not in ("research", "writing")
+                                   or pending.get("note") != decision.note)
+                if before != "improve" or retry:
+                    research, created = await voice_agent.start_research(db, ws, cid, by=body.by)
+                    research_id = research.id
+                    if owner:
+                        pitch_work.start(candidate, decision, research)
+                        pitch_requested = True
             await db.commit()
         except (*ServiceError, voice_agent.VoiceError) as error:
             raise _http(error) from error
@@ -392,6 +403,7 @@ async def decide_topic(
         "candidate_id": str(cid),
         # Needs AI work started (or found running) this research pass.
         "research_id": str(research_id) if research_id is not None else None,
+        "pitch_requested": pitch_requested,
         # This write's own id, what the voice call's undo takes back; None when
         # the write changed nothing.
         "change_id": str(change.id) if change is not None else None,

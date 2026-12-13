@@ -866,7 +866,7 @@ export function register(server, call, { reply, failure, shortId }) {
     'tce_decide',
     'Decide a topic. His four choices (18-Nov-2026): good = this_week (keep it, this week or as soon '
       + 'as we can), bad = away (ditch it), improve (needs more AI work: files it out of the week and '
-      + 'starts fresh research on it), discuss (needs his own thinking). later still works for a client. '
+      + 'checks sources and returns a rewritten pitch to Needs review for the owner), discuss (needs his own thinking). later still works for a client. '
       + `For away, prefer tce_put_away. Returns a change id; tce_undo takes it back. ${FIND_FIRST}`,
     {
       type: 'object',
@@ -887,6 +887,9 @@ export function register(server, call, { reply, failure, shortId }) {
       if (!result.ok) return spokenError(result, 'decide that topic');
       const d = result.data;
       const sameOnWeek = d.changed === false && !d.added_to_week && !d.removed_from_week;
+      if (sameOnWeek && d.pitch_requested) {
+        return reply("TCE will retry the rewrite and return it to Needs review.", d);
+      }
       if (sameOnWeek && !d.brought_back) {
         return reply(
           `"${t.title}" is already ${ALREADY[wanted] || wanted}. Nothing was changed, so there is nothing new to undo.`,
@@ -903,10 +906,11 @@ export function register(server, call, { reply, failure, shortId }) {
         this_week: `"${t.title}" is in this week's list${result.data.placed ? `, place ${result.data.placed.rank}` : ''}.`,
         discuss: `"${t.title}" is marked to think about.`,
         later: `"${t.title}" is saved for later.`,
-        improve: `"${t.title}" is marked as needing more AI work. Fresh research on it has started; I will say when it is ready.`,
+        improve: d.pitch_requested ? "TCE will rewrite the pitch and return it to Needs review."
+          : "Fresh research on this idea has started.",
         away: `"${t.title}" is put away. It can be brought back.`,
       }[wanted];
-      if (wanted === 'improve' && d.research_id) {
+      if (wanted === 'improve' && d.research_id && !d.pitch_requested) {
         track({ kind: 'research', title: t.title, candidate_id: t.candidate_id, research_id: d.research_id });
       }
       const back = d.brought_back ? ' It is back from the withdrawn ideas.' : '';

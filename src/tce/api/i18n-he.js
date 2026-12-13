@@ -474,18 +474,18 @@
     "From the news": "מהחדשות",
     "Copywriting ideas": "רעיונות לכתיבה שיווקית",
     "Needs review": "מחכה לבדיקה",
-    "AI research": "מחקר של AI",
-    "Choosing Needs AI work starts one search. TCE gathers sources and leaves the pitch for you to review.":
-      "בחירה ב״צריך עוד עבודת AI״ מפעילה חיפוש אחד. TCE אוסף מקורות ומשאיר את ההצעה לבדיקה שלך.",
-    "Research ready for your review": "המחקר מוכן לבדיקה שלך",
-    "Searching your sources and the web": "מחפש במקורות שלך וברשת",
-    "Research stopped": "המחקר נעצר",
-    "No research saved for this request": "לא נשמר מחקר לבקשה הזאת",
-    "Web search unavailable": "החיפוש ברשת לא זמין",
-    "No results found": "לא נמצאו תוצאות",
-    "Review sources": "לבדוק את המקורות",
-    "Your evidence": "המקורות שלך",
-    "Web results": "תוצאות מהרשת",
+    "AI work": "עבודת AI",
+    "TCE checks sources, rewrites the pitch and returns it to Needs review.":
+      "TCE בודק מקורות, משכתב את ההצעה ומחזיר אותה ל״מחכה לבדיקה״.",
+    "Improved by AI": "שופר בעזרת AI",
+    "Previous pitch": "ההצעה הקודמת",
+    "Checking sources": "בודק מקורות",
+    "Rewriting the pitch": "משכתב את ההצעה",
+    "Rewrite stopped": "השכתוב נעצר",
+    "No rewrite saved": "לא נשמר שכתוב",
+    "Retry rewrite": "לנסות לשכתב שוב",
+    "TCE will rewrite this pitch and return it to Needs review.":
+      "TCE ישכתב את ההצעה ויחזיר אותה ל״מחכה לבדיקה״.",
     "Best matches": "הכי מתאימים",
     "Calls": "שיחות",
     "Code": "קוד",
@@ -615,8 +615,6 @@
     "Bad: ditch it": "לא טוב: לוותר",
     "Bad": "לא טוב",
     "Good: in this week's list.": "טוב: ברשימה של השבוע.",
-    "Research requested. See AI research for results.":
-      "הבקשה למחקר נשלחה. התוצאות יופיעו תחת ״מחקר של AI״.",
     "Needs your thinking. It is under Needs my thinking.": "מחכה שתחשוב עליו. הוא תחת צריך שאחשוב עליו.",
     "Saved for later before the four choices. It waits under Needs my thinking.":
       "נשמר לאחר כך לפני ארבע הבחירות. הוא מחכה תחת צריך שאחשוב עליו.",
@@ -1019,7 +1017,7 @@
 
   // Topic filter names as the page writes them inside a count ("3 ideas best matches").
   var FILTER_NAMES = {
-    "needs review": "מחכה לבדיקה", "ai research": "מחקר של AI",
+    "needs review": "מחכה לבדיקה", "ai work": "עבודת AI",
     "best matches": "הכי מתאימים", "calls": "שיחות", "code": "קוד", "ai news": "חדשות AI",
     "about software": "על תוכנה",
     "evergreen": "תמיד רלוונטי", "later": "אחר כך", "put away": "בצד",
@@ -1088,7 +1086,7 @@
     [/^From your note: ([\s\S]*)$/, "מההערה שלך: $1"],
     [/^From the video: ([\s\S]*)$/, "מהסרטון: $1"],
     // Topic counts must precede the general source description below.
-    [/^(All ideas|Needs review|From my calls|From my builds|From the news|AI research|Needs my thinking|Bad|Copywriting ideas|About software) · (\d+)$/, function (_, label, n) {
+    [/^(All ideas|Needs review|From my calls|From my builds|From the news|AI work|Needs my thinking|Bad|Copywriting ideas|About software) · (\d+)$/, function (_, label, n) {
       return EXACT[label] + " · " + n;
     }],
     [/^From (.+), (.+) and (\d+) more$/, "מתוך $1, $2 ועוד $3"],
@@ -1186,10 +1184,10 @@
     [/^Week of (\S+)$/, "השבוע של $1"],
     [/^(\d+) recordings?$/, "$1 הקלטות"],
     [/^(\d+) videos? a week$/, "$1 סרטונים בשבוע"],
-    [/^(\d+) ready for you$/, function (_, n) { return n + (n === "1" ? " מוכן לבדיקה" : " מוכנים לבדיקה"); }],
+    [/^(\d+) improved$/, function (_, n) { return n + (n === "1" ? " שופר" : " שופרו"); }],
     [/^(\d+) in progress$/, "$1 בתהליך"],
     [/^(\d+) needs? attention$/, function (_, n) { return n + (n === "1" ? " דורש טיפול" : " דורשים טיפול"); }],
-    [/^(\d+) ideas? (best matches|needs review|ai research|calls|code|ai news|evergreen|about software|later|put away)$/i, function (_, n, f) {
+    [/^(\d+) ideas? (best matches|needs review|ai work|calls|code|ai news|evergreen|about software|later|put away)$/i, function (_, n, f) {
       return n + (n === "1" ? " רעיון · " : " רעיונות · ") + FILTER_NAMES[f.toLowerCase()];
     }],
     [/^(\d+) of (\d+) videos? planned\.(?: (\d+) other\.)?$/, function (_, a, b, o) {

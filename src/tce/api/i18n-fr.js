@@ -514,18 +514,18 @@
     "From the news": "De l'actualité",
     "Copywriting ideas": "Idées de rédaction publicitaire",
     "Needs review": "À examiner",
-    "AI research": "Recherche par l'IA",
-    "Choosing Needs AI work starts one search. TCE gathers sources and leaves the pitch for you to review.":
-      "Le choix « À retravailler par l'IA » lance une seule recherche. TCE rassemble les sources et vous laisse examiner la proposition.",
-    "Research ready for your review": "Recherche prête à examiner",
-    "Searching your sources and the web": "Recherche dans vos sources et sur le Web",
-    "Research stopped": "Recherche interrompue",
-    "No research saved for this request": "Aucune recherche enregistrée pour cette demande",
-    "Web search unavailable": "Recherche Web indisponible",
-    "No results found": "Aucun résultat",
-    "Review sources": "Examiner les sources",
-    "Your evidence": "Vos sources",
-    "Web results": "Résultats du Web",
+    "AI work": "Travail de l'IA",
+    "TCE checks sources, rewrites the pitch and returns it to Needs review.":
+      "TCE vérifie les sources, réécrit la proposition et la remet dans « À examiner ».",
+    "Improved by AI": "Améliorée par l'IA",
+    "Previous pitch": "Proposition précédente",
+    "Checking sources": "Vérification des sources",
+    "Rewriting the pitch": "Réécriture de la proposition",
+    "Rewrite stopped": "Réécriture interrompue",
+    "No rewrite saved": "Aucune réécriture enregistrée",
+    "Retry rewrite": "Relancer la réécriture",
+    "TCE will rewrite this pitch and return it to Needs review.":
+      "TCE réécrira cette proposition et la remettra dans « À examiner ».",
     "Best matches": "Les plus pertinents",
     "Calls": "Appels",
     "Code": "Code",
@@ -663,8 +663,6 @@
     "Bad: ditch it": "Mauvais : à jeter",
     "Bad": "Mauvais",
     "Good: in this week's list.": "Bien : dans la liste de la semaine.",
-    "Research requested. See AI research for results.":
-      "Recherche demandée. Consultez les résultats dans « Recherche par l'IA ».",
     "Needs your thinking. It is under Needs my thinking.": "À réfléchir. L'idée est sous À réfléchir.",
     "Saved for later before the four choices. It waits under Needs my thinking.":
       "Gardée pour plus tard avant les quatre choix. Elle attend sous À réfléchir.",
@@ -1257,7 +1255,7 @@
 
   // Topic filter names as the page writes them inside a count ("3 ideas best matches").
   var FILTER_NAMES = {
-    "needs review": "à examiner", "ai research": "recherche par l'IA",
+    "needs review": "à examiner", "ai work": "travail de l'IA",
     "best matches": "les plus pertinentes", "calls": "appels", "code": "code", "ai news": "actus IA",
     "about software": "sur les logiciels",
     "evergreen": "intemporelles", "later": "plus tard", "put away": "mises de côté",
@@ -1334,7 +1332,7 @@
     [/^From your note: ([\s\S]*)$/, "D'après votre note : $1"],
     [/^From the video: ([\s\S]*)$/, "D'après la vidéo : $1"],
     // Topic counts must precede the general source description below.
-    [/^(All ideas|Needs review|From my calls|From my builds|From the news|AI research|Needs my thinking|Bad|Copywriting ideas|About software) · (\d+)$/, function (_, label, n) {
+    [/^(All ideas|Needs review|From my calls|From my builds|From the news|AI work|Needs my thinking|Bad|Copywriting ideas|About software) · (\d+)$/, function (_, label, n) {
       return EXACT[label] + " · " + n;
     }],
     [/^From (.+), (.+) and (\d+) more$/, "D'après $1, $2 et $3 autres"],
@@ -1453,10 +1451,10 @@
     [/^Week of (\S+)$/, "Semaine du $1"],
     [/^(\d+) recordings?$/, function (_, n) { return n + plural(n, " enregistrement", " enregistrements"); }],
     [/^(\d+) videos? a week$/, function (_, n) { return n + plural(n, " vidéo", " vidéos") + " par semaine"; }],
-    [/^(\d+) ready for you$/, function (_, n) { return n + plural(n, " prête à examiner", " prêtes à examiner"); }],
+    [/^(\d+) improved$/, function (_, n) { return n + plural(n, " améliorée", " améliorées"); }],
     [/^(\d+) in progress$/, "$1 en cours"],
     [/^(\d+) needs? attention$/, "$1 à vérifier"],
-    [/^(\d+) ideas? (best matches|needs review|ai research|calls|code|ai news|evergreen|about software|later|put away)$/i, function (_, n, f) {
+    [/^(\d+) ideas? (best matches|needs review|ai work|calls|code|ai news|evergreen|about software|later|put away)$/i, function (_, n, f) {
       return n + plural(n, " idée", " idées") + " · " + nb(FILTER_NAMES[f.toLowerCase()]);
     }],
     [/^(\d+) of (\d+) videos? planned\.(?: (\d+) other\.)?$/, function (_, a, b, o) {

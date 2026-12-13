@@ -10,13 +10,12 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from sqlalchemy import select
 
-from tce.editorial import inbox, voice_agent
+from tce.editorial import voice_agent
 from tce.models.editorial_workspace import IdeaResearch
 from tce.settings import settings
 
@@ -93,30 +92,17 @@ async def test_needs_ai_work_files_the_idea_and_starts_research(
         job.web = [{"title": "A useful article", "url": "https://example.org/first"},
                    {"title": "Unsafe", "url": "javascript:alert(1)"}]
         await s.commit()
+    # Research alone is not a result. The recovery pass enqueues the missing writer.
+    from tce.editorial import pitch_work
+
+    await pitch_work.recover(editorial_sessionmaker, owner_ws)
     for key in ("improve", "all", "best"):
         screen = (await client.get(f"/api/v1/editorial/topics?filter={key}", headers=headers(owner_ws))).json()
-        assert screen["research_counts"] == {"running": 0, "ready": 1, "attention": 0}
+        assert screen["research_counts"] == {"running": 1, "ready": 0, "attention": 0}
         if key == "improve":
-            research = screen["topics"][0]["research"]
-            assert research["status"] == "ready"
-            assert research["web"][0]["title"] == "A useful article"
-            assert research["evidence"][0]["excerpt"] == "A demo"
-            assert "javascript:" not in str(research)
-            assert "private diagnostic" not in str(research)
+            assert screen["topics"][0]["research"] == {"status": "writing"}
+            assert "private diagnostic" not in str(screen)
     assert len(no_research_run) == 1
-
-
-def test_research_states_do_not_recycle_an_old_result():
-    now = datetime.now(UTC).replace(tzinfo=None)
-    job = IdeaResearch(state="done", web=[{"url": "https://example.com"}], evidence=[], finished_at=now)
-    assert inbox._review_result(job, now + timedelta(seconds=1))["status"] == "missing"
-    job.web = []
-    assert inbox._review_result(job, now)["status"] == "empty"
-    job.state = "failed"
-    assert inbox._review_result(job, now)["status"] == "failed"
-    job.state, job.finished_at, job.created_at = "running", None, now - timedelta(minutes=6)
-    assert inbox._review_result(job, now)["status"] == "failed"
-    assert inbox._review_result(None, now)["status"] == "missing"
 
 
 async def test_needs_my_thinking_has_its_own_tab_and_holds_an_old_later(
@@ -144,7 +130,7 @@ async def test_the_owner_tabs_are_the_four_choices_and_later_is_not_offered(
 ):
     body = (await client.get("/api/v1/editorial/topics?filter=best", headers=headers(owner_ws))).json()
     labels = {f["key"]: f["label"] for f in body["filters"]}
-    assert labels["improve"] == "AI research"
+    assert labels["improve"] == "AI work"
     assert labels["best"] == "Needs review"
     assert "evergreen" not in labels
     old = await client.get("/api/v1/editorial/topics?filter=evergreen", headers=headers(owner_ws))

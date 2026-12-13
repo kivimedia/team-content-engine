@@ -1219,6 +1219,13 @@ async def tick_weekly_schedule(
             "failed": [],
             "error": f"{type(exc).__name__}: {exc}"[:300],
         }
+    # Retry the handoff if a restart interrupted research or saving a finished pitch.
+    from tce.editorial import pitch_work
+
+    try:
+        await pitch_work.recover(sm, ws)
+    except Exception:
+        logger.exception("content_runs.pitch_recovery_failed", workspace_id=str(ws))
     if queued_ids:
         status = "queued"
     elif redriven or packets["redriven"]:

@@ -1881,10 +1881,12 @@ async def undo_decision(
     now = row.decision if row is not None else None
     taken = await _has_take(db, ws, candidate.id)
     if later or now != entry.after:
-        his = [c for c in later if c.decided_by != "voice"]
+        his = [c for c in later if c.decided_by not in ("voice", "tce")]
         newest = later[-1] if later else None
         words = _decision_words(now, taken=taken)
-        if his:
+        if newest is not None and newest.decided_by == "tce":
+            message = f'TCE returned a revised pitch for "{title}" to Needs review. The revision is still there.'
+        elif his:
             message = (
                 f'"{title}" was changed after that by Ziv himself (it is now '
                 f"{words}), so taking the call's decision back would undo "
@@ -2177,7 +2179,7 @@ async def activity(db: AsyncSession, ws: uuid.UUID, *, hours: int = 24) -> dict[
             "discuss": f'Marked "{title}" to think about.',
             "later": f'Saved "{title}" for later.',
             "away": f'Put "{title}" away.',
-            "improve": f'Marked "{title}" as needing more AI work and started fresh research on it.',
+            "improve": f'Marked "{title}" for a pitch rewrite.',
             None: f'Put "{title}" back with the ideas waiting for a decision.',
         }.get(d.after, f'Decided "{title}": {d.after}.')
         if d.after is None and d.candidate_id in taken:
@@ -2503,6 +2505,10 @@ async def run_research(sm: Any, ws: uuid.UUID, research_id: uuid.UUID) -> None:
                     await db.commit()
         except Exception:
             logger.exception("voice.research_not_closed", research_id=str(research_id))
+
+    from tce.editorial import pitch_work
+
+    await pitch_work.research_finished(sm, ws, research_id)
 
 
 async def _run_research(sm: Any, ws: uuid.UUID, research_id: uuid.UUID) -> None:

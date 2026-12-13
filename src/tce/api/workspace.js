@@ -725,13 +725,13 @@
 
   // ----------------------------------------------------------------- Topics
 
-  async function topicPages() {
+  async function topicPages(filter, limit) {
     var loaded = 0;
     var first = null;
     var rows = [];
-    while (loaded < state.topicLimit) {
-      var size = Math.min(200, state.topicLimit - loaded);
-      var page = await api("/editorial/topics?filter=" + encodeURIComponent(state.topicFilter)
+    while (loaded < limit) {
+      var size = Math.min(200, limit - loaded);
+      var page = await api("/editorial/topics?filter=" + encodeURIComponent(filter)
         + "&limit=" + size + "&offset=" + loaded);
       if (!first) first = page;
       rows = rows.concat(page.topics || []);
@@ -743,39 +743,65 @@
     return first;
   }
 
+  var topicRead = 0;
+  var researchTimer;
+
+  function readingPitch() {
+    return document.hidden || document.activeElement.matches("input, textarea, select, [contenteditable=true]") ||
+      document.querySelector("dialog[open], [role=dialog]:not([hidden])");
+  }
+
   async function readTopics() {
+    var read = ++topicRead;
+    var filter = state.topicFilter;
     var results = await Promise.all([
-      topicPages(),
+      topicPages(filter, state.topicLimit),
       // His own ideas the checks turned down. A failure here never costs him the list.
-      state.topicFilter === "best"
+      filter === "best"
         ? api("/editorial/turned-down").catch(function () { return { ideas: [] }; })
         : Promise.resolve({ ideas: [] })
     ]);
+    if (read !== topicRead || pageKey() !== "topics") return false;
+    var counts = results[0].research_counts;
+    var previous = state.topics;
+    // Follow the last finished pitch only from its progress view. Never pull the
+    // creator out of a different list, or hide a failed request that needs a retry.
+    if (filter === "improve" && previous && previous.filter === filter && previous.research_counts &&
+        previous.research_counts.running && counts && counts.ready && !counts.running && !counts.attention) {
+      if (readingPitch() || document.querySelector("#view details[open]")) {
+        scheduleResearchRead(previous);
+        return false;
+      }
+      state.topicFilter = "best";
+      state.topicLimit = 30;
+      var url = new URL(window.location.href);
+      if (url.searchParams.get("filter") === "improve") {
+        url.searchParams.delete("filter");
+        window.history.replaceState(window.history.state, "", url);
+      }
+      return readTopics();
+    }
     state.topics = results[0];
     state.turnedDown = results[1].ideas || [];
     scheduleResearchRead(state.topics);
+    return true;
   }
 
-  // Refresh only while the server sees unfinished research. A result updates the
-  // count on the default view too. Never start work or interrupt an edit here.
-  var researchTimer;
+  // Only unfinished jobs need polling. A transient read failure must not stall the queue.
   function scheduleResearchRead(data) {
     clearTimeout(researchTimer);
     if (!data.research_counts || !data.research_counts.running) return;
-    researchTimer = setTimeout(function () {
+    researchTimer = setTimeout(async function () {
       if (pageKey() !== "topics" || state.topics !== data) return;
-      if (document.hidden || presses.length || rereading.running) {
-        scheduleResearchRead(data);
-        return;
-      }
-      quietReread();
+      if (!readingPitch() && !presses.length && !rereading.running) await quietReread();
+      if (state.topics === data && pageKey() === "topics") scheduleResearchRead(data);
     }, 2500);
   }
 
   async function renderTopics() {
     var view = $("view");
     view.innerHTML = '<div class="page">' + working("Reading the ideas waiting for you") + "</div>";
-    await readTopics();
+    if (!(await readTopics())) return;
     view.innerHTML = topicsHtml(state.topics, state.turnedDown);
     state.painted = "topics";
     status(topicsStatus(state.topics));
@@ -798,8 +824,11 @@
     function chip(f) {
       var info = "";
       var counts = data.research_counts;
+      if (f.key === "best" && counts && counts.ready) {
+        info += '<span class="research-ready">' + counts.ready + ' improved</span>';
+      }
       if (f.key === "improve" && counts) {
-        if (counts.ready) info += '<span class="research-ready">' + counts.ready + ' ready for you</span>';
+        if (!counts.running && !counts.attention) return "";
         if (counts.running) info += '<span>' + counts.running + ' in progress</span>';
         if (counts.attention) info += '<span>' + counts.attention + (counts.attention === 1 ? " needs" : " need") + ' attention</span>';
       }
@@ -821,8 +850,8 @@
       html += "</div>";
     }
 
-    if (ownerFilters && data.filter === "improve") {
-      html += '<p class="section-hint">Choosing Needs AI work starts one search. TCE gathers sources and leaves the pitch for you to review.</p>';
+    if (ownerFilters && data.filter === "improve" && data.total) {
+      html += '<p class="section-hint">' + rewriteHint + '</p>';
     }
     var topics = data.topics || [];
     if (!topics.length) {
@@ -856,44 +885,37 @@
     return html + "</div>";
   }
 
-  function researchDetails(result) {
-    var status = result && result.status;
+  var rewriteHint = "TCE checks sources, rewrites the pitch and returns it to Needs review.";
+
+  function rewriteProgress(topic) {
+    var phase = (topic.research || {}).status;
     var message = {
-      ready: "Research ready for your review",
-      running: "Searching your sources and the web",
-      failed: "Research stopped",
-      empty: "No results found"
-    }[status] || "No research saved for this request";
-    var html = '<div class="topic-research"><strong>' + message + '</strong>';
-    if (result && result.web_available === false) html += '<p>Web search unavailable</p>';
-    if (status !== "ready") return html + '</div>';
-    html += '<details><summary>Review sources</summary>';
-    if (result.evidence && result.evidence.length) {
-      html += '<h4>Your evidence</h4><ul>';
-      result.evidence.forEach(function (e) {
-        html += '<li><strong>' + esc(e.title) + '</strong>' + (e.excerpt ? '<p>' + esc(e.excerpt) + '</p>' : '') + '</li>';
-      });
-      html += '</ul>';
+      running: "Checking sources",
+      writing: "Rewriting the pitch",
+      failed: "Rewrite stopped"
+    }[phase] || "No rewrite saved";
+    var retry = phase !== "running" && phase !== "writing";
+    var html = '<div class="topic-research' + (retry ? " needs-attention" : "") + '"><strong>' + message + '</strong>';
+    if (retry) {
+      html += '<button class="btn" type="button" data-decide="improve" data-id="' + esc(topic.candidate_id)
+        + '">Retry rewrite</button>';
     }
-    if (result.web && result.web.length) {
-      html += '<h4>Web results</h4><ul>';
-      result.web.forEach(function (w) {
-        if (!/^https?:\/\//i.test(w.url)) return;
-        html += '<li><a href="' + esc(w.url) + '" target="_blank" rel="noopener noreferrer">' + esc(w.title) + '</a>'
-          + (w.description ? '<p>' + esc(w.description) + '</p>' : '') + '</li>';
-      });
-      html += '</ul>';
-    }
-    return html + '</details></div>';
+    return html + '</div>';
   }
 
   function topicCard(topic) {
+    var revision = !window.TCE_SCOPED && topic.pitch_revision;
     var html = '<article class="card' + (topic.decision === "away" ? " is-dim" : "") + '">';
+    if (revision) html += '<span class="research-ready pitch-badge">Improved by AI</span>';
     html += "<h3>" + esc(topic.title) + "</h3>";
     html += videoFacts(topic);
     html += suggestedTitle(topic);
     html += solutionIdentity(topic);
     html += '<p class="big-idea">' + esc(topic.big_idea) + "</p>";
+    if (revision && (revision.title || revision.lesson)) {
+      html += '<details class="pitch-original"><summary>Previous pitch</summary><strong>' + esc(revision.title)
+           + '</strong><p>' + esc(revision.lesson) + '</p></details>';
+    }
     if (topic.why_this_is_yours) {
       html += '<p class="why">' + esc(topic.why_this_is_yours) + "</p>";
     }
@@ -907,7 +929,7 @@
 
     if (topic.decision) {
       if (topic.decision === "improve" && !window.TCE_SCOPED) {
-        html += researchDetails(topic.research);
+        html += rewriteProgress(topic);
       } else html += '<p class="section-hint">' + esc(topic.set_aside_by_engine
         ? "Set aside by the engine: a newer run replaced it, or its news went stale. Putting it in the week brings it back."
         : decisionSentence(topic.decision)) + "</p>";
@@ -920,7 +942,8 @@
           var current = topic.decision === choice[0] || (choice[0] === "discuss" && topic.decision === "later");
           if (current || (choice[0] === "away" && topic.set_aside_by_engine)) return;
           html += '<button class="btn quiet" type="button" data-decide="' + choice[0] + '" data-id="'
-               + esc(topic.candidate_id) + '">' + choice[1] + "</button>";
+               + esc(topic.candidate_id) + '"' + (choice[0] === "improve" ? ' title="' + rewriteHint + '"' : '')
+               + '>' + choice[1] + "</button>";
         });
       } else if (topic.decision !== "this_week") {
         html += '<button class="btn quiet" type="button" data-decide="this_week" data-id="'
@@ -970,7 +993,7 @@
     var html = '<div class="btn-row">';
     if (owner) {
       html += '<button class="btn primary" type="button" data-decide="this_week" data-id="' + esc(id) + '">Good: keep it</button>';
-      html += '<button class="btn" type="button" data-decide="improve" data-id="' + esc(id) + '">Needs AI work</button>';
+      html += '<button class="btn" type="button" data-decide="improve" data-id="' + esc(id) + '" title="' + rewriteHint + '">Needs AI work</button>';
       html += '<button class="btn" type="button" data-decide="discuss" data-id="' + esc(id) + '">Needs my thinking</button>';
       html += '<button class="btn quiet" type="button" data-decide="away" data-id="' + esc(id) + '">Bad: ditch it</button>';
       if (withRoom) html += '<button class="btn quiet" type="button" data-open-room="' + esc(id) + '">Open it</button>';
@@ -987,7 +1010,7 @@
     if (!window.TCE_SCOPED) {
       return {
         this_week: "Good: in this week's list.",
-        improve: "Research requested. See AI research for results.",
+        improve: "TCE will rewrite this pitch and return it to Needs review.",
         discuss: "Needs your thinking. It is under Needs my thinking.",
         later: "Saved for later before the four choices. It waits under Needs my thinking.",
         away: "Bad: ditched. It will not be offered again."
@@ -5874,6 +5897,10 @@
     s.data.topics.forEach(function (t) {
       if (t.candidate_id !== candidateId) return;
       t.decision = decision;
+      if (decision === "improve") {
+        t.research = { status: "running" };
+        delete t.pitch_revision;
+      }
       t.set_aside_by_engine = false;
     });
   }
