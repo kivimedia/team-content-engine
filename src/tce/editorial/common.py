@@ -168,9 +168,17 @@ def parse_selection_header(prompt: str) -> dict[str, Any] | None:
             "max_candidates": int(most.group(1)) if most else None,
             "moment_ids": [],
         }
+    # Only parse our own header, never words embedded in a strategy or excerpt.
+    header = prompt.split("\n", 4)
+    formats = re.fullmatch(
+        r"VIDEO LENGTHS: ((?:short|medium|regular)(?:,(?:short|medium|regular))*)( \(scoped\))?",
+        header[3] if len(header) > 3 else "",
+    )
     return {
         "week_start": week.group(1),
         "stage": "shard",
+        **({"video_formats": formats.group(1).split(","), "scoped": bool(formats.group(2))}
+           if formats else {}),
         # v1 jobs had no shard line: one job covered the whole pool
         "shard": int(shard.group(1)) if shard else None,
         "shards": int(shard.group(2)) if shard else 1,
@@ -237,8 +245,12 @@ def _iso(dt: datetime | None) -> str | None:
 def candidate_to_json(
     c: TopicCandidate, feedback: list[EditorialFeedback] | None = None
 ) -> dict[str, Any]:
+    from tce.editorial.video_formats import assignment
+
+    length = assignment(c)
     return {
         "id": str(c.id),
+        **({"video_format": length} if length else {}),
         "week_start": _iso(c.week_start),
         "selection_run_id": str(c.selection_run_id) if c.selection_run_id else None,
         "rank": c.rank,

@@ -183,6 +183,7 @@ def test_the_voice_family_registers_every_tool():
             "tce_set_openings",
             "tce_reorder_week",
             "tce_undo",
+            "tce_set_length",
             "tce_write_script",
             "tce_more_hooks",
             "tce_research",
@@ -3242,7 +3243,10 @@ def test_the_seat_has_a_video_context_for_any_upload_and_keeps_the_ones_on_the_b
     seat = json.loads(SEAT_FILE.read_text(encoding="utf-8"))
     contexts = seat["contexts"]
     for kind in ("default", "topic"):
-        assert contexts[kind] == BOX_CONTEXTS[kind]
+        assert contexts[kind].startswith(BOX_CONTEXTS[kind])
+    for kind in ("default", "week", "topic"):
+        assert "10 to 20 seconds" in contexts[kind] and "30 to 60 seconds" in contexts[kind]
+        assert "2 to 3 minutes" in contexts[kind] and "exclude regular" in contexts[kind]
     # His week context reaches the realtime speaker as well as the TCE brain.
     # In the Dec 7 rehearsal the brain wrote twelve and the speaker read three.
     assert contexts["week"].startswith(BOX_CONTEXTS["week"])
@@ -3733,13 +3737,13 @@ def test_a_client_seat_on_the_box_gets_its_tools_and_contexts_and_keeps_its_logi
     assert "[voice-seat tce-connie] tools 1 -> " in proc.stdout
 
 
-STUDIO_ACTION = "mcp__tce__tce_trend_action"
+OWNER_ACTIONS = {"mcp__tce__tce_trend_action", "mcp__tce__tce_set_length"}
 
 
 def test_only_the_owner_seat_grants_the_studio_action():
     for path in SEAT_FILE.parent.glob("tce*.json"):
         tools = json.loads(path.read_text(encoding="utf-8"))["allowedTools"]
-        assert (STUDIO_ACTION in tools) == (path == SEAT_FILE), path.name
+        assert OWNER_ACTIONS.intersection(tools) == (OWNER_ACTIONS if path == SEAT_FILE else set()), path.name
 
 
 def test_connies_seat_has_the_shared_tools_in_her_words():
@@ -3747,7 +3751,7 @@ def test_connies_seat_has_the_shared_tools_in_her_words():
     nothing in her seat speaks of a "he" or of Ziv."""
     owner = json.loads(SEAT_FILE.read_text(encoding="utf-8"))
     connie = json.loads(CLIENT_SEAT_FILE.read_text(encoding="utf-8"))
-    assert connie["allowedTools"] == [t for t in owner["allowedTools"] if t != STUDIO_ACTION]
+    assert connie["allowedTools"] == [t for t in owner["allowedTools"] if t not in OWNER_ACTIONS]
     assert set(connie["contexts"]) == set(owner["contexts"]) and "week" in connie["contexts"]
     assert all(len(text) <= 2000 for text in connie["contexts"].values())
     he = re.compile(r"\b(he|his|him|Ziv)\b")
@@ -3767,7 +3771,7 @@ def test_every_client_seat_has_shared_tools_and_its_own_brief(seat_id, person):
     login's seat holds the shared tools, and its brief is about that person."""
     owner = json.loads(SEAT_FILE.read_text(encoding="utf-8"))
     seat = json.loads(SEAT_FILE.with_name(f"{seat_id}.json").read_text(encoding="utf-8"))
-    assert seat["allowedTools"] == [t for t in owner["allowedTools"] if t != STUDIO_ACTION]
+    assert seat["allowedTools"] == [t for t in owner["allowedTools"] if t not in OWNER_ACTIONS]
     assert set(seat["contexts"]) == set(owner["contexts"])
     assert all(len(text) <= 2000 for text in seat["contexts"].values())
     brief = SEAT_FILE.with_name(f"{seat_id}-brief.md").read_text(encoding="utf-8")
@@ -4499,3 +4503,189 @@ def test_studio_memory_unavailable_or_denied_keeps_the_normal_answer():
     assert out["seen"] == [out["seen"][0]] * 4
     assert out["texts"] == [out["texts"][0]] * 4
     assert len([r for r in out["sent"] if "studio-memory" in r["key"]]) == 2
+
+
+def test_talk_week_and_topic_name_actual_and_suggested_lengths_with_their_hooks():
+    short = {"candidate_id": CID, "title": "Open the report", "video_format": "short",
+             "video_length": "short", "video_length_suggested": False, "script_state": "ready",
+             "assigned_visual_hook_name": "Big number", "assigned_trend_name": "One clear example"}
+    medium = {"candidate_id": CS, "title": "Compare two offers", "video_length": "medium",
+              "video_length_suggested": True}
+    regular = {"candidate_id": RW, "title": "Show a full walkthrough", "video_length": "regular"}
+    result = run({"steps": [step("tce_week"), step("tce_topic", topic=SID)], "responses": {
+        "GET /editorial/today": {"ok": True, "data": {"week": {
+            "source_counts": {}, "primary": [short], "reserve": [medium]}}},
+        "GET /editorial/topics?filter=best": {"ok": True, "data": {"topics": [regular]}},
+        "GET /editorial/voice/topic": {"ok": True, "data": {
+            "status": "found", "topic": {**TOPIC, **short}}},
+    }})
+    weekly, detail = result["texts"]
+    assert "Short" in weekly and "Medium" in weekly and "Regular" in weekly
+    assert "suggested" in weekly.lower()
+    assert "Big number" in weekly and "One clear example" in weekly
+    assert "10 to 20 seconds" in detail and "Short" in detail
+    data = json.loads(result["seen"][0])["data"]
+    assert data["week"][0]["video_format"] == "short"
+    assert data["reserve"][0]["video_length_suggested"] is True
+    assert data["needs_decision"][0]["video_length"] == "regular"
+    assert all(request["key"].startswith("GET ") for request in result["sent"])
+
+
+def test_talk_resize_requires_consent_and_sends_one_rewrite_request():
+    result = run({"steps": [
+        step("tce_write_script", topic=SID, video_format="medium"),
+        step("tce_write_script", topic=SID, video_format="medium", replace=True),
+        step("tce_jobs"),
+    ], "responses": {
+        "GET /editorial/voice/topic": FOUND,
+        PACKET: REWRITE_STARTED,
+        f"GET /editorial/candidates/{CID}/packet-status": {"ok": True, "data": {
+            "job": {"state": "waiting", "current_activity": "Waiting for a writer"}}},
+    }})
+    first, started, jobs = result["texts"]
+    assert "Medium" in first and "version 3" in first and "Nothing was started" in first
+    assert "Medium" in started and "replaces version 3" in started
+    assert "still going" in jobs and "is ready" not in jobs
+    assert [r["body"] for r in result["sent"] if r["key"].startswith("POST ")] == [
+        {"replace": True, "by": "voice", "video_format": "medium",
+         "expected_packet_id": TOPIC["script"]["packet_id"]}]
+
+
+def test_talk_new_idea_reads_length_before_writing_and_tracks_it_in_research_results():
+    result = run({"steps": [
+        step("tce_new_idea", said="Make a one-minute video on feedback",
+             idea="How to get useful feedback", video_format="medium"),
+        step("tce_find_ideas", type="news", count=1, video_formats=["short"]),
+        step("tce_jobs", idea_type="news"),
+    ], "responses": {
+        "POST /editorial/idea-research": {"ok": True, "status": 202, "data": {"run_id": RUN}},
+        f"GET /editorial/idea-runs/{RUN}": {"ok": True, "data": {
+            "state": "done", "said": "Saved one idea.", "result": {"kind": "news", "ideas": [
+                {"candidate_id": CID, "title": "Show the new feature", "video_format": "short"}]}}},
+    }})
+    assert "Medium" in result["texts"][0] and "30 to 60 seconds" in result["texts"][0]
+    assert "Nothing is saved" in result["texts"][0]
+    assert [r["key"] for r in result["sent"] if r["key"].startswith("POST ")] == [
+        "POST /editorial/idea-research"]
+    assert json.loads(result["seen"][2])["data"]["jobs"][0]["ideas"][0]["video_format"] == "short"
+
+
+def test_talk_scope_combines_builds_with_short_or_medium_in_list_and_week():
+    rows = [{"candidate_id": CID, "title": "A release", "video_format": "short", "source_category": "builds"},
+            {"candidate_id": CS, "title": "An upgrade", "video_length": "medium",
+             "video_length_suggested": True, "source_category": "builds"},
+            {"candidate_id": RW, "title": "Wrong length", "video_length": "regular", "source_category": "builds"},
+            {"candidate_id": RUN, "title": "Wrong lane", "video_length": "short", "source_category": "calls"}]
+    result = run({"steps": [step("tce_week", source="builds", video_formats=["short", "medium"], count=4)],
+                  "responses": {
+        "GET /editorial/today": {"ok": True, "data": {"week": {
+            "source_counts": {}, "primary": [rows[0], *rows[2:]], "reserve": []}, "attention": {"waiting": 88}}},
+        "GET /editorial/topics?filter=builds": {"ok": True, "data": {"topics": rows[1:], "total": 1}},
+    }})
+    keys = [request["key"] for request in result["sent"]]
+    assert any("?filter=builds" in key and "video_formats=short,medium" in key for key in keys)
+    assert all(key.startswith("GET ") for key in keys)
+    data = json.loads(result["seen"][0])["data"]
+    assert [t["candidate_id"] for t in data["week"]] == [CID]
+    assert [t["candidate_id"] for t in data["needs_decision"]] == [CS]
+    assert "Wrong" not in result["seen"][0] and "88" not in result["texts"][0]
+
+
+def test_talk_scoped_workshop_never_pads_with_unsized_demos_or_other_lengths():
+    result = run({"steps": [step("tce_week", workshop=True, video_formats=["short", "medium"],
+                                 mix={"build": 2, "copy": 0, "news": 1})], "responses": {
+        "GET /editorial/today": {"ok": True, "data": {"week": {"source_counts": {}}}},
+        "GET /editorial/topics?filter=software": {"ok": True, "data": {"topics": [
+            {"candidate_id": CID, "title": "Real demo", "video_format": "short", "about_software": True},
+            {"candidate_id": RW, "title": "Long demo", "video_format": "regular", "about_software": True}]}},
+        "GET /editorial/topics?filter=news": {"ok": True, "data": {"topics": []}},
+        "GET /hooks/workshop": {"ok": True, "data": {
+            "build_demos": [{"moment_id": "demo-1", "product": "App", "behavior": "Proposed demo."}],
+            "primary_announcements": [{"url": "https://example.com/a", "title": "News"}]}},
+    }})
+    draft = json.loads(result["seen"][0])["data"]["workshop"]["draft"]
+    assert [t["id"] for t in draft["ideas"]] == [CID]
+    assert draft["ideas"][0]["video_format"] == "short"
+    assert draft["missing"] == {"build": 1, "copy": 0, "news": 1}
+    assert "Short" in result["texts"][0]
+
+
+def test_talk_explicit_length_sets_only_one_topic_and_can_undo_before_scripting():
+    found = {"ok": True, "data": {"status": "found", "topic": {
+        **TOPIC, "script": None, "video_format": None, "video_length": "short", "video_length_suggested": True}}}
+    path = f"POST /editorial/topics/{CID}/length"
+    result = run({"steps": [step("tce_set_length", topic=SID, video_format="regular"),
+                            step("tce_undo")], "responses": {
+        "GET /editorial/voice/topic": found,
+        path: {"ok": True, "data": {}},
+    }})
+    assert "Regular" in result["texts"][0] and "2 to 3 minutes" in result["texts"][0]
+    assert [r for r in result["sent"] if r["key"].startswith("POST ")] == [
+        {"key": path, "body": {"video_format": "regular", "by": "voice", "expect_video_format": "auto"}},
+        {"key": path, "body": {"video_format": "auto", "by": "voice", "expect_video_format": "regular"}},
+    ]
+
+
+def test_talk_changing_a_scripted_topic_never_relabels_without_rewriting():
+    result = run({"steps": [step("tce_set_length", topic=SID, video_format="short")],
+                  "responses": {"GET /editorial/voice/topic": FOUND}})
+    assert all(r["key"].startswith("GET ") for r in result["sent"])
+    assert "tce_write_script" in result["texts"][0] and "Short" in result["texts"][0]
+
+
+def test_talk_status_views_keep_length_and_source_outside_needs_review():
+    result = run({"steps": [
+        step("tce_week", view="improve", source="calls", video_formats=["short", "medium"]),
+        step("tce_week", view="discuss", video_formats=["regular"]),
+    ], "responses": {
+        "GET /editorial/today": {"ok": True, "data": {"week": {"source_counts": {}}}},
+        "GET /editorial/topics?filter=improve": {"ok": True, "data": {"topics": [
+            {"candidate_id": CID, "title": "Try the pricing story", "video_format": "short",
+             "source_category": "calls", "decision": "improve"},
+            {"candidate_id": CS, "title": "Another source", "video_format": "medium",
+             "source_category": "news", "decision": "improve"}]}},
+        "GET /editorial/topics?filter=discuss": {"ok": True, "data": {"topics": [
+            {"candidate_id": CS, "title": "Tell the backstory", "video_format": "regular",
+             "source_category": "builds", "decision": "discuss"}]}},
+    }})
+    ai, thinking = [json.loads(item) for item in result["seen"]]
+    assert [t["candidate_id"] for t in ai["data"]["view_topics"]] == [CID]
+    assert "Needs AI work" in ai["said"] and "Another source" not in ai["said"]
+    assert [t["candidate_id"] for t in thinking["data"]["view_topics"]] == [CS]
+    assert "Needs my thinking" in thinking["said"]
+    assert not ai["data"]["needs_decision"] and not thinking["data"]["needs_decision"]
+    assert all(req["key"].startswith("GET ") for req in result["sent"])
+
+
+def test_talk_length_rehearsal_cannot_rewrite_or_relabel_a_real_topic():
+    fresh = {"ok": True, "data": {"status": "found", "topic": {**TOPIC, "script": None}}}
+    result = run({"steps": [
+        step("tce_set_length", topic=SID, video_format="regular"),
+        step("tce_write_script", topic=SID, video_format="short", replace=True),
+    ], "responses": {"GET /editorial/voice/topic": [fresh, FOUND]}}, env={"TCE_REHEARSAL": "1"})
+    assert all(req["key"].startswith("GET ") for req in result["sent"])
+    assert all(json.loads(item)["data"]["rehearsal"] for item in result["seen"])
+
+
+def test_talk_resize_declines_stale_confirmation_after_a_script_change():
+    result = run({"steps": [
+        step("tce_write_script", topic=SID, video_format="medium", replace=True, expected_packet_id=CS),
+    ], "responses": {"GET /editorial/voice/topic": FOUND, PACKET: REWRITE_STARTED}})
+    assert not any(r["key"].startswith("POST ") for r in result["sent"])
+    assert "changed" in result["texts"][0] and "version 3" in result["texts"][0]
+
+
+def test_talk_script_keeps_suggested_length_after_a_filtered_read_unless_overridden():
+    row = {**TOPIC, "script": None, "decision": None, "in_this_week": False,
+           "video_length_suggested": True, "video_format": None, "video_length": "short"}
+    result = run({"steps": [
+        step("tce_week", view="best", video_formats=["short", "medium"]),
+        step("tce_write_script", topic=SID),
+        step("tce_write_script", topic=SID, video_format="medium"),
+    ], "responses": {
+        "GET /editorial/topics?filter=best": {"ok": True, "data": {"topics": [row]}},
+        "GET /editorial/voice/topic": {"ok": True, "data": {"status": "found", "topic": row}},
+        PACKET: {"ok": True, "status": 200, "data": {"status": "running"}},
+    }})
+    assert [req["body"]["video_format"] for req in result["sent"] if req["key"] == PACKET] == [
+        "short", "medium"]

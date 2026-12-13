@@ -88,6 +88,12 @@ class DecideRequest(BaseModel):
     by: str = "ziv"
 
 
+class TopicLengthRequest(BaseModel):
+    video_format: str
+    expect_video_format: str | None = None
+    by: str | None = None
+
+
 class AcceptSuggestedTitleRequest(BaseModel):
     expected_title: str = Field(min_length=1, max_length=300)
     suggested_title: str = Field(min_length=1, max_length=300)
@@ -200,6 +206,7 @@ async def get_today(
 @router.get("/topics")
 async def get_topics(
     filter: str = Query("best"),
+    video_formats: str | None = None,
     limit: int = Query(30, ge=1, le=200),
     offset: int = Query(0, ge=0),
     ws: uuid.UUID = Depends(require_private_workspace),
@@ -207,11 +214,53 @@ async def get_topics(
 ) -> dict[str, Any]:
     async with open_session(sm) as db:
         try:
+            from tce.editorial import video_formats as lengths
+
+            try:
+                selected = lengths.normalize_formats(video_formats)
+            except ValueError as error:
+                raise HTTPException(422, detail=str(error)) from error
+            if selected:
+                lengths.require_owner(ws)
             return await inbox_service.list_topics(
-                db, ws, filter_key=filter, limit=limit, offset=offset
+                db, ws, filter_key=filter, limit=limit, offset=offset, video_formats=selected
             )
         except ServiceError as error:
             raise _http(error) from error
+
+
+@router.post("/topics/{candidate_id}/length")
+async def set_topic_length(
+    candidate_id: str,
+    body: TopicLengthRequest,
+    ws: uuid.UUID = Depends(require_private_workspace),
+    sm: Any = Depends(get_editorial_sessionmaker),
+) -> dict[str, Any]:
+    from tce.editorial.topic_video_details import length_details
+
+    cid = _uuid(candidate_id, "topic")
+    async with open_session(sm) as db:
+        try:
+            candidate = await video_formats.editable_topic(db, ws, cid)
+            before = video_formats.assignment(candidate)
+            if body.expect_video_format is not None and body.expect_video_format != (before or "auto"):
+                raise lineup_service.LineupError("changed", "This length changed. Refresh the topic.")
+            desired = None if body.video_format == "auto" else video_formats.normalize_format(body.video_format)
+            if await voice_agent.current_packet(db, ws, cid) is not None:
+                raise lineup_service.LineupError("has_script", "Resize the script to change its length.")
+            video_formats.assign(candidate, desired)
+            result = {
+                "candidate_id": str(cid),
+                "previous_video_format": before,
+                **length_details(candidate, None),
+            }
+            await db.commit()
+            return result
+        except ServiceError as error:
+            await db.rollback()
+            raise _http(error) from error
+        except ValueError as error:
+            raise HTTPException(422, detail=str(error)) from error
 
 
 @router.get("/topics/{candidate_id}/room")
@@ -980,6 +1029,19 @@ async def get_workshop(
         )
         packet = result.scalar_one()
         versions = await list_packets(db, ws, packet.candidate_id)
+        from tce.editorial import news_rules, status
+        from tce.editorial.topic_video_details import length_details
+
+        details = {}
+        if news_rules.owner_policy(ws):
+            cid = packet.candidate_id
+            candidate = await inbox_service.get_candidate(db, ws, cid)
+            request = (await status.packet_requests(db, ws, [cid])).get(cid)
+            details["script_request"] = status.rewrite_request(request)
+            details["on_the_way"] = cid in await inbox_service.taken_candidate_ids(db, ws, [cid])
+            details.update(length_details(candidate, packet, {
+                **details, "frozen_reason": state.frozen_reason or packet.status == "superseded",
+            }))
 
     hooks = list(packet.hook_options or [])
     # Three at a time. Nine appended options is not a choice, it is a list to
@@ -990,6 +1052,7 @@ async def get_workshop(
         "version": packet.version,
         "status": packet.status,
         "frozen_reason": state.frozen_reason,
+        **details,
         "outline": list(packet.bullets or []),
         "script": list(packet.script_phrases or []),
         "beats": list(packet.beats or []) if packet.beats else [],

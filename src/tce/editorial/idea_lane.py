@@ -175,6 +175,7 @@ async def record_spoken_idea(
     angle: str | None = None,
     by: str = "voice",
     call_id: str | None = None,
+    video_format: str | None = None,
     now: datetime | None = None,
 ) -> tuple[EvidenceSource, EvidenceMoment]:
     """His words, kept verbatim, as one evidence source with one moment.
@@ -202,7 +203,8 @@ async def record_spoken_idea(
         revision=1,
         fetch_status="ok",
         payload_private={"said": said, "idea": idea, "angle": angle, "call_id": call_id},
-        meta={"origin": "voice_idea", "run_id": str(run_id), "by": by, "call_id": call_id},
+        meta={"origin": "voice_idea", "run_id": str(run_id), "by": by, "call_id": call_id,
+              **({"video_format": video_format} if video_format else {})},
     )
     session.add(source)
     await session.flush()
@@ -261,6 +263,7 @@ async def run_spoken_idea(
     source_id: uuid.UUID,
     *,
     write_script: bool,
+    video_format: str | None = None,
     by: str = "voice",
 ) -> None:
     """Gate the idea, and on a pass start its script. Never raises."""
@@ -281,6 +284,7 @@ async def run_spoken_idea(
             on_activity=on_activity,
             source_ids=[source_id],
             adds_only=True,
+            **({"video_formats": [video_format]} if video_format else {}),
         )
     except Exception as exc:
         logger.exception("idea_lane.spoken_failed", run_id=key)
@@ -316,7 +320,7 @@ async def run_spoken_idea(
 
     cand = result.candidates[0]
     cid = cand["id"]
-    await _mark_origin(sm, ws, [cid], "Your idea, said on a call")
+    await _mark_origin(sm, ws, [cid], "Your idea" if by == "workspace" else "Your idea, said on a call")
     script_started = False
     if write_script:
         script_started = await _start_script(sm, ws, uuid.UUID(cid), by=by)
@@ -325,9 +329,11 @@ async def run_spoken_idea(
         result={
             "saved": True, "candidate_id": cid, "title": cand.get("title"),
             "script_started": script_started, "gates": cand.get("gates"),
+            **({"video_format": cand["video_format"]} if cand.get("video_format") else {}),
         },
         said=(
             f'is saved as "{cand.get("title")}"'
+            + (f' for a {cand["video_format"]} video' if cand.get("video_format") else "")
             + ("; its script is being written now" if script_started else "")
         ),
     )
@@ -424,6 +430,7 @@ async def run_idea_research(
     count: int = MAX_RESEARCH_IDEAS,
     kind: str = "any",
     days: int = SEED_DAYS,
+    video_formats: list[str] | None = None,
     search: Any = None,
     fetch_text: Any = None,
     complete: Any = None,
@@ -440,11 +447,11 @@ async def run_idea_research(
     try:
         if kind in KIND_SOURCES:
             await _run_from_his_work(sm, ws, run_id, topic=topic, count=count, kind=kind, days=days,
-                                     cut=cut)
+                                     cut=cut, video_formats=video_formats)
         else:
             await _run_idea_research(
                 sm, ws, run_id, topic=topic, search=search, fetch_text=fetch_text,
-                complete=complete, count=count, kind=kind,
+                complete=complete, count=count, kind=kind, video_formats=video_formats,
             )
     except Exception as exc:
         logger.exception("idea_lane.research_failed", run_id=key)
@@ -561,9 +568,21 @@ async def _build_sample(
     return ids, sum(map(len, by_repo.values())), sum(bool(repo) for repo in projects)
 
 
+def _idea_summary(candidate: dict[str, Any]) -> dict[str, Any]:
+    idea = {"candidate_id": candidate["id"], "title": candidate.get("title")}
+    if candidate.get("video_format"):
+        idea["video_format"] = candidate["video_format"]
+    return idea
+
+
+def _read_ideas(ideas: list[dict[str, Any]]) -> str:
+    return "; ".join(f'"{i["title"]}"' + (f' ({i["video_format"]})' if i.get("video_format") else "")
+                     for i in ideas)
+
+
 async def _run_from_his_work(
     sm: Any, ws: uuid.UUID, run_id: uuid.UUID, *, topic: str | None, count: int, kind: str,
-    days: int = SEED_DAYS, cut: str = "",
+    days: int = SEED_DAYS, cut: str = "", video_formats: list[str] | None = None,
 ) -> None:
     """Coaching topics from his recent calls, build topics from his recent commits,
     through the same selector and gates as the weekly run, adds-only."""
@@ -619,13 +638,14 @@ async def _run_from_his_work(
     result = await selector.select_candidates(
         sm, ws, current_week_start(), max_candidates=count, selection_run_id=run_id,
         source_ids=source_ids, adds_only=True, software_only=(kind == "build"),
+        **({"video_formats": video_formats} if video_formats else {}),
         on_activity=lambda msg, **kw: job_status.update(ws, KIND_RESEARCH, key, current_activity=msg),
     )
     if result.status == "waiting_capacity":
         job_status.update(ws, KIND_RESEARCH, key, state="waiting", detail=result.detail,
                           said="waits for the writing computer and carries on by itself.")
         return
-    ideas = [{"candidate_id": c["id"], "title": c.get("title")} for c in result.candidates]
+    ideas = [_idea_summary(c) for c in result.candidates]
     await _mark_origin(sm, ws, [c["candidate_id"] for c in ideas],
                        f"From your {where}" if evergreen else f"From your recent {where}")
     if evergreen:
@@ -638,8 +658,7 @@ async def _run_from_his_work(
     if kind == "build" and repositories:
         looked += f" across {repositories} {'repository' if repositories == 1 else 'repositories'}"
     if ideas:
-        said = f"{looked}. {_topics_word(len(ideas), kind).capitalize()} on your list: " + "; ".join(
-            f'"{c["title"]}"' for c in ideas) + "."
+        said = f"{looked}. {_topics_word(len(ideas), kind).capitalize()} on your list: " + _read_ideas(ideas) + "."
     else:
         why = _rejection_said(result.rejected[0]) if result.rejected else ""
         said = f"{looked}. Nothing new passed the requested topic checks. {why}".strip()
@@ -660,6 +679,7 @@ async def _run_idea_research(
     complete: Any,
     count: int = MAX_RESEARCH_IDEAS,
     kind: str = "any",
+    video_formats: list[str] | None = None,
 ) -> None:
     from tce import llm as _llm
     from tce.editorial.selector import select_candidates
@@ -828,6 +848,7 @@ async def _run_idea_research(
         selection_run_id=run_id,
         source_ids=source_ids,
         adds_only=True,
+        **({"video_formats": video_formats} if video_formats else {}),
         on_activity=lambda msg, **kw: activity(msg),
     )
     if result.status == "waiting_capacity":
@@ -837,11 +858,11 @@ async def _run_idea_research(
             "by itself.",
         )
         return
-    ideas = [{"candidate_id": c["id"], "title": c.get("title")} for c in result.candidates]
+    ideas = [_idea_summary(c) for c in result.candidates]
     label = f"From research on {topic}" if topic else "From research on your recent work"
     await _mark_origin(sm, ws, [c["candidate_id"] for c in ideas], label)
     if ideas:
-        names = "; ".join(f'"{c["title"]}"' for c in ideas)
+        names = _read_ideas(ideas)
         said = f"{looked} New on your list: {names}."
     else:
         why = _rejection_said(result.rejected[0]) if result.rejected else ""
@@ -870,7 +891,7 @@ REHEARSAL_SAID = "This was a rehearsal: nothing was kept, searched or sent to yo
 
 
 def rehearse_spoken_idea(
-    ws: uuid.UUID, run_id: uuid.UUID, *, idea: str, write_script: bool
+    ws: uuid.UUID, run_id: uuid.UUID, *, idea: str, write_script: bool, video_format: str | None = None,
 ) -> None:
     """A test call's spoken idea: heard and answered, never kept or checked."""
     key = str(run_id)
@@ -879,14 +900,16 @@ def rehearse_spoken_idea(
                      idea=line, write_script=write_script, rehearsal=True)
     job_status.update(
         ws, KIND_SPOKEN, key, state="done", finished_at=_now().isoformat(),
-        result={"saved": False, "rehearsal": True},
-        said=f'was heard as "{_clean(line, 200)}". {REHEARSAL_SAID}',
+        result={"saved": False, "rehearsal": True, **({"video_format": video_format} if video_format else {})},
+        said=f'was heard as "{_clean(line, 200)}"'
+             + (f" for a {video_format} video" if video_format else "") + f". {REHEARSAL_SAID}",
     )
 
 
 async def rehearse_idea_research(
     sm: Any, ws: uuid.UUID, run_id: uuid.UUID, *, topic: str | None, count: int, kind: str,
     days: int = SEED_DAYS,
+    video_formats: list[str] | None = None,
 ) -> dict[str, Any]:
     """A test call's hunt: reads where a real one would start, then stops. Never raises.
 
@@ -948,6 +971,8 @@ async def rehearse_idea_research(
         return result
     job_status.update(
         ws, KIND_RESEARCH, key, state="done", finished_at=_now().isoformat(),
-        said=f"{would}. {REHEARSAL_SAID}", result=result,
+        said=would + (f" for {' or '.join(video_formats)} videos" if video_formats else "")
+             + f". {REHEARSAL_SAID}",
+        result={**result, **({"video_formats": video_formats} if video_formats else {})},
     )
     return result

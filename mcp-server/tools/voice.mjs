@@ -14,7 +14,7 @@
 import {
   mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync,
 } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -176,6 +176,51 @@ const SCRIPT_WORDS = {
   issues: 'script has issues to check',
 };
 
+// The owner's three spoken lengths are independent of where an idea came
+// from, its visual opening, and editorial status. Keep these fields optional
+// on calls from workspaces without the owner's length controls.
+const VIDEO_LENGTHS = {
+  short: 'Short, 10 to 20 seconds',
+  medium: 'Medium, 30 to 60 seconds',
+  regular: 'Regular, 2 to 3 minutes',
+};
+const TOPIC_VIEWS = {
+  best: 'Needs review',
+  improve: 'Needs AI work',
+  discuss: 'Needs my thinking',
+  away: 'Put away',
+};
+const LENGTH = {
+  type: 'string', enum: Object.keys(VIDEO_LENGTHS),
+  description: 'Owner video length. Short or super short = 10 to 20 seconds. Medium or one minute = 30 to 60 seconds. Regular = 2 to 3 minutes.',
+};
+const LENGTHS = {
+  type: 'array', items: LENGTH,
+  description: 'Allowed lengths, in one request. Short or medium, no regular = ["short","medium"]. Omit for any length.',
+};
+const lengthOf = (t) => t.video_format || t.video_length;
+const lengthList = (values) => [...new Set(values || [])];
+const lengthQuery = (values) => values.length ? '&video_formats=' + values.join(',') : '';
+const lengthWords = (values) => values.map((v) => VIDEO_LENGTHS[v].split(',')[0]).join(' or ');
+const lengthMatch = (t, values) => !values.length || values.includes(lengthOf(t));
+
+function videoDetails(t) {
+  const fields = ['video_format', 'video_length', 'video_length_suggested', 'source_category',
+    'assigned_visual_hook_name', 'assigned_trend_name', 'trend_based', 'hook_idea', 'no_visual_hook'];
+  return Object.fromEntries(fields.filter((key) => t[key] !== undefined).map((key) => [key, t[key]]));
+}
+
+function videoNote(t, full = false) {
+  const words = VIDEO_LENGTHS[lengthOf(t)];
+  const details = [];
+  if (words) details.push((full ? words : words.split(',')[0]) + (t.video_length_suggested ? ' (suggested)' : ''));
+  if (t.assigned_visual_hook_name) details.push('visual hook ' + t.assigned_visual_hook_name);
+  else if (!t.no_visual_hook && t.hook_idea && t.hook_idea.kind !== 'spoken') details.push('opening idea ' + t.hook_idea.text);
+  if (t.assigned_trend_name) details.push('trend ' + t.assigned_trend_name);
+  else if (t.trend_based) details.push('trend-based');
+  return details.length ? ' - ' + details.join(', ') : '';
+}
+
 const DECISIONS = {
   this_week: 'this_week',
   'this week': 'this_week',
@@ -288,7 +333,7 @@ function recordingDraft(workshop, mix, count) {
   }
   const saved = (topics) => (topics || []).map((t) => ({
     id: t.candidate_id, title: t.title, evidence: t.big_idea, state: 'topic',
-    ...t.news_source,
+    ...videoDetails(t), ...t.news_source,
   }));
   const demos = (workshop.studio?.build_demos || []).map((d) => ({
     id: d.moment_id, title: d.product + ': ' + d.behavior.split(/(?<=[.!?])\s/)[0],
@@ -522,22 +567,25 @@ export function register(server, call, { reply, failure, shortId }) {
   );
 
 
-  async function readCodeReview(limit, fill = false) {
-    const result = await call('GET', '/editorial/topics?filter=software&limit=' + limit);
+  async function readCodeReview(limit, fill = false, lengths = [], source) {
+    const result = await call('GET', '/editorial/topics?filter=software&limit=' + (source ? 60 : limit) + lengthQuery(lengths));
     const page = result.ok && result.data?.filter === 'software' && Array.isArray(result.data.topics)
       ? result.data : null;
     const topics = (page?.topics || []).filter((t) => t.candidate_id && t.title && !t.decision
-      && !t.filmed && !t.in_this_week && !t.set_aside_by_engine).slice(0, limit).map((t) => ({
+      && !t.filmed && !t.in_this_week && !t.set_aside_by_engine && lengthMatch(t, lengths)
+      && (!source || t.source_category === source)).slice(0, limit).map((t) => ({
       candidate_id: t.candidate_id, title: t.title, big_idea: t.big_idea,
-      source_category_label: t.source_category_label, solution_label: t.solution_label,
+      source_category_label: t.source_category_label, solution_label: t.solution_label, ...videoDetails(t),
     }));
-    const review = { saved_total: page ? page.total : null, topics, proposals: [] };
+    const review = { saved_total: page ? (source ? topics.length : page.total) : null, topics, proposals: [] };
     const lines = [page ? `Saved software topics awaiting a decision: ${review.saved_total}.`
       : 'The saved software topic list is unavailable.'];
     for (const t of topics) {
-      lines.push(`Saved topic (id ${shortId(t.candidate_id)}): ${t.title}. ${t.big_idea || ''} ${t.source_category_label || ''}`.trim());
+      lines.push(`Saved topic (id ${shortId(t.candidate_id)}): ${t.title}${videoNote(t)}. ${t.big_idea || ''} ${t.source_category_label || ''}`.trim());
     }
-    if (!topics.length || (fill && topics.length < limit)) {
+    if (lengths.length || source) {
+      if (!topics.length) lines.push('No saved match returned. Keep the requested length and source for any further search.');
+    } else if (!topics.length || (fill && topics.length < limit)) {
       const studio = await call('GET', '/hooks/workshop');
       if (studio.ok && Array.isArray(studio.data?.build_demos)) {
         const savedProducts = new Set(topics.map((t) => t.solution_label).filter(Boolean));
@@ -586,12 +634,17 @@ export function register(server, call, { reply, failure, shortId }) {
       + 'filmed it already: never offer to record a filmed one again), and the ideas '
       + 'still waiting for a decision, each with its id (and, for a client with pillars, each one\'s '
       + 'pillar and how many wait in each pillar), and the trends he said yes to with TCE\'s idea for each. '
+      + 'Use video_formats for Short, Medium or Regular, optionally with source for calls, builds or news. '
       + 'For unapproved topics related to code, use subject=code even when no number or project is named. '
       + 'Read-only. Start here when he says "the week"; '
       + 'a change to one of them takes the id listed here. For weekly planning or brainstorming '
       + 'openings and trends, set workshop=true to see build, copywriting and news pitches, visual formats and dated observations.',
     { type: 'object', properties: {
       studio: studioOption,
+      video_formats: LENGTHS,
+      view: { type: 'string', enum: [...Object.keys(TOPIC_VIEWS), 'week'],
+        description: 'Read one view only. best = Needs review, improve = Needs AI work, discuss = Needs my thinking, away = Put away, week = this week and reserve.' },
+      source: { type: 'string', enum: ['calls', 'builds', 'news'], description: 'Owner source, independent of length. For software demos use subject=code.' },
       subject: { type: 'string', enum: ['code'], description: 'Review software topics awaiting a decision and evidenced build demos.' },
       workshop: { type: 'boolean', description: 'Discuss ideas, hooks, trends or the weekly mix.' },
       count: { type: 'integer', description: 'How many distinct titles the creator asked for, up to 15.' },
@@ -599,26 +652,48 @@ export function register(server, call, { reply, failure, shortId }) {
         properties: { build: { type: 'integer' }, copy: { type: 'integer' }, news: { type: 'integer' } },
         required: ['build', 'copy', 'news'] },
     } },
-    async ({ subject, workshop = false, mix, count: requestedCount, studio: recall } = {}) => {
+    async ({ subject, workshop = false, mix, count: requestedCount, studio: recall, video_formats, source, view } = {}) => {
+      const lengths = lengthList(video_formats);
+      const scoped = Boolean(lengths.length || source || view);
+      const inScope = (t) => lengthMatch(t, lengths) && (!source || source === t.source_category)
+        && (subject !== 'code' || t.about_software);
+      const params = lengthQuery(lengths);
+      const limit = Number.isInteger(requestedCount) ? Math.min(15, Math.max(1, requestedCount)) : 15;
       const studioRead = studioContext(recall);
-      if (subject === 'code') {
-        const limit = Number.isInteger(requestedCount) ? Math.min(15, Math.max(1, requestedCount)) : 15;
-        const { review, text } = await readCodeReview(limit, requestedCount !== undefined);
+      if (view && view !== 'week') {
+        const filter = view === 'best' ? (source || 'best') : view;
+        const result = await call('GET', '/editorial/topics?filter=' + filter + '&limit=60' + params);
+        if (!result.ok) return failure(result, 'read ' + TOPIC_VIEWS[view]);
+        const rows = (result.data?.topics || []).filter((t) => inScope(t)
+          && (view !== 'best' || (!t.decision && !t.in_this_week && !t.filmed && !t.set_aside_by_engine)));
+        const shown = rows.slice(0, limit).map((t) => ({
+          candidate_id: t.candidate_id, title: t.title, decision: t.decision,
+          big_idea: t.big_idea, source_category_label: t.source_category_label, ...videoDetails(t),
+        }));
+        const lines = [TOPIC_VIEWS[view] + (shown.length ? ' - ' + shown.length + ' shown.' : ' - no matches returned.')];
+        shown.forEach((t, n) => lines.push(`${n + 1}. ${t.title}${videoNote(t)} (id ${shortId(t.candidate_id)})`));
+        if (result.data?.total > result.data?.topics?.length) lines.push('This is a partial page of results.');
+        return reply(lines.join('\n'), { view, view_topics: shown, needs_decision: view === 'best' ? shown : [],
+          ...await studioRead });
+      }
+      if (subject === 'code' && view !== 'week') {
+        const { review, text } = await readCodeReview(limit, requestedCount !== undefined, lengths, source);
         return reply(text, { code_review: review, ...await studioRead });
       }
-      workshop = workshop || Boolean(mix) || requestedCount !== undefined;
+      workshop = workshop || Boolean(mix) || (!scoped && requestedCount !== undefined);
       const today = await call('GET', '/editorial/today');
       if (!today.ok && !workshop) return failure(today, 'read this week');
       // 3-Nov: 60, not 8, so the count per pillar covers the waiting list, not its top.
       const week = today.data?.week || {};
       const owner = Boolean(week.source_counts);
       const [waiting, trendRead, codePreview] = await Promise.all([
-        call('GET', '/editorial/topics?filter=best&limit=60'),
-        call('GET', '/hooks/trend-ideas'),
-        owner && !workshop ? readCodeReview(1) : null,
+        view === 'week' ? { ok: false } : call('GET', '/editorial/topics?filter=' + (source || 'best') + '&limit=60' + params),
+        scoped ? { ok: false } : call('GET', '/hooks/trend-ideas'),
+        owner && !workshop && !scoped ? readCodeReview(1) : null,
       ]);
-      const primary = week.primary || [];
+      const primary = (week.primary || []).filter(inScope);
       const lines = codePreview ? [codePreview.text, 'Read the rest of this code queue with subject=code.'] : [];
+      if (lengths.length || source) lines.push('Showing only ' + [lengthWords(lengths), source ? 'from ' + source : ''].filter(Boolean).join(' ') + '.');
       // 28-Sep review: a topic he filmed stays in its week, and Today counts it out
       // of "scripts ready". Said as filmed here too, or the call counts one more
       // script to film than the screen in his hand.
@@ -627,19 +702,21 @@ export function register(server, call, { reply, failure, shortId }) {
         lines.push(`This week has ${primary.length} topic${primary.length === 1 ? '' : 's'}:`);
         primary.forEach((t, n) => {
           const state = t.filmed ? 'filmed already' : (SCRIPT_WORDS[t.script_state] || t.script_state);
-          lines.push(`${n + 1}. ${t.title} - ${state} (id ${shortId(t.candidate_id)})`);
+          lines.push(`${n + 1}. ${t.title}${videoNote(t)} - ${state} (id ${shortId(t.candidate_id)})`);
         });
       } else {
-        lines.push(today.ok ? 'Nothing is in this week yet.' : 'The weekly lineup could not be read.');
+        lines.push(today.ok ? (scoped ? 'No matching topics in the main lineup.' : 'Nothing is in this week yet.') : 'The weekly lineup could not be read.');
       }
-      const reserve = week.reserve || [];
+      const reserve = (week.reserve || []).filter(inScope);
       if (reserve.length) {
         lines.push(`${reserve.length} more in reserve:`);
-        reserve.forEach((t) => lines.push(`- ${t.title}${filmedNote(t)} (id ${shortId(t.candidate_id)})`));
+        reserve.forEach((t) => lines.push(`- ${t.title}${videoNote(t)}${filmedNote(t)} (id ${shortId(t.candidate_id)})`));
       }
       const topics = (waiting.ok ? waiting.data.topics : []) || [];
-      const undecided = topics.filter((t) => !t.decision);
-      const count = today.data?.attention?.waiting ?? undecided.length;
+      const matching = topics.filter((t) => !t.decision && (!scoped || (
+        inScope(t) && !t.filmed && !t.in_this_week && !t.set_aside_by_engine)));
+      const undecided = scoped ? matching.slice(0, limit) : matching;
+      const count = scoped ? undecided.length : today.data?.attention?.waiting ?? undecided.length;
       // A lane client's ideas carry their pillar (Tim 3-Nov: the call could not split
       // "how many in each lane"). The owner's ideas have none and read as before.
       const pillar = (t) => (!owner && t.lane_label ? ` [${t.lane_label}]` : '');
@@ -648,18 +725,19 @@ export function register(server, call, { reply, failure, shortId }) {
         if (!owner && t.lane_label) perPillar.set(t.lane_label, (perPillar.get(t.lane_label) || 0) + 1);
       });
       if (count) {
-        lines.push(`${count} idea${count === 1 ? '' : 's'} need${count === 1 ? 's' : ''} a decision, best first:`);
-        undecided.slice(0, 5).forEach((t) => lines.push(`- ${t.title}${pillar(t)} (id ${shortId(t.candidate_id)})`));
+        if (scoped) lines.push(`${count} matching idea${count === 1 ? '' : 's'} to review:`);
+        else lines.push(`${count} idea${count === 1 ? '' : 's'} need${count === 1 ? 's' : ''} a decision, best first:`);
+        undecided.slice(0, scoped ? limit : 5).forEach((t) => lines.push(`- ${t.title}${videoNote(t)}${pillar(t)} (id ${shortId(t.candidate_id)})`));
         if (perPillar.size) {
           const partial = (waiting.data?.total ?? 0) > topics.length ? ` (of the first ${topics.length})` : '';
           lines.push(`By pillar${partial}: ${[...perPillar].map(([label, n]) => `${n} ${label}`).join(', ')}.`);
         }
-      } else {
-        lines.push(waiting.ok ? 'No ideas are waiting for a decision.' : 'The waiting list could not be read.');
+      } else if (view !== 'week') {
+        lines.push(waiting.ok ? (scoped ? 'No matching ideas returned for review.' : 'No ideas are waiting for a decision.') : 'The waiting list could not be read.');
       }
       const reviews = today.data?.attention?.pending_reviews || 0;
-      if (reviews) lines.push(`${reviews} proposed change${reviews === 1 ? ' is' : 's are'} waiting for a yes or no.`);
-      if (today.data?.next_action?.label) lines.push(`Next: ${today.data.next_action.label}. ${today.data.next_action.detail || ''}`.trim());
+      if (!scoped && reviews) lines.push(`${reviews} proposed change${reviews === 1 ? ' is' : 's are'} waiting for a yes or no.`);
+      if (!scoped && today.data?.next_action?.label) lines.push(`Next: ${today.data.next_action.label}. ${today.data.next_action.detail || ''}`.trim());
       // T-26074 (Ziv, 27-Nov): a trend he said yes to on the Trends page comes back on his
       // next talk with TCE's idea for it. Owner only: a client's key is refused, and the
       // week reads exactly as before.
@@ -682,25 +760,28 @@ export function register(server, call, { reply, failure, shortId }) {
       if (workshop) {
         const [studio, builds, news, copy] = await Promise.all([
           call('GET', '/hooks/workshop'),
-          call('GET', '/editorial/topics?filter=software&limit=15'),
-          call('GET', '/editorial/topics?filter=news&limit=60'),
-          call('GET', '/editorial/topics?filter=copy&limit=60'),
+          call('GET', '/editorial/topics?filter=software&limit=15' + params),
+          call('GET', '/editorial/topics?filter=news&limit=60' + params),
+          call('GET', '/editorial/topics?filter=copy&limit=60' + params),
         ]);
         const onList = new Set([...primary, ...reserve].map((t) => t.candidate_id));
         const shortlist = (result, eligible = () => true) => result.ok
-          ? (result.data.topics || []).filter((t) => !t.decision && !t.filmed && !onList.has(t.candidate_id) && eligible(t))
-            .slice(0, 15).map(({ candidate_id, title, big_idea, source_category_label, about_software, news_source }) =>
-              ({ candidate_id, title, big_idea, source_category_label, about_software,
+          ? (result.data.topics || []).filter((t) => !t.decision && !t.filmed && !onList.has(t.candidate_id) && inScope(t) && eligible(t))
+            .slice(0, 15).map((t) => {
+              const { candidate_id, title, big_idea, source_category_label, about_software, news_source } = t;
+              return { candidate_id, title, big_idea, source_category_label, about_software, ...videoDetails(t),
                 ...(news_source && { news_source: {
                   publisher: news_source.publisher, date: news_source.date, url: news_source.url,
-                } }) }))
+                } }) };
+            })
           : null;
         workshopData = {
           weekly_target: week.primary_slots ?? null, source_counts: week.source_counts ?? null,
           builds: shortlist(builds), copy: shortlist(copy),
           news: shortlist(news, (t) => t.news_kind === 'ai' && !t.news_story_parked
             && !t.freshness_note?.startsWith('Went stale')),
-          studio: studio.ok ? studio.data : null,
+          studio: studio.ok ? (scoped
+            ? { ...studio.data, build_demos: [], primary_announcements: [] } : studio.data) : null,
         };
         workshopData.draft = recordingDraft(workshopData, mix, requestedCount ?? workshopData.weekly_target);
         const draft = workshopData.draft;
@@ -708,16 +789,17 @@ export function register(server, call, { reply, failure, shortId }) {
           lines.push('Requested draft. Speak each numbered title, in order, once. These are suggestions.');
           draft.ideas.forEach((d) => {
             const source = d.subject === 'news' && d.publisher && d.date ? ` (${d.publisher}, ${d.date})` : '';
-            lines.push(d.number + '. ' + d.subject + ': ' + d.title + source);
+            lines.push(d.number + '. ' + d.subject + ': ' + d.title + videoNote(d) + source);
           });
           if (Object.values(draft.missing).some(Boolean)) lines.push('Unfilled slots: ' + JSON.stringify(draft.missing));
         }
         lines.push('Use the workshop data to compare two options for his audience. Open a topic by id for its evidence. '
           + 'A format is a way to film. Only call something a current trend when a dated observation supports it. '
-          + 'For a proposed demo, explain the behavior attached to that row. Its evidence moment ID is not a saved topic ID. '
+          + (scoped ? 'Keep the requested scope. Report gaps without substituting other lengths, sources or unsized proposals.' :
+            'For a proposed demo, explain the behavior attached to that row. Its evidence moment ID is not a saved topic ID. '
           + 'For a proposed experiment, cite its dated announcement and describe a test conditionally. '
           + 'If saved news pitches run short, studio.primary_announcements provides dated publisher sources for proposed tests. '
-          + 'Use what the source actually says, distinguish vendor evidence from an owner demo, and never reuse a parked subject. '
+          + 'Use what the source actually says, distinguish vendor evidence from an owner demo, and never reuse a parked subject. ')
           + 'A null list is unavailable; an empty list means there were no matching candidates.');
       }
       return reply(lines.join('\n'), {
@@ -725,10 +807,10 @@ export function register(server, call, { reply, failure, shortId }) {
         ...(codePreview ? { code_review: codePreview.review } : {}),
         ...(workshop ? { workshop: workshopData } : {}),
         trend_ideas: trends,
-        week: primary.map((t) => ({ candidate_id: t.candidate_id, title: t.title, rank: t.rank, script_state: t.script_state, packet_id: t.packet_id, filmed: Boolean(t.filmed) })),
-        reserve: reserve.map((t) => ({ candidate_id: t.candidate_id, title: t.title, filmed: Boolean(t.filmed) })),
-        needs_decision: undecided.map((t) => ({ candidate_id: t.candidate_id, title: t.title, ...(!owner && t.lane ? { lane: t.lane, pillar: t.lane_label } : {}) })),
-        attention: today.data?.attention,
+        week: primary.map((t) => ({ candidate_id: t.candidate_id, title: t.title, ...videoDetails(t), rank: t.rank, script_state: t.script_state, packet_id: t.packet_id, filmed: Boolean(t.filmed) })),
+        reserve: reserve.map((t) => ({ candidate_id: t.candidate_id, title: t.title, ...videoDetails(t), filmed: Boolean(t.filmed) })),
+        needs_decision: undecided.map((t) => ({ candidate_id: t.candidate_id, title: t.title, ...videoDetails(t), ...(!owner && t.lane ? { lane: t.lane, pillar: t.lane_label } : {}) })),
+        attention: scoped ? undefined : today.data?.attention,
       });
     },
   );
@@ -756,6 +838,8 @@ export function register(server, call, { reply, failure, shortId }) {
         : t.in_this_week ? 'In this week.'
         : t.decision ? `Decision: ${t.decision.replace('_', ' ')}.` : 'Not decided yet.';
       lines.push(state);
+      const video = videoNote(t, true);
+      if (video) lines.push('Video' + video + '.');
       const b = t.brief.values || {};
       if (b.big_idea) lines.push(`Big idea: ${b.big_idea}`);
       if (t.news_source) {
@@ -1284,6 +1368,15 @@ export function register(server, call, { reply, failure, shortId }) {
         return reply(said, result.data);
       };
 
+      if (entry.kind === 'length') {
+        const result = await call('POST', `/editorial/topics/${entry.candidate_id}/length`, {
+          video_format: entry.previous, expect_video_format: entry.set, by: 'voice',
+        });
+        if (!result.ok) return refusedWith(result, 'put the previous length back');
+        const previous = VIDEO_LENGTHS[entry.previous] || 'the suggested length';
+        return done(result, `Undone. "${entry.title}" is back to ${previous}.`);
+      }
+
       if (entry.kind === 'decision') {
         // The server holds what this write replaced and what it did to a week's
         // list, under its change id: the undo takes back exactly this write, from
@@ -1340,11 +1433,45 @@ export function register(server, call, { reply, failure, shortId }) {
     },
   );
 
+  server.tool(
+    'tce_set_length',
+    'Set the length of one unscripted owner topic, without starting a script or changing the week. '
+      + 'For a new script or a rewrite in a chosen length, use tce_write_script directly. '
+      + `Read back the title and chosen length first. ${FIND_FIRST}`,
+    { type: 'object', required: ['topic', 'video_format'], properties: { topic: TOPIC_ID, video_format: LENGTH } },
+    async ({ topic, video_format }) => {
+      const found = await byId(topic);
+      if (found.stop) return found.stop;
+      const t = found.topic;
+      const words = VIDEO_LENGTHS[video_format];
+      const previous = t.video_format || 'auto';
+      if (previous === video_format) {
+        return reply(`"${t.title}" is already set to ${words}.`, { candidate_id: t.candidate_id, video_format });
+      }
+      if (t.script) {
+        return reply(`"${t.title}" has a script, version ${t.script.version}. Making it ${words} requires a rewrite. `
+          + `Nothing changed. Ask if he wants to replace this script. After his yes use tce_write_script with replace true and video_format ${video_format}.`,
+        { ok: false, code: 'has_script', candidate_id: t.candidate_id, version: t.script.version, expected_packet_id: t.script.packet_id, video_format });
+      }
+      if (rehearsing()) return reply(`Rehearsal. Would set "${t.title}" to ${words}. Nothing changed.`,
+        { rehearsal: true, candidate_id: t.candidate_id, video_format });
+      const result = await call('POST', `/editorial/topics/${t.candidate_id}/length`, {
+        video_format, expect_video_format: previous, by: 'voice',
+      });
+      if (!result.ok) return spokenError(result, 'change the length');
+      const id = randomUUID();
+      remember({ kind: 'length', id, title: t.title, candidate_id: t.candidate_id, previous,
+        set: video_format, summary: `the length of "${t.title}"` });
+      return reply(`Set "${t.title}" to ${words}. No script started.`,
+        { ...result.data, candidate_id: t.candidate_id, video_format, change_id: id });
+    },
+  );
+
   // ------------------------------------------------------------------ jobs
 
   server.tool(
     'tce_write_script',
-    'Start writing the script for a topic. Takes a few minutes on his PC worker; this returns at '
+    'Write or resize the script in the requested video_format. Omit it to keep the existing length. Takes a few minutes on his PC worker; this returns at '
       + 'once. Tell him it has started; tce_jobs says when it is ready. If the topic already has a '
       + 'script (tce_topic says "Script version N"), writing a new one replaces the current script '
       + 'when it finishes, together with any edits made to it meanwhile. So this refuses and reads '
@@ -1356,6 +1483,11 @@ export function register(server, call, { reply, failure, shortId }) {
       type: 'object',
       properties: {
         topic: TOPIC_ID,
+        video_format: LENGTH,
+        expected_packet_id: {
+          type: 'string',
+          description: 'On resize, the packet_id of the exact script version he agreed to replace. Take it from tce_topic or the read-back.',
+        },
         replace: {
           type: 'boolean',
           description: 'Only after he agreed to replace the script the topic already has.',
@@ -1363,29 +1495,50 @@ export function register(server, call, { reply, failure, shortId }) {
       },
       required: ['topic'],
     },
-    async ({ topic, replace }) => {
+    async ({ topic, replace, video_format, expected_packet_id }) => {
       const found = await byId(topic);
       if (found.stop) return found.stop;
       const t = found.topic;
-      const hasScript = (version, status) => reply(
-        `"${t.title}" already has a script (version ${version}, ${status}). A new one replaces it `
+      // An owner who asks to write a suggestion from a filtered queue
+      // expects the length they just heard. A new explicit choice wins.
+      if (!video_format && !t.script && t.video_length_suggested && LENGTH.enum.includes(t.video_length)) {
+        video_format = t.video_length;
+      }
+      const format = video_format ? { video_format } : {};
+      const requested = video_format ? ` at ${VIDEO_LENGTHS[video_format]}` : '';
+      if (replace && expected_packet_id && t.script?.packet_id !== expected_packet_id) {
+        const latest = t.script ? `version ${t.script.version}` : 'no current script';
+        return reply(`The script for "${t.title}" changed. It now has ${latest}. Nothing started. Read the topic again and ask before replacing it.`,
+          { ok: false, code: 'changed', candidate_id: t.candidate_id });
+      }
+      const hasScript = (version, status, packet_id = t.script?.packet_id) => reply(
+        `"${t.title}" already has a script (version ${version}, ${status}). A new one${requested} replaces it `
           + 'when it is written, together with any edits made to it meanwhile. Nothing was started. '
-          + 'Ask him if he wants it rewritten; if he says yes, call tce_write_script again with replace true.',
-        { ok: false, code: 'has_script', version, candidate_id: t.candidate_id },
+          + 'Ask him if he wants it rewritten. After his yes, call tce_write_script again with replace true'
+          + (video_format ? ` and video_format ${video_format}.` : '.'),
+        { ok: false, code: 'has_script', version, candidate_id: t.candidate_id, expected_packet_id: packet_id, ...format },
       );
       if (t.script && !replace) return hasScript(t.script.version, t.script.status);
+      if (rehearsing()) return reply(`Rehearsal. Would write "${t.title}"${requested}. No script started.`,
+        { rehearsal: true, started: false, candidate_id: t.candidate_id, ...format });
       const result = await call('POST', `/editorial/candidates/${t.candidate_id}/packet`, {
-        replace: Boolean(replace),
+        replace: Boolean(replace), ...format,
+        ...(replace && (expected_packet_id || video_format) && t.script?.packet_id
+          ? { expected_packet_id: t.script.packet_id } : {}),
         by: 'voice',
       });
       const detail = result.data?.detail;
-      if (result.status === 409 && detail?.code === 'has_script') return hasScript(detail.version, detail.status);
+      if (result.status === 409 && detail?.code === 'has_script') return hasScript(detail.version, detail.status, detail.packet_id);
       const already = result.status === 409 && /already being written/.test(String(detail || ''));
       if (!result.ok && !already) return spokenError(result, 'start the script');
+      if (already && video_format) {
+        return reply(`A script for "${t.title}" is already being written. No new length was applied. Check it after the current job finishes.`,
+          { started: false, code: 'already_running', candidate_id: t.candidate_id });
+      }
       const replaces = already ? null : result.data?.replaces_version ?? null;
       const rewriteId = already ? null : result.data?.rewrite_id ?? null;
       track({
-        kind: 'script', title: t.title, candidate_id: t.candidate_id, replaces_version: replaces,
+        kind: 'script', title: t.title, candidate_id: t.candidate_id, replaces_version: replaces, ...format,
       });
       if (Number.isInteger(replaces)) {
         // Undoable like any other change of this call, by the rewrite's id: the
@@ -1404,9 +1557,9 @@ export function register(server, call, { reply, failure, shortId }) {
       return reply(
         already
           ? `The script for "${t.title}" is already being written. I will say when it is ready.`
-          : `Started ${replaces ? 'a new script' : 'the script'} for "${t.title}". It takes a few minutes; I will say when it is ready.${when}${change}`,
+          : `Started ${replaces ? 'a new script' : 'the script'} for "${t.title}"${requested}. It takes a few minutes. I will say when it is ready.${when}${change}`,
         {
-          started: !already, candidate_id: t.candidate_id, replaces_version: replaces, change_id: rewriteId,
+          started: !already, candidate_id: t.candidate_id, ...format, replaces_version: replaces, change_id: rewriteId,
         },
       );
     },
@@ -1481,6 +1634,7 @@ export function register(server, call, { reply, failure, shortId }) {
       type: 'object',
       properties: {
         said: { type: 'string', description: 'His own words describing the idea, as close to verbatim as you have them.' },
+        video_format: LENGTH,
         idea: { type: 'string', description: 'The idea in one plain line, the line you read back to him.' },
         angle: { type: 'string', description: 'Optional: the angle or example he gave, in his words.' },
         confirmed: { type: 'boolean', description: 'True only after he said yes to the read-back.' },
@@ -1488,7 +1642,9 @@ export function register(server, call, { reply, failure, shortId }) {
       },
       required: ['said', 'idea'],
     },
-    async ({ said, idea, angle, confirmed, write_script }) => {
+    async ({ said, idea, angle, confirmed, write_script, video_format }) => {
+      const format = video_format ? { video_format } : {};
+      const length = video_format ? ` (${VIDEO_LENGTHS[video_format]})` : '';
       const words = String(said || '').trim();
       const line = String(idea || '').trim();
       if (words.length < 3 || line.length < 3) {
@@ -1497,24 +1653,24 @@ export function register(server, call, { reply, failure, shortId }) {
       const scriptToo = write_script !== false;
       if (!confirmed) {
         return reply(
-          `Read this back to him and ask if it is right: "${line}"${angle ? ` (angle: ${String(angle).trim()})` : ''}. `
+          `Read this back to him and ask if it is right: "${line}"${angle ? ` (angle: ${String(angle).trim()})` : ''}${length}. `
             + (scriptToo ? 'If he says yes it is checked, saved if it passes, and its script is started. ' : 'If he says yes it is checked and saved if it passes. ')
             + 'Nothing is saved until you call tce_new_idea again with confirmed true.',
-          { ok: false, code: 'read_back', idea: line, saved: false },
+          { ok: false, code: 'read_back', idea: line, ...format, saved: false },
         );
       }
       const callId = String(process.env.TCE_VOICE_CALL_ID || process.env.KMBOT_VOICE_SESSION || '').trim() || null;
       const rehearsal = rehearsing();
       const result = await call('POST', '/editorial/spoken-idea', {
         said: words, idea: line, angle: angle ? String(angle).trim() : null,
-        call_id: callId, write_script: scriptToo, by: 'voice', ...(rehearsal ? { rehearsal: true } : {}),
+        call_id: callId, write_script: scriptToo, ...format, by: 'voice', ...(rehearsal ? { rehearsal: true } : {}),
       });
       if (!result.ok) return spokenError(result, 'save the idea');
-      track({ kind: 'idea', title: line, run_id: result.data.run_id, write_script: scriptToo });
+      track({ kind: 'idea', title: line, ...format, run_id: result.data.run_id, write_script: scriptToo });
       return reply(
-        `Checking "${line}" against the four checks now${scriptToo ? '; if it passes its script starts by itself' : ''}. `
+        `Checking "${line}"${length} against the four checks now${scriptToo ? '; if it passes its script starts by itself' : ''}. `
           + 'I will say how it went.',
-        { started: true, run_id: result.data.run_id, ...(rehearsal ? { rehearsal: true } : {}) },
+        { started: true, run_id: result.data.run_id, ...format, ...(rehearsal ? { rehearsal: true } : {}) },
       );
     },
   );
@@ -1545,7 +1701,7 @@ export function register(server, call, { reply, failure, shortId }) {
       + '(from typewriter and poem pages). A wedding emcee and coach\'s: "wedding_news" (weddings in the '
       + 'news), "dance_floor_stories" (from her dance floor prompts) and "party_craft" (from party craft '
       + 'pages). "news" on either is its news lane. '
-      + 'If he did not say a number or a type, ask once in a short sentence, then go. '
+      + 'For owner video lengths use video_formats independently of type. Default to any type unless his seat says otherwise. '
       + 'Give the topic or angle he named; leave it out for "surprise me". Every idea goes through the '
       + 'four checks and is saved only if it passes; a repeat of one on his list is not saved twice. Takes '
       + 'several minutes and returns at once: tce_jobs reports it on this call, and if he hangs up the new '
@@ -1556,11 +1712,14 @@ export function register(server, call, { reply, failure, shortId }) {
       properties: {
         topic: { type: 'string', description: 'The topic or angle he named. Leave out for "surprise me".' },
         count: { type: 'integer', minimum: 1, maximum: 10, description: 'How many new topics he wants. Default 3.' },
+        video_formats: LENGTHS,
         type: { type: 'string', enum: FIND_TYPES, description: 'The type of video he asked for. Default any.' },
         days: { type: 'integer', minimum: 1, description: 'How far back in his calls or commits, in days ("last two weeks" = 14, "last three months" = 90). Up to 300 days for builds or 180 for calls. Longer windows are clipped and reported. Default 21.' },
       },
     },
-    async ({ topic, count, type, days }) => {
+    async ({ topic, count, type, days, video_formats }) => {
+      const lengths = lengthList(video_formats);
+      const formats = lengths.length ? { video_formats: lengths } : {};
       const about = String(topic || '').trim();
       const n = Math.max(1, Math.min(10, Number.isInteger(count) ? count : 3));
       const kind = FIND_TYPES.includes(type) ? type : 'any';
@@ -1580,14 +1739,14 @@ export function register(server, call, { reply, failure, shortId }) {
         ? ` (${MAX_DAYS} days is the furthest I look back, not the ${asked} you asked for)` : '';
       const rehearsal = rehearsing();
       const result = await call('POST', '/editorial/idea-research', {
-        topic: about || null, by: 'voice', count: n, type: kind, days: back,
+        topic: about || null, by: 'voice', count: n, type: kind, days: back, ...formats,
         ...(rehearsal ? { rehearsal: true } : {}),
       });
       if (!result.ok) return spokenError(result, 'start the research');
       const title = about || 'what you have been working on';
-      track({ kind: 'idea_research', idea_type: kind, title, run_id: result.data.run_id });
+      track({ kind: 'idea_research', idea_type: kind, ...formats, title, run_id: result.data.run_id });
       const word = LANE_WORD[kind] || kind;
-      const what = `${n} new ${kind === 'any' ? '' : `${word} `}topic${n === 1 ? '' : 's'}`;
+      const what = `${n} new ${lengths.length ? lengthWords(lengths) + ' ' : ''}${kind === 'any' ? '' : `${word} `}topic${n === 1 ? '' : 's'}`;
       const where = kind === 'coaching' ? ` from your calls of the last ${back} days${cut}`
         : kind === 'build' ? ` from your commits of the last ${back} days${cut}`
         : kind === 'magic_clip' ? ' from your clips'
@@ -1605,7 +1764,7 @@ export function register(server, call, { reply, failure, shortId }) {
       return reply(
         `Started looking for ${what}${where}. It takes a few minutes; I will say what it found. `
           + 'If you hang up, they will be on your Topics page and your phone gets a notification.',
-        { started: true, run_id: result.data.run_id, ...(rehearsal ? { rehearsal: true } : {}) },
+        { started: true, run_id: result.data.run_id, ...formats, ...(rehearsal ? { rehearsal: true } : {}) },
       );
     },
   );
@@ -1671,11 +1830,12 @@ export function register(server, call, { reply, failure, shortId }) {
       // so tce_jobs says when it is ready like any other script.
       if (job.kind === 'idea' && res.saved && res.script_started && !job.script_tracked) {
         job.script_tracked = true;
-        track({ kind: 'script', title: res.title || job.title, candidate_id: res.candidate_id, replaces_version: null });
+        track({ kind: 'script', title: res.title || job.title, candidate_id: res.candidate_id,
+          replaces_version: null, video_format: res.video_format || job.video_format });
       }
       if (job.kind === 'idea_research' && Array.isArray(res.ideas) && res.ideas.length) {
         const ideas = res.ideas.filter((t) => t.candidate_id && t.title)
-          .map(({ candidate_id, title }) => ({ candidate_id, title }));
+          .map((t) => ({ candidate_id: t.candidate_id, title: t.title, ...videoDetails(t) }));
         if (ideas.length) return { state: 'done', ideas, idea_type: res.kind,
           said: (d.said || 'is done') + ' Open the first saved topic by id ' + shortId(ideas[0].candidate_id)
             + ' and discuss it before moving on.' };
@@ -1719,12 +1879,15 @@ export function register(server, call, { reply, failure, shortId }) {
       fresh.forEach((r) => { r.job.announced = true; });
       if (fresh.length) save();
       const jobs = rows.map((r) => ({
-        kind: r.job.kind, title: r.job.title, candidate_id: r.job.candidate_id, state: r.state,
+        kind: r.job.kind, title: r.job.title, candidate_id: r.candidate_id || r.job.candidate_id, state: r.state,
+        ...(r.job.video_format ? { video_format: r.job.video_format } : {}),
+        ...(r.job.video_formats ? { video_formats: r.job.video_formats } : {}),
         ...(r.ideas ? { ideas: r.ideas } : {}),
       }));
       if (!shown.length) return reply('Nothing new has finished yet.', { jobs });
       const lines = shown.map((r) => {
-        const head = `${JOB_WORDS[r.job.kind]} for "${r.job.title}" ${r.said}`;
+        const requested = r.job.video_formats ? ' (' + lengthWords(r.job.video_formats) + ')' : videoNote(r.job);
+        const head = `${JOB_WORDS[r.job.kind]} for "${r.job.title}"${requested} ${r.said}`;
         // A state sentence can end in its own full stop (a new version's status does).
         const base = /[.!?]$/.test(head) ? head : `${head}.`;
         const version = Number.isInteger(r.replaced) ? r.replaced : r.job.replaces_version;

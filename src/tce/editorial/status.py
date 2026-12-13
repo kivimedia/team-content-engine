@@ -170,6 +170,8 @@ async def latest_selection_run(
             run["rank"] = job
         else:
             run["jobs"].append((meta, job))
+            run["video_formats"] = meta.get("video_formats", [])
+            run["scoped"] = meta.get("scoped", False)
     if not runs:
         return None
 
@@ -305,6 +307,8 @@ async def latest_selection_run(
         "rank": rank_row,
         "shards_expected": total,
         "max_candidates": run["max_candidates"],
+        "video_formats": run.get("video_formats", []),
+        "scoped": run.get("scoped", False),
         "retry_at": _iso_naive(retry_at),
     }
 

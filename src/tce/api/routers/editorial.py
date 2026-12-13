@@ -72,7 +72,28 @@ def get_editorial_sessionmaker() -> Any:
 # ---------------------------------------------------------------------------
 
 
-class SelectRequest(BaseModel):
+class IdeaLengthRequest(BaseModel):
+    video_formats: list[str] | str | None = None
+
+
+def _idea_lengths(ws: uuid.UUID, requested: Any, *, single: bool = False) -> list[str]:
+    """Validate before starting work, even on a rehearsal or a reserve count."""
+    from tce.editorial import news_rules, video_formats
+
+    if not requested:
+        return []
+    try:
+        lengths = video_formats.normalize_formats(requested)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if single and len(lengths) > 1:
+        raise HTTPException(status_code=422, detail="Choose one length for this idea.")
+    if lengths and not news_rules.owner_policy(ws):
+        raise HTTPException(status_code=404, detail="Length selection is unavailable here.")
+    return lengths
+
+
+class SelectRequest(IdeaLengthRequest):
     week_start: date
     max_candidates: int = Field(default=6, ge=0, le=MAX_CANDIDATES_CAP)
 
@@ -105,6 +126,8 @@ class StartPacketRequest(BaseModel):
     # "Regenerate") keeps the old behaviour.
     replace: bool | None = None
     by: str | None = None
+    video_format: str | None = None
+    expected_packet_id: uuid.UUID | None = None
 
 
 def _parse_uuid(value: str, what: str = "id") -> uuid.UUID:
@@ -134,7 +157,8 @@ async def _get_candidate(db, ws: uuid.UUID, candidate_id: str) -> TopicCandidate
 
 
 async def _run_selection(
-    sm: Any, ws: uuid.UUID, week_start: date, max_candidates: int, run_id: uuid.UUID
+    sm: Any, ws: uuid.UUID, week_start: date, max_candidates: int, run_id: uuid.UUID,
+    video_formats: list[str] | None = None,
 ) -> None:
     """Run or resume one selection. A run_id whose jobs already exist is resumed."""
     key = week_start.isoformat()
@@ -149,6 +173,7 @@ async def _run_selection(
             week_start,
             max_candidates=max_candidates,
             selection_run_id=run_id,
+            **({"video_formats": video_formats} if video_formats else {}),
             on_activity=on_activity,
         )
     except Exception as exc:  # surfaced in status; never silently "done"
@@ -189,6 +214,7 @@ async def start_selection(
     ws: uuid.UUID = Depends(require_private_workspace),
     sm: Any = Depends(get_editorial_sessionmaker),
 ) -> dict[str, Any]:
+    lengths = _idea_lengths(ws, body.video_formats)
     key = body.week_start.isoformat()
     if job_status.is_running(ws, "select", key):
         raise HTTPException(status_code=409, detail="selection already running for this week")
@@ -200,6 +226,8 @@ async def start_selection(
         previous
         and previous["resumable"]
         and previous["max_candidates"] in (None, body.max_candidates)
+        and set(previous.get("video_formats", [])) == set(lengths)
+        and not previous.get("scoped")
     )
     run_id = uuid.UUID(previous["selection_run_id"]) if resume and previous else uuid.uuid4()
     job_status.start(
@@ -209,11 +237,12 @@ async def start_selection(
         "Resuming interrupted selection" if resume else "Queued selection",
         selection_run_id=str(run_id),
         week_start=key,
-        resumed=resume,
+        resumed=resume, video_formats=lengths,
     )
-    background.add_task(_run_selection, sm, ws, body.week_start, body.max_candidates, run_id)
+    background.add_task(_run_selection, sm, ws, body.week_start, body.max_candidates, run_id, lengths)
     return {
         "selection_run_id": str(run_id),
+        "video_formats": lengths,
         "resumed": resume,
         "status": "running",
         "candidates": [],
@@ -228,6 +257,8 @@ async def selection_status(
     ws: uuid.UUID = Depends(require_private_workspace),
     sm: Any = Depends(get_editorial_sessionmaker),
 ) -> dict[str, Any]:
+    from tce.editorial import news_rules
+
     key = week_start.isoformat()
     start, _ = week_bounds(week_start)
     async with open_session(sm) as db:
@@ -249,6 +280,7 @@ async def selection_status(
         "job": _pick_status(entry, durable, "No selection on record"),
         "durable": durable,
         "persisted_counts": counts,
+        "can_choose_lengths": news_rules.owner_policy(ws),
     }
 
 
@@ -448,6 +480,7 @@ async def _run_packet(
     *,
     rewrite_id: uuid.UUID | None = None,
     by: str | None = None,
+    resize: str | None = None,
 ) -> None:
     key = str(candidate_id)
 
@@ -482,6 +515,7 @@ async def _run_packet(
             on_activity=on_activity,
             resume_job_id=resume_job_id,
             on_saved=on_saved,
+            **({"resize": resize} if resize else {}),
         )
     except Exception as exc:
         logger.exception("editorial.packet_failed", workspace_id=str(ws), candidate_id=key)
@@ -570,7 +604,29 @@ async def start_packet(
         if job_status.is_running(ws, "packet", str(cid)):
             raise HTTPException(status_code=409, detail="packet already being written")
         existing = await current_packet(db, ws, cid)
-        if existing is not None and body is not None and body.replace is False:
+        resize = None
+        if body and body.expected_packet_id and (existing is None or existing.id != body.expected_packet_id):
+            raise HTTPException(409, detail="The script changed. Open its latest version.")
+        if body and body.video_format is not None:
+            from tce.editorial import lineup, video_formats
+
+            try:
+                kind = video_formats.normalize_format(body.video_format)
+                cand = await video_formats.editable_topic(db, ws, cid)
+                latest = await current_packet(db, ws, cid)
+                if latest is not existing:
+                    raise HTTPException(409, detail="The script changed. Open its latest version.")
+            except lineup.LineupError as exc:
+                raise HTTPException(exc.status, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(422, detail=str(exc)) from exc
+            if existing is None:
+                video_formats.assign(cand, kind)
+            else:
+                resize = video_formats.resize_header(cand, existing, kind)
+        if existing is not None and body is not None and (
+            body.replace is False or (resize and body.replace is not True)
+        ):
             raise HTTPException(
                 status_code=409,
                 detail={
@@ -589,8 +645,8 @@ async def start_packet(
         replaces_version = existing.version if existing is not None else None
         # A rewrite asked for by someone (the voice agent says who) is recorded
         # when it is saved, under this id, so it is listed and can be undone.
-        rewrite_id = uuid.uuid4() if existing is not None and body is not None and body.by else None
-        rewrite_by = body.by if rewrite_id is not None and body is not None else None
+        rewrite_id = uuid.uuid4() if existing is not None and body and (body.by or resize) else None
+        rewrite_by = (body.by or "ziv") if rewrite_id and body else None
         previous = await job_status.latest_packet_job(db, ws, cid)
         # An interrupted packet job (restart, timeout, capacity wait, written but
         # unsaved) is resumed; a finished or failed one is regenerated with a fresh
@@ -612,6 +668,11 @@ async def start_packet(
             rewrite_id = carried[0]
             rewrite_by = rewrite_by or carried[1] or "voice"
         park = await job_status.capacity_park(db)
+        if body and body.video_format is not None:
+            # Never replay a prompt for a different duration or an obsolete script.
+            if resume_job_id:
+                raise HTTPException(409, detail="A prior script request is still waiting to finish.")
+            await db.commit()
     job_status.start(
         ws,
         "packet",
@@ -624,7 +685,8 @@ async def start_packet(
     )
     if rewrite_id is not None:
         background.add_task(
-            _run_packet, sm, ws, cid, resume_job_id, rewrite_id=rewrite_id, by=rewrite_by
+            _run_packet, sm, ws, cid, resume_job_id, rewrite_id=rewrite_id, by=rewrite_by,
+            **({"resize": resize} if resize else {}),
         )
     else:
         background.add_task(_run_packet, sm, ws, cid, resume_job_id)
@@ -634,6 +696,7 @@ async def start_packet(
         # The version current now. The one it really replaces is the one current
         # when it is saved; it stays readable, and undo-rewrite puts it back.
         "replaces_version": replaces_version,
+        **({"video_format": kind} if body and body.video_format is not None else {}),
         "rewrite_id": str(rewrite_id) if rewrite_id else None,
         "candidate_id": str(cid),
         "status_url": f"/api/v1/editorial/candidates/{cid}/packet-status",
@@ -1228,6 +1291,8 @@ async def packet_voice_pass(
 
 @router.post("/more-ideas")
 async def more_ideas(
+    body: IdeaLengthRequest | None = None,
+    video_formats: str | None = None,
     limit: int = Query(more_ideas_service.DEFAULT_LIMIT, ge=1, le=more_ideas_service.MAX_LIMIT),
     ws: uuid.UUID = Depends(require_private_workspace),
     sm: Any = Depends(get_editorial_sessionmaker),
@@ -1239,17 +1304,19 @@ async def more_ideas(
     reserve is empty, because "nothing left" is an answer, not an error.
     """
     async with open_session(sm) as db:
-        return await more_ideas_service.offer_more(db, ws, limit)
+        requested = body.video_formats if body and body.video_formats is not None else video_formats
+        return await more_ideas_service.offer_more(db, ws, limit, video_formats=_idea_lengths(ws, requested))
 
 
 @router.get("/more-ideas")
 async def more_ideas_available(
+    video_formats: str | None = None,
     ws: uuid.UUID = Depends(require_private_workspace),
     sm: Any = Depends(get_editorial_sessionmaker),
 ) -> dict[str, Any]:
     """How many more ideas are waiting, so a button can say so before it is pressed."""
     async with open_session(sm) as db:
-        ready = await more_ideas_service.available(db, ws)
+        ready = await more_ideas_service.available(db, ws, video_formats=_idea_lengths(ws, video_formats))
     return {"available": len(ready)}
 
 

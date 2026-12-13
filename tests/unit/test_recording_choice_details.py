@@ -3,7 +3,7 @@ from tests.unit.test_recording_studio_js import run_js
 
 def test_record_choices_distinguish_assigned_hooks_trends_and_suggestions():
     examples = [
-        {"video_length": "short", "visual_hooks": [{"id": "proof-pop", "name": "Proof Pop"}]},
+        {"video_length": "short", "estimated_seconds": 46, "visual_hooks": [{"id": "proof-pop", "name": "Proof Pop"}]},
         {"video_length": "medium", "trend_formats": [{"id": "never-again", "name": "Never again"}]},
         {"video_length": "regular", "visual_hook_offer": {"id": "proof-pop", "name": "Proof Pop"}},
         {"video_length": "short", "assigned_visual_hook_name": "Proof Pop",
@@ -12,8 +12,10 @@ def test_record_choices_distinguish_assigned_hooks_trends_and_suggestions():
     ]
     data = run_js("ideas.map(recordingFacts)", helpers=("recordingFacts",), ideas=examples)
     assert [row["length"] for row in data] == [
-        "Super short", "1m video", "Regular length", "Super short", "Regular length"
+        "Super short", "Medium", "Regular", "Super short", "Regular"
     ]
+    assert [row["range"] for row in data[:3]] == ["10–20 sec", "30–60 sec", "2–3 min"]
+    assert data[0]["estimate"] == 46 and data[1]["estimate"] == 0
     assert data[0]["hooks"] == ["Proof Pop"]
     assert data[1]["trends"] == ["Never again"]
     assert not data[2]["hooks"] and data[2]["status"] == "No hook assigned"

@@ -18,7 +18,7 @@ from tce.models.editorial import RecordingPacket, TopicCandidate
 async def page_packets(
     db: AsyncSession, ws: uuid.UUID, ids: list[uuid.UUID]
 ) -> dict[uuid.UUID, Any]:
-    """Only the latest active opening per visible topic, without loading entire scripts."""
+    """Fetch the current opening and spoken lines in one query per page."""
     packet = RecordingPacket
     latest = (
         select(packet.candidate_id, func.max(packet.version).label("version"))
@@ -27,7 +27,7 @@ async def page_packets(
         .subquery()
     )
     result = await db.execute(
-        select(packet.id, packet.candidate_id, packet.selected_hook_id, packet.hook_options)
+        select(packet.id, packet.candidate_id, packet.selected_hook_id, packet.hook_options, packet.script_phrases)
         .join(latest, (packet.candidate_id == latest.c.candidate_id) & (packet.version == latest.c.version))
         .where(packet.workspace_id == ws)
     )
@@ -117,24 +117,40 @@ def add_video_details(
             idea = {"kind": choice["kind"], "text": choice["name"], "selected": False}
             break
 
-        assigned = video_formats.assignment(candidate)
-        suggested = not assigned and packet is None and not (row.get("script_request") or {}).get("pending")
-        if suggested:
-            # The stored title of a rejected candidate is a gate code. The card
-            # has the actual idea and angle he dictated.
-            topic = candidate
-            if row.get("idea"):
-                topic = SimpleNamespace(title=row["idea"], lesson=row.get("angle") or "", public_angle="")
-            length = video_formats.preference(topic)[0]
-        else:
-            length = recording_length(candidate, packet)
+        row.update(length_details(candidate, packet, row))
         row.update(
-            video_format=assigned,
-            video_length=length,
-            video_length_suggested=suggested,
             assigned_visual_hook_name=visual.name if visual else None,
             assigned_trend_name=trend.name if trend else None,
             trend_based=bool(origin) or _trend_source(candidate),
             hook_idea=idea or _spoken_idea(packet),
             no_visual_hook=no_visual,
         )
+
+
+def length_details(candidate, packet, row=None) -> dict[str, Any]:
+    """Resolve an owner card, keeping a recommendation distinct from a saved choice."""
+    from tce.editorial import packets
+
+    row = row or {}
+    assigned = video_formats.assignment(candidate)
+    pending = (row.get("script_request") or {}).get("pending")
+    suggested = not assigned and packet is None and not pending
+    topic = candidate
+    if row.get("idea"):
+        topic = SimpleNamespace(title=row["idea"], lesson=row.get("angle") or "", public_angle="")
+    length = video_formats.preference(topic)[0] if suggested else recording_length(candidate, packet)
+    timing = packets._timing(assigned or "untagged", list(getattr(packet, "script_phrases", None) or []))
+    locked = bool(
+        pending or row.get("filmed") or row.get("on_the_way") or row.get("frozen_reason")
+        or row.get("decision") == "improve" or getattr(candidate, "status", None) in ("withdrawn", "published", "recorded", "rejected")
+    )
+    return {
+        "video_format": assigned,
+        "video_length": length,
+        "video_length_suggested": suggested,
+        "has_script": packet is not None,
+        "packet_id": str(packet.id) if packet is not None else None,
+        "length_locked": locked,
+        "estimated_seconds": timing["seconds"],
+        "length_in_range": timing["in_range"],
+    }

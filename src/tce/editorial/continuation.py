@@ -341,7 +341,7 @@ def _assignment_names(ws: uuid.UUID, upload: RecordingUpload) -> dict[str, str |
 
 async def waiting_list(db: AsyncSession, ws: uuid.UUID) -> list[dict[str, Any]]:
     """The studio's "To continue recording" tab: oldest sent first."""
-    from tce.editorial.recording_length import recording_length
+    from tce.editorial.recording_length import recording_details
 
     uploads = [
         u
@@ -379,7 +379,7 @@ async def waiting_list(db: AsyncSession, ws: uuid.UUID) -> list[dict[str, Any]]:
                 "big_idea": candidate.lesson,
                 "bullets": packet.bullets or [],
                 "script_phrases": packet.script_phrases or [],
-                "video_length": recording_length(candidate, packet),
+                **recording_details(candidate, packet),
                 **_assignment_names(ws, upload),
                 # The opening was already chosen and said: the rest has no hook step.
                 "hook_options": [],

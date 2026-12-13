@@ -192,6 +192,7 @@ VOICE_TOOLS = [
     "tce_set_openings",
     "tce_reorder_week",
     "tce_undo",
+    "tce_set_length",
     "tce_write_script",
     "tce_more_hooks",
     "tce_research",
@@ -407,3 +408,36 @@ def test_a_restart_mid_call_keeps_the_last_change_and_the_jobs(sdk_installed, tm
     assert 'Research for "Nobody opens the report" is still going' in jobs
     assert "Undone" in undo
     assert out["sent"][-1]["key"] == f"POST /editorial/change-sets/{CS}/undo"
+
+
+@pytest.mark.parametrize("length", ["short", "medium", "regular"])
+def test_voice_preserves_chosen_length_in_script_and_new_idea(sdk_installed, tmp_path, length):
+    out = run({
+        "families": "voice",
+        "steps": [
+            step("tce_write_script", topic=CID, video_format=length),
+            step("tce_new_idea", said="Make a video on building trust", idea="How to build trust",
+                 video_format=length, confirmed=True),
+        ],
+        "responses": {
+            "GET /editorial/voice/topic": FOUND,
+            f"POST /editorial/candidates/{CID}/packet": {"data": {"status": "running"}},
+            "POST /editorial/spoken-idea": {"status": 202, "data": {"run_id": CS}},
+        },
+    }, tmp_path)
+    writes = [req["body"] for req in out["sent"] if req["key"].startswith("POST ")]
+    assert [body.get("video_format") for body in writes] == [length, length], writes
+    assert all(length in heard(result).lower() for result in out["results"])
+
+
+def test_voice_finds_short_or_medium_builds_without_requesting_regular(sdk_installed, tmp_path):
+    out = run({
+        "families": "voice",
+        "steps": [step("tce_find_ideas", type="build", count=4, video_formats=["short", "medium"])],
+        "responses": {"POST /editorial/idea-research": {"status": 202, "data": {"run_id": CS}}},
+    }, tmp_path)
+    sent = out["sent"][0]["body"]
+    assert sent["type"] == "build" and sent["count"] == 4
+    assert sent.get("video_formats") == ["short", "medium"], sent
+    said = heard(out["results"][0]).lower()
+    assert "short" in said and "medium" in said and "regular" not in said

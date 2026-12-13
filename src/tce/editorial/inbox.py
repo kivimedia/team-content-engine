@@ -177,7 +177,7 @@ async def _briefs_for(
 
 
 async def _packet_counts(
-    db: AsyncSession, ws: uuid.UUID, candidate_ids: list[uuid.UUID]
+    db: AsyncSession, ws: uuid.UUID, candidate_ids: list[uuid.UUID], *, active_only=False
 ) -> dict[uuid.UUID, int]:
     if not candidate_ids:
         return {}
@@ -186,6 +186,7 @@ async def _packet_counts(
         .where(
             RecordingPacket.workspace_id == ws,
             RecordingPacket.candidate_id.in_(candidate_ids),
+            RecordingPacket.status != "superseded" if active_only else True,
         )
         .group_by(RecordingPacket.candidate_id)
     )
@@ -428,6 +429,7 @@ async def list_topics(
     ws: uuid.UUID,
     *,
     filter_key: str = "best",
+    video_formats: list[str] | None = None,
     limit: int = 30,
     offset: int = 0,
 ) -> dict[str, Any]:
@@ -513,6 +515,33 @@ async def list_topics(
 
     if owner and filter_key == "best":
         rows.sort(key=lambda r: r.get("pitch_revision", {}).get("updated_at", ""), reverse=True)
+    by_id = {c.id: c for c in candidates}
+    requests = {}
+    if owner and rows:
+        from tce.editorial import status as job_status
+
+        # Filter on exactly the same saved / suggested value as the visible card.
+        # Resolve script presence in bulk before slicing, including later pages.
+        subset = rows if video_formats else rows[offset : offset + limit]
+        visible_ids = [uuid.UUID(r["candidate_id"]) for r in subset]
+        requests = await job_status.packet_requests(db, ws, visible_ids)
+        if video_formats:
+            from tce.editorial.topic_video_details import length_details
+
+            scripted = await _packet_counts(db, ws, visible_ids, active_only=True)
+            matching = []
+            for row in rows:
+                cid = uuid.UUID(row["candidate_id"])
+                candidate = by_id[cid]
+                if scripted.get(cid):
+                    from tce.editorial.recording_length import recording_length
+
+                    kind = recording_length(candidate, None)
+                else:
+                    kind = length_details(candidate, None, {**row, "script_request": requests.get(cid)})["video_length"]
+                if kind in video_formats:
+                    matching.append(row)
+            rows = matching
     total = len(rows)
     page = rows[offset : offset + limit]
     if owner and page:
@@ -522,14 +551,16 @@ async def list_topics(
         ids_on_page = [uuid.UUID(row["candidate_id"]) for row in page]
         packets = await page_packets(db, ws, ids_on_page)
         for row in page:
-            packet = packets.get(uuid.UUID(row["candidate_id"]))
-            row["has_script"] = packet is not None
+            cid = uuid.UUID(row["candidate_id"])
+            packet = packets.get(cid)
+            row["script_request"] = job_status.rewrite_request(requests.get(cid)) if packet else requests.get(cid)
+            row["on_the_way"] = cid in taken
             if revision := row.get("pitch_revision"):
                 revision["script_updated"] = bool(packet and revision["packet_id"] == str(packet.id))
                 if not revision["script_updated"]:
                     revision.pop("packet_id", None)
         add_video_details(
-            ws, week_start_for(None).date().isoformat(), page, {c.id: c for c in candidates}, packets
+            ws, week_start_for(None).date().isoformat(), page, by_id, packets
         )
     if owner and filter_key == "news" and page:
         from tce.editorial.news_workflow import saved_news_fields
@@ -679,7 +710,18 @@ async def topic_room(
     if current is not None:
         request = job_status.rewrite_request(request)
 
+    from tce.editorial import news_rules
+
+    details = {}
+    if news_rules.owner_policy(ws):
+        from tce.editorial.topic_video_details import length_details
+
+        details["on_the_way"] = candidate.id in await taken_candidate_ids(db, ws, [candidate.id])
+        details.update(length_details(candidate, current, {
+            "script_request": request, **details, **_pitch_status(candidate, decision),
+        }))
     return {
+        **details,
         "candidate_id": str(candidate.id),
         "title": candidate.title,
         "lane": lane,

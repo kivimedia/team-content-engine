@@ -622,6 +622,17 @@ async def topic_detail(
     focus = ""
     solution = None
     if news_rules.owner_policy(ws):
+        from tce.editorial import status
+        from tce.editorial.lineup import week_start_for
+        from tce.editorial.topic_video_details import add_video_details
+
+        request = (await status.packet_requests(db, ws, [candidate.id])).get(candidate.id)
+        detail["script_request"] = status.rewrite_request(request) if packet else request
+        detail["on_the_way"] = candidate.id in await inbox_service.taken_candidate_ids(db, ws, [candidate.id])
+        add_video_details(
+            ws, week_start_for(None).date().isoformat(), [detail],
+            {candidate.id: candidate}, {candidate.id: packet},
+        )
         if candidate.news_item_id:
             from tce.editorial.news_workflow import saved_news_fields
 
@@ -1183,6 +1194,16 @@ async def undo_change_set(
     if target_type == "lineup":
         await _check_week_is_back(db, ws, target_id, inverse[0].after)
     said = f'Undone: "{original.summary}".'
+    if target_type == "packet" and any(o.op == "restore_version" for o in inverse):
+        from tce.editorial import video_formats
+
+        topic = await inbox_service.get_candidate(db, ws, packet.candidate_id)
+        if (topic.gates or {}).get("_length_versions"):
+            prior = next((o.before for o in ops if o.op == "restore_version"), None)
+            if prior and "video_format" in prior:
+                restored = await current_packet(db, ws, packet.candidate_id)
+                video_formats.assign(topic, prior["video_format"])
+                video_formats.remember_version(topic, restored, prior["video_format"])
     if _is_rewrite(original):
         title = (await inbox_service.get_candidate(db, ws, packet.candidate_id)).title
         said = (
@@ -1259,7 +1280,10 @@ async def _record_script_before(
     """
     for op in await change_service.load_operations(db, ws, change_set_id):
         if op.op == "restore_version":
-            op.before = {"value": _script_values(packet)}
+            from tce.editorial import video_formats
+
+            topic = await inbox_service.get_candidate(db, ws, packet.candidate_id)
+            op.before = {"value": _script_values(packet), "video_format": video_formats.assignment(topic)}
     await db.flush()
 
 
@@ -1343,6 +1367,13 @@ async def restore_script_version(
         )
         await _record_script_before(db, ws, change_set.id, current)
         result = await change_service.apply(db, ws, change_set.id, decided_by=actor)
+        if (candidate.gates or {}).get("_length_versions"):
+            from tce.editorial import video_formats
+
+            restored = await current_packet(db, ws, candidate.id)
+            length = video_formats.version_length(candidate, wanted)
+            video_formats.assign(candidate, length)
+            video_formats.remember_version(candidate, restored, length)
     except change_service.ChangeError as error:
         raise VoiceError(error.code, error.message, status=error.status) from error
     return {
@@ -1396,6 +1427,9 @@ async def record_rewrite(
     """
     actor = check_actor(by)
     now = _now()
+    from tce.editorial import video_formats
+
+    previous_length = {"video_format": video_formats.version_length(candidate, replaced)}
     change_set = EditorialChangeSet(
         id=rewrite_id,
         workspace_id=ws,
@@ -1424,7 +1458,7 @@ async def record_rewrite(
             seq=1,
             op="restore_version",
             field=None,
-            before={"value": _script_values(replaced)},
+            before={"value": _script_values(replaced), **previous_length},
             after={"value": _script_values(packet)},
             rationale="The new script replaced this one.",
             state="applied",

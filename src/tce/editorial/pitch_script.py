@@ -122,8 +122,7 @@ def _script_values(
             variant,
             news_terms=news_terms,
             forbid_asks=True,
-            # A pitch rewrite of a regular script stays close to its own length.
-            video_format="" if kind == "regular" else kind,
+            video_format=packets._script_length(candidate),
         )
         option[hook_scripts.SCRIPT_KEY] = {
             **hook_scripts.script_of(clean),

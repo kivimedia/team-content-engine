@@ -23,6 +23,8 @@ def result(kind="regular"):
         "Then explain the package you recommend.",
         "The buyer can picture their own event.",
     ]
+    if kind == "regular":
+        lines[1:] = [line + " Here is a worked example from the invitation." * 7 for line in lines[1:]]
     if kind == "medium":
         lines = [
             lines[0],

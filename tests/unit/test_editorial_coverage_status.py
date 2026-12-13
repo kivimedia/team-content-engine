@@ -394,10 +394,18 @@ def real_queue(monkeypatch, editorial_sessionmaker):
     """The real durable queue on the test database; nobody leases, so waits time out."""
     monkeypatch.setattr(settings, "llm_provider", "subscription")
 
+    import asyncio
+
+    # This fixture shares one in-memory SQLite connection between all shards.
+    # A concurrent commit there releases *every* shard's savepoints. Give each
+    # zero-timeout queue transaction exclusive use of that connection.
+    connection = asyncio.Lock()
+
     async def complete(req, *, wait_timeout_s=None, **kw):
-        return await llm_provider.complete(
-            req, wait_timeout_s=0, sessionmaker=editorial_sessionmaker, poll_interval_s=0.01, **kw
-        )
+        async with connection:
+            return await llm_provider.complete(
+                req, wait_timeout_s=0, sessionmaker=editorial_sessionmaker, poll_interval_s=0.01, **kw
+            )
 
     monkeypatch.setattr(tce.llm, "complete", complete)
     job_status.clear()

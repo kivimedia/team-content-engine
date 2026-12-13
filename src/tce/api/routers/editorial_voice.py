@@ -17,7 +17,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from tce.api.private_access import require_private_workspace
-from tce.api.routers.editorial import get_editorial_sessionmaker
+from tce.api.routers.editorial import IdeaLengthRequest, _idea_lengths, get_editorial_sessionmaker
 from tce.editorial import changes as change_service
 from tce.editorial import inbox as inbox_service
 from tce.editorial import lineup as lineup_service
@@ -376,6 +376,7 @@ async def get_research(
 
 
 class SpokenIdeaRequest(BaseModel):
+    video_format: str | None = None
     # His words as he said them, and the one-line idea the agent read back to him.
     said: str = Field(min_length=3, max_length=4000)
     idea: str = Field(min_length=3, max_length=2000)
@@ -388,7 +389,7 @@ class SpokenIdeaRequest(BaseModel):
     rehearsal: bool = False
 
 
-class IdeaResearchRequest(BaseModel):
+class IdeaResearchRequest(IdeaLengthRequest):
     # Empty means "surprise me": start from his own recent calls and commits.
     topic: str | None = Field(default=None, max_length=200)
     by: str = "voice"
@@ -430,6 +431,9 @@ async def start_spoken_idea(
     from tce.editorial import idea_lane
     from tce.editorial import status as job_status
 
+    lengths = _idea_lengths(ws, body.video_format, single=True)
+    length = lengths[0] if lengths else None
+    options = {"video_format": length} if length else {}
     run_id = uuid.uuid4()
     if body.rehearsal:
         # Refused exactly where the real path refuses it, so the test hears the same answer.
@@ -437,8 +441,9 @@ async def start_spoken_idea(
             raise HTTPException(
                 status_code=422, detail="an idea needs his words and a one-line summary"
             )
-        idea_lane.rehearse_spoken_idea(ws, run_id, idea=body.idea, write_script=body.write_script)
+        idea_lane.rehearse_spoken_idea(ws, run_id, idea=body.idea, write_script=body.write_script, **options)
         return {
+            **options,
             "run_id": str(run_id),
             "state": "done",
             "rehearsal": True,
@@ -448,7 +453,7 @@ async def start_spoken_idea(
         try:
             source, _moment = await idea_lane.record_spoken_idea(
                 db, ws, run_id=run_id, said=body.said, idea=body.idea, angle=body.angle,
-                by=body.by, call_id=body.call_id,
+                by=body.by, call_id=body.call_id, **options,
             )
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
@@ -456,13 +461,14 @@ async def start_spoken_idea(
         await db.commit()
     job_status.start(
         ws, idea_lane.KIND_SPOKEN, str(run_id), "Checking the idea against your four checks",
-        idea=body.idea, write_script=body.write_script,
+        idea=body.idea, write_script=body.write_script, **options,
     )
     background.add_task(
         idea_lane.run_spoken_idea, sm, ws, run_id, source_id,
-        write_script=body.write_script, by=body.by,
+        write_script=body.write_script, by=body.by, **options,
     )
     return {
+        **options,
         "run_id": str(run_id),
         "state": "running",
         "status_url": f"/api/v1/editorial/idea-runs/{run_id}",
@@ -492,11 +498,14 @@ async def start_idea_research(
         raise HTTPException(status_code=400, detail=f"type must be one of {', '.join(allowed)}")
     run_id = uuid.uuid4()
     days = body.days if body else idea_lane.SEED_DAYS
+    lengths = _idea_lengths(ws, body.video_formats if body else None)
+    options = {"video_formats": lengths} if lengths else {}
     if body is not None and body.rehearsal:
         result = await idea_lane.rehearse_idea_research(
-            sm, ws, run_id, topic=topic or None, count=count, kind=kind, days=days,
+            sm, ws, run_id, topic=topic or None, count=count, kind=kind, days=days, **options,
         )
         return {
+            **options,
             "run_id": str(run_id),
             "state": "done",
             "rehearsal": True,
@@ -508,13 +517,14 @@ async def start_idea_research(
         }
     job_status.start(
         ws, idea_lane.KIND_RESEARCH, str(run_id), "Starting the search",
-        topic=topic or None, count=count, type=kind,
+        topic=topic or None, count=count, type=kind, **options,
     )
     background.add_task(
         idea_lane.run_idea_research, sm, ws, run_id, topic=topic or None, count=count, kind=kind,
-        days=days,
+        days=days, **options,
     )
     return {
+        **options,
         "run_id": str(run_id),
         "state": "running",
         "topic": topic or None,

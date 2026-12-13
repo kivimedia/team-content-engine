@@ -82,6 +82,10 @@ def _continuing_rows(continuing: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [
         {
             "continue_upload_id": item["continue_upload_id"],
+            **{key: item[key] for key in (
+                "video_format", "video_length", "video_length_suggested", "estimated_seconds",
+                "assigned_visual_hook_name", "assigned_trend_name",
+            ) if key in item},
             "candidate_id": item["candidate_id"],
             "title": item["title"],
             "repeat_line": item.get("repeat_line"),

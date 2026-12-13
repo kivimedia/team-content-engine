@@ -11,11 +11,12 @@ function recordingFacts(idea) {
     .filter(name => typeof name === "string" && name.trim()).map(name => name.trim()))];
   const hooks = names(idea.assigned_visual_hook_name, idea.visual_hooks);
   const trends = names(idea.assigned_trend_name, idea.trend_formats);
-  const length = idea.video_length === "short" ? "Super short" :
-    idea.video_length === "medium" ? "1m video" : "Regular length";
+  const [length, range] = idea.video_length === "short" ? ["Super short", "10–20 sec"] :
+    idea.video_length === "medium" ? ["Medium", "30–60 sec"] : ["Regular", "2–3 min"];
+  const estimate = Math.round(idea.estimated_seconds || idea.timing?.seconds || 0);
   const status = hooks.length || trends.length ? "" :
     idea.no_visual_hook ? "No visual hook" : "No hook assigned";
-  return { length, hooks, trends, status };
+  return { length, range, estimate, hooks, trends, status };
 }
 
 function initialReaderMode(idea, preference) {
@@ -1130,7 +1131,8 @@ function rebindIdeas(ideas, next) {
       }
       row.appendChild(tag);
     }
-    chip("length", facts.length);
+    chip("length", facts.length, [facts.range]);
+    if (facts.estimate > 0) chip("estimate", "Script estimate", [facts.estimate + " sec"]);
     if (facts.trends.length) chip("trend", "Trend", facts.trends);
     if (facts.hooks.length) chip("hook", "Visual hook", facts.hooks);
     if (facts.status) chip("unassigned", facts.status);

@@ -104,7 +104,9 @@ def build_request(
         raise ValueError("A full public-safe pitch is required for a script rewrite.")
     length = recording_length(candidate, packet)
     lines = [line for line in packet.script_phrases or [] if isinstance(line, str)]
-    if length == "regular":
+    if length == "regular" and packets._script_length(candidate):
+        timing = packets._format_prompt(length) + " Use exactly six sections."
+    elif length == "regular":
         count = sum(len(line.split()) for line in lines)
         timing = (
             "REGULAR VIDEO. Exactly six sections. "
