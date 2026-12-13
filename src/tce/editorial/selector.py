@@ -2300,11 +2300,19 @@ async def select_candidates(
     profile = lane_profile.profile_for(ws)
     cap = profile.max_candidates if profile is not None else MAX_CANDIDATES_CAP
     if profile is None and not source_ids and news_rules.owner_policy(ws):
-        cap = lineup.MAX_VIDEOS_PER_WEEK
+        cap = lineup.week_limit(ws)
     max_candidates = max(0, min(int(max_candidates), cap))
     owner_editorial = profile is None and news_rules.owner_policy(ws)
     software_only = software_only and owner_editorial
     system_prompt = OWNER_SYSTEM_PROMPT if owner_editorial else SYSTEM_PROMPT
+    if owner_editorial and max_candidates > 15:
+        system_prompt += (
+            "\nLook for distinct, filmable lessons at three lengths. For a full week aim for "
+            "30 single actions with a visible payoff in 15-20 seconds, 10 worked examples "
+            "that teach a decision and a check in 30-60 seconds, and 10 regular stories "
+            "that need context. Write the actual action and payoff into lesson. Never pad "
+            "the list, repeat a takeaway or weaken the evidence rules to reach the goal."
+        )
     if software_only:
         system_prompt += (
             "\n" + SOFTWARE_HUNT + " Return only true software_demo candidates. Explain the trigger, "
