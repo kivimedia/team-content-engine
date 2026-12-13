@@ -25,14 +25,18 @@ def _phrases(count):
 @pytest.mark.parametrize(
     "kind, words, within",
     [
-        ("short", 34, False),
-        ("short", 35, True),
+        ("short", 22, False),
+        ("short", 23, True),
         ("short", 46, True),
         ("short", 47, False),
         ("medium", 69, False),
         ("medium", 70, True),
         ("medium", 140, True),
         ("medium", 141, False),
+        ("regular", 279, False),
+        ("regular", 280, True),
+        ("regular", 420, True),
+        ("regular", 421, False),
     ],
 )
 def test_read_estimate_rechecks_spoken_words_only(idea, kind, words, within):
@@ -59,18 +63,27 @@ def test_read_estimate_rechecks_spoken_words_only(idea, kind, words, within):
 def test_distinct_editorial_task_before_writing(idea):
     forecast = packets.format_script_check(idea, None)
     assert forecast["words"] is forecast["seconds"] is forecast["in_range"] is None
-    assert "35-46" in forecast["guidance"]
+    assert "23-46" in forecast["guidance"]
     short = packets.build_packet_prompt("", idea)
-    assert "15-20 seconds" in short and "one exact move" in short and "before and after" in short
+    assert "10-20 seconds" in short and "one exact move" in short and "before and after" in short
     idea.gates["_video_format"] = "medium"
     medium = packets.build_packet_prompt("", idea)
     assert "30-60 seconds" in medium and "worked example" in medium and "decision rule" in medium
 
 
-def test_untagged_regular_and_client_keep_default_writer(idea):
+def test_owner_chosen_regular_gets_two_to_three_minutes(idea):
+    idea.gates = {"_video_format": "regular"}
+    prompt = packets.build_packet_prompt("", idea)
+    assert "REGULAR VIDEO (2-3 minutes)" in prompt and "280-420 words" in prompt
+    check = packets.format_script_check(idea, RecordingPacket(script_phrases=_phrases(240)))
+    assert check["format"] == "regular" and check["in_range"] is False
+    assert "Cut" not in check["guidance"] and "Add at least 40" in check["guidance"]
+
+
+def test_untagged_and_client_keep_default_writer(idea):
     idea.gates = {}
     default = packets.build_packet_prompt("", idea)
-    for value in ["regular", "typo", None, []]:
+    for value in ["typo", None, []]:
         idea.gates = {"_video_format": value}
         assert packets.build_packet_prompt("", idea) == default
     idea.workspace_id = uuid.uuid4()
@@ -116,14 +129,14 @@ def test_writer_rejects_overruns_without_touching_legacy(idea):
     )
     packets.validate_packet_output(example, video_format="medium")
     packet = RecordingPacket(script_phrases=cut["script_phrases"], hook_options=cut["hook_options"])
-    assert "15-20 seconds" in packets.build_more_hooks_prompt(packet, idea, 3)
-    assert "15-20 seconds" in packets.build_voice_pass_prompt(packet, idea, "", "")
+    assert "10-20 seconds" in packets.build_more_hooks_prompt(packet, idea, 3)
+    assert "10-20 seconds" in packets.build_voice_pass_prompt(packet, idea, "", "")
 
 
 async def test_hook_rewrites_use_the_same_target(idea):
-    assert "15-20 seconds" in await packets._hook_script_system(None, idea.workspace_id, idea)
+    assert "10-20 seconds" in await packets._hook_script_system(None, idea.workspace_id, idea)
     idea.gates = {}
-    assert "15-20 seconds" not in await packets._hook_script_system(None, idea.workspace_id, idea)
+    assert "10-20 seconds" not in await packets._hook_script_system(None, idea.workspace_id, idea)
 
 
 async def test_queued_generation_rejects_wrong_length_before_save(
@@ -139,7 +152,7 @@ async def test_queued_generation_rejects_wrong_length_before_save(
         await session.commit()
 
     async def complete(req, **kwargs):
-        assert "15-20 seconds" in req.messages[0]["content"]
+        assert "10-20 seconds" in req.messages[0]["content"]
         return LLMResult(job_id=uuid.uuid4(), text="", structured=good_output(), model="test")
 
     monkeypatch.setattr(packets._llm, "complete", complete)

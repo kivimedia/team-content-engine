@@ -238,7 +238,10 @@ class PacketOutcome:
 
 # Script length is independent of news shape (RecordingPacket.format), topic
 # provenance and the number of walking cues. A cue can span six spoken words.
-_FORMAT_BOUNDS = {"short": (35, 46), "medium": (70, 140)}
+# Short 10-20 s, medium 30-60 s, regular 2-3 min, all at 140 spoken words a minute.
+# Regular is bounded only when the owner chose it for the topic; an untagged
+# topic and every client workspace keep the default writer.
+_FORMAT_BOUNDS = {"short": (23, 46), "medium": (70, 140), "regular": (280, 420)}
 _SPOKEN_WPM = 140
 _FORMAT_PREP = {
     "short": (
@@ -251,18 +254,28 @@ _FORMAT_PREP = {
         "Show two or three decisions and explain why each changes the result.",
         "Test the rule against an exception. End with a check the viewer can reuse.",
     ),
+    "regular": (
+        "Have the full story ready: the context, the turning point and what changed.",
+        "Prepare one worked example with real detail, then where the advice stops working.",
+        "Time the whole take. Two to three minutes, not longer.",
+    ),
 }
 
 
-def _video_format(cand: TopicCandidate) -> str:
+def _script_length(cand: TopicCandidate) -> str:
+    """The owner's chosen length for this topic, or "" when nobody chose one."""
     from tce.editorial.news_rules import owner_policy
 
     if owner_policy(getattr(cand, "workspace_id", None)):
         gates = getattr(cand, "gates", None)
         value = gates.get("_video_format") if isinstance(gates, dict) else None
-        if value in ("short", "medium"):
+        if value in ("short", "medium", "regular"):
             return value
-    return "regular"
+    return ""
+
+
+def _video_format(cand: TopicCandidate) -> str:
+    return _script_length(cand) or "regular"
 
 
 async def _saved_format(session: AsyncSession, ws: uuid.UUID, cid: uuid.UUID) -> str:
@@ -272,16 +285,16 @@ async def _saved_format(session: AsyncSession, ws: uuid.UUID, cid: uuid.UUID) ->
     if owner_policy(ws):
         cand = await session.get(TopicCandidate, cid)
         if cand is not None and cand.workspace_id == ws:
-            return _video_format(cand)
-    return "regular"
+            return _script_length(cand)
+    return ""
 
 
 def _format_prompt(kind: str) -> str:
     if kind == "short":
         return (
-            "SHORT VIDEO (15-20 seconds). Count the entire spoken script including the "
-            "chosen opening once. Write 35-46 words at 140 words per minute. Aim for "
-            "38-40 so the demonstration has room. Use five tiny walking cues for one "
+            "SHORT VIDEO (10-20 seconds). Count the entire spoken script including the "
+            "chosen opening once. Write 23-46 words at 140 words per minute. Aim for "
+            "30-40 so the demonstration has room. Use five tiny walking cues for one "
             "move and six to eight natural spoken phrases. Open on the concrete mistake "
             "or surprising result in the first breath. Show one exact move someone can "
             "copy, then land the punch with a visible before and after. No setup, list, "
@@ -298,6 +311,16 @@ def _format_prompt(kind: str) -> str:
             "and what changes. Show where the rule breaks and close with a practical "
             "check the viewer can use independently. Skip the outline and recap. "
             "Use a clearly hypothetical example if necessary. Never claim an unverified result."
+        )
+    if kind == "regular":
+        return (
+            "REGULAR VIDEO (2-3 minutes). Count the entire spoken script including the "
+            "chosen opening once. Write 280-420 words at 140 words per minute. Aim for "
+            "320-370. Open on the specific problem or moment, then tell the full story: "
+            "the context, the turning point and what changed. Teach through one worked "
+            "example with real detail, show where the advice stops working and close "
+            "with one practical next step. No outline, padding or repeated conclusion. "
+            "Never claim an unverified result."
         )
     return ""
 
@@ -334,7 +357,8 @@ def _timing(kind: str, phrases: list[str]) -> dict[str, Any]:
 
 def format_script_check(cand: TopicCandidate, packet: RecordingPacket | None) -> dict[str, Any]:
     """Estimate the current words after every edit. This does not certify the actual take."""
-    return _timing(_video_format(cand), list(packet.script_phrases or []) if packet else [])
+    timing = _timing(_script_length(cand) or "untagged", list(packet.script_phrases or []) if packet else [])
+    return {**timing, "format": _video_format(cand)}
 
 
 def validate_packet_output(
@@ -344,7 +368,7 @@ def validate_packet_output(
     news_terms: list[str] | None = None,
     forbid_asks: bool = False,
     require_linkedin: bool = True,
-    video_format: str = "regular",
+    video_format: str = "",
 ) -> dict[str, Any]:
     """Return a cleaned packet dict or raise PacketValidationError with all problems.
 
@@ -737,7 +761,7 @@ def build_packet_prompt(
         if not item["moment_id"]:
             item["moment_id"] = fallback
     parts = ["STRATEGY:\n" + (strategy_text or "(none)")]
-    if format_task := _format_prompt(_video_format(cand)):
+    if format_task := _format_prompt(_script_length(cand)):
         parts.append(format_task)
     if verified_solution := solution_names.solution_label_for_candidate(cand):
         center = (cand.gates or {}).get("_solution_central") is True
@@ -963,7 +987,7 @@ async def build_packet(
                 clean = lane_packets.validate(data, lane, news_terms=news_terms)
             else:
                 clean = validate_packet_output(
-                    data, news_terms=news_terms, forbid_asks=True, video_format=_video_format(cand)
+                    data, news_terms=news_terms, forbid_asks=True, video_format=_script_length(cand)
                 )
         except PacketValidationError as exc:
             # Persist nothing; the job is reported as failed so it can be re-run.
@@ -1005,7 +1029,7 @@ async def build_packet(
                         {**data, "script_phrases": rewritten},
                         news_terms=news_terms,
                         forbid_asks=True,
-                        video_format=_video_format(cand),
+                        video_format=_script_length(cand),
                     )
                     clean = revised
                     slip_report["applied"] = [
@@ -1298,7 +1322,7 @@ def build_voice_pass_prompt(
         for o in (packet.hook_options or [])
     ]
     parts = ["HIS VOICE (the rules):\n" + (voice_spec or "(none)")]
-    if format_task := _format_prompt(_video_format(cand)):
+    if format_task := _format_prompt(_script_length(cand)):
         parts.append("Keep any replacement opening within this script budget. " + format_task)
     if voice_block:
         parts.append(voice_block)
@@ -1400,7 +1424,7 @@ def build_more_hooks_prompt(
         for c in (cand.citations_private or [])
     ]
     sections = []
-    if format_task := _format_prompt(_video_format(cand)):
+    if format_task := _format_prompt(_script_length(cand)):
         sections.append("Keep each new opening within this script budget. " + format_task)
     if visual_hook is not None:
         # T-25711: a visual hook from the hook library is picked for this video, so
@@ -2051,7 +2075,7 @@ async def _apply_voice_pass(
             },
             max_hooks=MAX_HOOK_OPTIONS,
             news_terms=await news_terms_for(session, ws, packet.candidate_id),
-            video_format=_video_format(cand),
+            video_format=_script_length(cand),
         )
     except PacketValidationError as exc:
         return PacketOutcome(
@@ -2422,7 +2446,7 @@ async def _hook_script_system(session: AsyncSession, ws: uuid.UUID, cand: TopicC
     """The rules the script was written under, then the rewrite task."""
     if _lane_profile_for(ws) is None:
         rules = SYSTEM_PROMPT
-        if format_task := _format_prompt(_video_format(cand)):
+        if format_task := _format_prompt(_script_length(cand)):
             rules += "\n\nApply to each opening separately. " + format_task
         return rules + "\n\n" + hook_scripts.REWRITE_TASK
     from tce.editorial import lane_packets

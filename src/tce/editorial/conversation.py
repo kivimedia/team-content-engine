@@ -379,7 +379,7 @@ async def _week_context(db: AsyncSession, ws: uuid.UUID) -> str:
 
     lines = ["This is his recording list for the week.", ""]
     if "format_targets" in payload:
-        lines.append(f"Weekly targets: {payload['format_targets']}. A short is one useful move and payoff in 15-20 seconds. A medium teaches a worked example and a check in 30-60 seconds. Keep regular stories at their existing length.")
+        lines.append(f"Weekly targets: {payload['format_targets']}. A short is one useful move and payoff in 10-20 seconds. A medium teaches a worked example and a check in 30-60 seconds. A regular tells the full story with a worked example in 2-3 minutes.")
     for item in payload["primary"]:
         length = f", {item['video_format']}" if item.get("video_format") else ""
         lines.append(f"{item['rank']}. {item['title']} ({item['lane_label']}{length}){done(item)}")

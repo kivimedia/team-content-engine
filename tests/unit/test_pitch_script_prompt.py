@@ -81,7 +81,7 @@ def test_job_identity_separates_script_versions_attempts_and_topics(pair):
 
 
 @pytest.mark.parametrize("length, guidance, min_sections, max_sections", [
-    ("regular", "regular", 6, 6), ("short", "35-46", 5, 7), ("medium", "70-140", 5, 7),
+    ("regular", "regular", 6, 6), ("short", "23-46", 5, 7), ("medium", "70-140", 5, 7),
 ])
 def test_sections_and_openings_obey_packet_format(pair, length, guidance, min_sections, max_sections):
     pair[0].gates["_video_format"] = length

@@ -2308,9 +2308,9 @@ async def select_candidates(
     if owner_editorial and max_candidates > 15:
         system_prompt += (
             "\nLook for distinct, filmable lessons at three lengths. For a full week aim for "
-            "30 single actions with a visible payoff in 15-20 seconds, 10 worked examples "
+            "30 single actions with a visible payoff in 10-20 seconds, 10 worked examples "
             "that teach a decision and a check in 30-60 seconds, and 10 regular stories "
-            "that need context. Write the actual action and payoff into lesson. Never pad "
+            "of 2-3 minutes that need context. Write the actual action and payoff into lesson. Never pad "
             "the list, repeat a takeaway or weaken the evidence rules to reach the goal."
         )
     if software_only:
