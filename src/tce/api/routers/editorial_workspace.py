@@ -26,7 +26,7 @@ from sqlalchemy.exc import IntegrityError
 
 from tce.api.private_access import require_private_workspace
 from tce.api.routers.editorial import get_editorial_sessionmaker
-from tce.editorial import cut_reviews
+from tce.editorial import cut_reviews, video_formats
 from tce.editorial import briefs as brief_service
 from tce.editorial import changes as change_service
 from tce.editorial import conversation, notify, title_acceptance, voice_agent
@@ -421,6 +421,71 @@ async def _week_lineup(db: Any, ws: uuid.UUID, start: Any) -> Any:
     if start == lineup_service.week_start_for(None):
         return await lineup_service.current_lineup(db, ws)
     return await lineup_service.ensure_lineup(db, ws, start)
+
+
+
+class FormatPlanRequest(BaseModel):
+    week_start: str
+    expected_revision: int
+    total: int = Field(ge=1, le=50)
+    choices: dict[uuid.UUID, Literal["short", "medium", "regular"]] = Field(max_length=50)
+
+
+@router.get("/format-plan")
+async def format_plan(
+    total: int = Query(50, ge=1, le=50),
+    ws: uuid.UUID = Depends(require_private_workspace),
+    sm: Any = Depends(get_editorial_sessionmaker),
+) -> dict[str, Any]:
+    async with open_session(sm) as db:
+        try:
+            video_formats.require_owner(ws)
+            week = await lineup_service.current_lineup(db, ws)
+            payload = await video_formats.draft(db, ws, week, total)
+            await db.commit()
+            return payload
+        except ServiceError as error:
+            raise _http(error) from error
+
+
+@router.post("/format-plan")
+async def save_format_plan(
+    body: FormatPlanRequest,
+    ws: uuid.UUID = Depends(require_private_workspace),
+    sm: Any = Depends(get_editorial_sessionmaker),
+) -> dict[str, Any]:
+    async with open_session(sm) as db:
+        try:
+            video_formats.require_owner(ws)
+            week = await lineup_service.current_lineup(db, ws)
+            if body.week_start != week.week_start.date().isoformat():
+                raise lineup_service.LineupError("changed", "The week changed. Refresh this page.")
+            await video_formats.apply(db, ws, week, body.expected_revision, body.total, body.choices)
+            payload = await lineup_service.lineup_to_json(db, ws, week)
+            await db.commit()
+            return payload
+        except ServiceError as error:
+            await db.rollback()
+            raise _http(error) from error
+        except IntegrityError as error:
+            await db.rollback()
+            raise HTTPException(409, "A topic changed. Review the list again.") from error
+
+
+@router.get("/format-results")
+async def format_results(
+    weeks_ago: int = Query(0, ge=0, le=52),
+    ws: uuid.UUID = Depends(require_private_workspace),
+    sm: Any = Depends(get_editorial_sessionmaker),
+) -> dict[str, Any]:
+    from datetime import timedelta
+    from tce.editorial.common import current_week_start
+
+    async with open_session(sm) as db:
+        try:
+            return await video_formats.results(db, ws, current_week_start() - timedelta(weeks=weeks_ago))
+        except ServiceError as error:
+            raise _http(error) from error
 
 
 @router.get("/weeks/{week}/lineup")
@@ -943,13 +1008,13 @@ class SettingsBody(BaseModel):
     post_rules: str | None = None
 
 
-def _settings_json(count: int, rules: str) -> dict[str, Any]:
+def _settings_json(count: int, rules: str, ws: uuid.UUID) -> dict[str, Any]:
     from tce.production.publishing import DEFAULT_POST_RULES
 
     return {
         "videos_per_week": count,
         "min": lineup_service.MIN_VIDEOS_PER_WEEK,
-        "max": lineup_service.MAX_VIDEOS_PER_WEEK,
+        "max": lineup_service.week_limit(ws),
         "post_rules": rules,
         "post_rules_default": DEFAULT_POST_RULES,
     }
@@ -963,7 +1028,7 @@ async def get_settings(
     """26-Sep: his Settings page - how many videos a week."""
     async with open_session(sm) as db:
         return _settings_json(
-            await lineup_service.videos_per_week(db, ws), await lineup_service.post_rules(db, ws)
+            await lineup_service.videos_per_week(db, ws), await lineup_service.post_rules(db, ws), ws
         )
 
 
@@ -983,7 +1048,7 @@ async def put_settings(
         except ServiceError as error:
             raise _http(error) from error
         return _settings_json(
-            await lineup_service.videos_per_week(db, ws), await lineup_service.post_rules(db, ws)
+            await lineup_service.videos_per_week(db, ws), await lineup_service.post_rules(db, ws), ws
         )
 
 

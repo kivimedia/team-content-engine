@@ -23,9 +23,11 @@ or polled, and this one is polled.
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -48,7 +50,7 @@ from tce.editorial.lineup import (
     taken_candidate_ids,
 )
 from tce.models.editorial import RecordingPacket, TopicCandidate
-from tce.models.editorial_workspace import TOPIC_DECISIONS, TopicDecision
+from tce.models.editorial_workspace import TOPIC_DECISIONS, IdeaResearch, TopicDecision, TopicDecisionChange, WeeklyLineupItem
 
 # Filter keys the inbox offers, in the order the chips are shown.
 #
@@ -57,9 +59,21 @@ from tce.models.editorial_workspace import TOPIC_DECISIONS, TopicDecision
 FILTERS = ("best", "calls", "code", "news", "evergreen", "later", "away")
 # The owner's last three tabs are his sorting since 18-Nov-2026 (T-22744): Needs
 # AI work, Needs my thinking, Bad. Good is the week itself. "later" stays a filter
-# a saved link can still ask for, but it is no longer a tab he is offered.
-OWNER_FILTERS = ("all", "best", "calls", "builds", "news", "evergreen", "improve", "discuss", "away")
-OWNER_HIDDEN_FILTERS = ("later",)
+# a saved link can still ask for. The software and copywriting workshop links
+# also remain usable without duplicating the source filters in Topics.
+OWNER_FILTERS = ("all", "best", "calls", "builds", "news", "improve", "discuss", "away")
+OWNER_HIDDEN_FILTERS = ("later", "copy", "software")
+
+# A subject for the owner's recording workshop. Provenance is still calls, builds or news.
+_COPY_SUBJECT = re.compile(
+    r"\b(?:copywrit(?:er|ing)|(?:sales|marketing|landing page|email|website|ad) copy|"
+    r"(?:shorten(?:ing)?|tighten(?:ing)?|rewrit(?:e|ing)|edit(?:ing)?) (?:the |your )?copy|"
+    r"sales page|subject lines?|headlines?|calls? to action|wording|brand voice|"
+    r"(?:write|writing) to (?:your |past |returning |former |potential )*(?:clients?|customers?|buyers?|subscribers?)|"
+    r"(?:before you write a word|test (?:your|the|an) offer|(?:follow[- ]up|sales) emails?)|"
+    r"(?:write|rewrite|reword|phrase) (?:a |an |your |the )?(?:offer|promise|guarantee))\b",
+    re.I,
+)
 
 # Legacy client labels and source filtering remain unchanged. Owner labels
 # describe where an idea began, while its decision remains a separate field.
@@ -76,12 +90,15 @@ FILTER_LABELS = {
 }
 OWNER_FILTER_LABELS = {
     **FILTER_LABELS,
+    "copy": "Copywriting ideas",
     "all": "All ideas",
-    "improve": "Needs AI work",
+    "improve": "AI research",
     "discuss": "Needs my thinking",
     "away": "Bad",
     "calls": "From my calls",
     "builds": "From my builds",
+    "software": "About software",
+    "best": "Needs review",
     "code": "From my builds",  # alias for saved links
     "news": "From the news",
 }
@@ -283,6 +300,13 @@ def _matches(
         # Needs my thinking has its own tab for him now, so it leaves Best too.
         if decided in (*FILED_AWAY, "this_week", "discuss"):
             return False
+        if filter_key == "software":
+            return decided is None and candidate.status == "proposed" and is_code_topic(candidate)
+        if filter_key == "copy":
+            tagged = (candidate.gates or {}).get("_copywriting_lesson")
+            if isinstance(tagged, bool):
+                return tagged
+            return bool(_COPY_SUBJECT.search(f"{candidate.title or ''} {candidate.lesson or ''}"))
         if filter_key == "evergreen":
             return source_category(candidate) != "news"
         return True
@@ -385,6 +409,90 @@ def _row_to_json(
     }
 
 
+def _web_link(value: Any) -> str:
+    if not isinstance(value, str) or "\\" in value or any(c.isspace() for c in value):
+        return ""
+    try:
+        url = urlsplit(value)
+        if url.scheme in ("http", "https") and url.hostname and url.username is None:
+            return value
+    except ValueError:
+        pass
+    return ""
+
+
+def _review_result(job: IdeaResearch | None, requested: datetime | None) -> dict[str, Any]:
+    """Only display evidence belonging to this request, including a reused running pass."""
+    from tce.editorial.voice_agent import RESEARCH_STALE_AFTER
+
+    if not job or (job.finished_at and requested and job.finished_at < requested):
+        return {"status": "missing"}
+    if job.state == "running" and job.created_at:
+        age = datetime.now(UTC).replace(tzinfo=None) - job.created_at
+        if age < RESEARCH_STALE_AFTER:
+            return {"status": "running"}
+    if job.state != "done":
+        return {"status": "failed"}
+    evidence = [
+        {"title": e.get("title") or "", "excerpt": e.get("excerpt") or e.get("lesson") or ""}
+        for e in job.evidence or [] if isinstance(e, dict) and (e.get("title") or e.get("excerpt") or e.get("lesson"))
+    ]
+    web = [
+        {"title": w.get("title") or link, "url": link, "description": w.get("description") or ""}
+        for w in job.web or [] if isinstance(w, dict) and (link := _web_link(w.get("url")))
+    ]
+    return {
+        "status": "ready" if web or evidence else "empty",
+        "web_available": job.web_status == "searched",
+        "web": web,
+        "evidence": evidence,
+    }
+
+
+async def _review_queue(
+    db: AsyncSession, ws: uuid.UUID, decisions: dict[uuid.UUID, TopicDecision], page: list[dict[str, Any]]
+) -> dict[str, int]:
+    """Count all eligible requests across filters, return sources only on visible rows."""
+    counts = {"ready": 0, "running": 0, "attention": 0}
+    waiting = {cid: d for cid, d in decisions.items() if d.decision == "improve"}
+    if not waiting:
+        return counts
+    visible = {r["candidate_id"]: r for r in page if r["decision"] == "improve"}
+    job = IdeaResearch
+    latest = (
+        select(job.id, func.row_number().over(
+            partition_by=job.candidate_id, order_by=(job.created_at.desc(), job.id.desc())
+        ).label("position"))
+        .where(job.workspace_id == ws, job.candidate_id.in_(waiting))
+        .subquery()
+    )
+    # A second click or note updates TopicDecision.decided_at without requesting
+    # a fresh pass. Use the last actual transition, ignoring undone changes.
+    change = TopicDecisionChange
+    started = (
+        select(change.candidate_id, func.max(change.decided_at).label("requested"))
+        .where(change.workspace_id == ws, change.candidate_id.in_(waiting),
+               change.after == "improve", change.before.is_distinct_from("improve"), change.undone_at.is_(None))
+        .group_by(change.candidate_id)
+        .subquery()
+    )
+    result = await db.execute(
+        select(job, started.c.requested)
+        .join(latest, latest.c.id == job.id)
+        .outerjoin(started, started.c.candidate_id == job.candidate_id)
+        .where(latest.c.position == 1)
+    )
+    jobs = {r.candidate_id: (r, requested) for r, requested in result}
+    for cid, decision in waiting.items():
+        task, requested = jobs.get(cid, (None, None))
+        review = _review_result(task, requested or decision.decided_at)
+        status = review["status"]
+        counts[status if status in counts else "attention"] += 1
+        if str(cid) in visible:
+            visible[str(cid)]["research"] = review
+    return counts
+
+
 async def list_topics(
     db: AsyncSession,
     ws: uuid.UUID,
@@ -397,23 +505,27 @@ async def list_topics(
     from tce.editorial import news_rules
 
     owner = news_rules.owner_policy(ws)
+    if owner and filter_key == "evergreen":
+        filter_key = "best"  # old bookmarks now open the review queue
     tab_keys, tab_labels = filters_for(ws, owner)
     if filter_key not in (tab_keys + ("code", *OWNER_HIDDEN_FILTERS) if owner else tab_keys):
         raise InboxError("bad_filter", f"unknown filter {filter_key}", status=400)
 
-    result = await db.execute(
-        select(TopicCandidate)
-        .where(
-            TopicCandidate.workspace_id == ws,
-            TopicCandidate.status.notin_(("rejected", "published")),
-            TopicCandidate.origin.notin_(HIDDEN_ORIGINS),
-        )
-        .order_by(
-            TopicCandidate.rank.is_(None).asc(),
-            TopicCandidate.rank.asc(),
-            TopicCandidate.created_at.desc(),
-        )
+    query = select(TopicCandidate).where(
+        TopicCandidate.workspace_id == ws,
+        TopicCandidate.status.notin_(("rejected", "published")),
+        TopicCandidate.origin.notin_(HIDDEN_ORIGINS),
     )
+    if filter_key == "software":
+        on_lineup = select(WeeklyLineupItem.id).where(
+            WeeklyLineupItem.workspace_id == ws,
+            WeeklyLineupItem.candidate_id == TopicCandidate.id,
+            WeeklyLineupItem.status != "dropped",
+        ).exists()
+        query = query.where(TopicCandidate.status == "proposed", ~on_lineup)
+    result = await db.execute(query.order_by(
+        TopicCandidate.rank.is_(None).asc(), TopicCandidate.rank.asc(), TopicCandidate.created_at.desc()
+    ))
     candidates = list(result.scalars().all())
     # What he has filmed is done and lives in the Library. Asked the way the week
     # asks it (28-Sep review): any upload marks a topic "recorded", even a take
@@ -424,7 +536,7 @@ async def list_topics(
     ids = [c.id for c in candidates]
     decisions = await _decisions_for(db, ws, ids)
     stored = await _briefs_for(db, ws, ids)
-    counts = await _packet_counts(db, ws, ids)
+    counts = {} if owner else await _packet_counts(db, ws, ids)
     taken = await taken_candidate_ids(db, ws, ids)
 
     rows: list[dict[str, Any]] = []
@@ -462,9 +574,28 @@ async def list_topics(
 
     total = len(rows)
     page = rows[offset : offset + limit]
+    if owner and page:
+        from tce.editorial.lineup import week_start_for
+        from tce.editorial.topic_video_details import add_video_details, page_packets
+
+        ids_on_page = [uuid.UUID(row["candidate_id"]) for row in page]
+        packets = await page_packets(db, ws, ids_on_page)
+        for row in page:
+            row["has_script"] = uuid.UUID(row["candidate_id"]) in packets
+        add_video_details(
+            ws, week_start_for(None).date().isoformat(), page, {c.id: c for c in candidates}, packets
+        )
+    if owner and filter_key == "news" and page:
+        from tce.editorial.news_workflow import saved_news_fields
+
+        page_ids = {uuid.UUID(row["candidate_id"]) for row in page}
+        sources = await saved_news_fields(db, ws, [c for c in candidates if c.id in page_ids], include_parks=True)
+        for row in page:
+            row.update(sources.get(uuid.UUID(row["candidate_id"]), {}))
     return {
         "filter": filter_key,
         "filter_label": tab_labels[filter_key],
+        **({"research_counts": await _review_queue(db, ws, decisions, page)} if owner else {}),
         "filters": [{"key": k, "label": tab_labels[k]} for k in tab_keys],
         "topics": page,
         "total": total,

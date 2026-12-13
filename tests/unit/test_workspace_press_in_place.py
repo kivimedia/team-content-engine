@@ -708,6 +708,8 @@ def test_a_paid_step_and_posting_only_say_they_are_starting(server, browser, tmp
     assert card.get_by_role("button", name="Creatorz").get_attribute("aria-pressed") == "true"
 
     # New places: starting, never drawing, until TCE answers; its refusal in its words.
+    # The style refusal's toast goes first, or the wait below finds it on a slow runner (T-28185).
+    page.evaluate("() => document.querySelectorAll('.toast').forEach(t => t.remove())")
     backdrops = Hold(page, "**/api/v1/production/uploads/*/backdrop", "POST")
     card.get_by_role("button", name="New places").click()
     backdrops.wait(page)
@@ -903,7 +905,7 @@ def test_a_toast_takes_the_width_its_sentence_needs_and_stays_on_screen(server, 
         _card(page, "Idea 1").get_by_role("button", name="Needs AI work").click()
         page.locator(".toast .toast-undo").wait_for()
         t = _check_toast(page)
-        assert t["text"].startswith("Needs AI work: fresh research on it has started.")
+        assert t["text"].startswith("Research requested. See AI research for results.")
         page.screenshot(path=str(shots / f"toast-undo-en-{width}.png"), full_page=False)
         page.context.close()
 

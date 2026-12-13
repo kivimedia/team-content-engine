@@ -136,9 +136,13 @@ def sim_tokens(text: str) -> list[str]:
 
 def negations_in(text: str) -> list[str]:
     found: list[str] = []
+    fr = _fr()
     for tok in raw_tokens(text):
         if tok in EN_NEGATIONS or tok.endswith("n't"):
             found.append(tok.replace("'", ""))
+            continue
+        if fr and tok in FR_NEGATIONS:
+            found.append(tok)
             continue
         candidate = tok
         for _ in range(3):
@@ -168,6 +172,20 @@ HE_WORKSPACE_STOPWORDS = HE_STOPWORDS | frozenset(
     "בעצם כאילו יעני סתם".split()
 )
 HE_WORKSPACE_FILLERS = frozenset({"אה", "אמ", "אממ", "אהה", "אההה", "אממם", "ממ", "אום"})
+# A French workspace (8-Dec). Written without accents: tokens lose their marks
+# (_strip_marks), so "très" is read as "tres". "ne"/"n'" is not counted: spoken French
+# drops it ("c'est pas cher"), so a retake without it says the same thing.
+FR_NEGATIONS = frozenset({"pas", "jamais", "rien", "aucun", "aucune", "sans", "ni", "non"})
+FR_WORKSPACE_STOPWORDS = frozenset(
+    "les des une est sont pour par avec dans sur sous chez que qui quoi quand mais donc car "
+    "alors aussi puis apres avant encore deja tres bien plus moins tout tous toute toutes "
+    "nous vous ils elles elle lui leur leurs cette ces mon ton son mes tes ses notre votre "
+    "nos vos etre avoir ete etait fait faire cest cetait jai voila oui juste vraiment "
+    "comme ici quil quelle quon dune dun aux".split()
+)
+# Hesitations only: "ben", "bah", "hein", "du coup" are said on purpose and stay in the
+# video (the captions leave them out, see wordbox.FRENCH_FILLERS).
+FR_WORKSPACE_FILLERS = frozenset({"euh", "euhh", "euuh", "heu", "heuu", "hum"})
 
 _language: contextvars.ContextVar[str] = contextvars.ContextVar("retakes_language", default="en")
 
@@ -175,7 +193,7 @@ _language: contextvars.ContextVar[str] = contextvars.ContextVar("retakes_languag
 @contextmanager
 def language_scope(language: str) -> Iterator[None]:
     """Plan in a workspace's language ("en" = exactly as before; "he" = Hebrew fillers,
-    stopwords and sentence joins)."""
+    stopwords and sentence joins; "fr" = French hesitations, stopwords and negations)."""
     token = _language.set(language or "en")
     try:
         yield
@@ -187,12 +205,25 @@ def _he() -> bool:
     return _language.get() == "he"
 
 
+def _fr() -> bool:
+    return _language.get() == "fr"
+
+
+def _fillers() -> frozenset[str]:
+    if _he():
+        return FILLERS | HE_WORKSPACE_FILLERS
+    if _fr():
+        return FILLERS | FR_WORKSPACE_FILLERS
+    return FILLERS
+
+
 def _content_forms(text: str) -> list[tuple[str, set[str]]]:
     """Content words with their accepted spellings (Hebrew one-letter prefixes stripped)."""
     out = []
     he_stop = HE_WORKSPACE_STOPWORDS if _he() else HE_STOPWORDS
+    fr_stop = FR_WORKSPACE_STOPWORDS if _fr() else frozenset()
     for tok in sim_tokens(text):
-        if tok in EN_STOPWORDS or tok in he_stop or len(tok) < 3 or negations_in(tok):
+        if tok in EN_STOPWORDS or tok in he_stop or tok in fr_stop or len(tok) < 3 or negations_in(tok):
             continue  # negations have their own, more specific check
         forms = {tok}
         cand = tok
@@ -999,7 +1030,7 @@ def _plan_words(
             for i in u.words:
                 reason[i] = reason[i] or "junk"
     for i, _s, _e, text in rows:
-        if re.sub(r"[^\w']+", "", text).lower() in (FILLERS | HE_WORKSPACE_FILLERS if _he() else FILLERS):
+        if re.sub(r"[^\w']+", "", text).lower() in _fillers():
             reason[i] = reason[i] or "filler"
     relisten.apply_confirmed_restart_choices(timings, reason, protected, overrides)
     # The agent's words are the other half of the conversation: whatever a rule or the
@@ -1424,11 +1455,74 @@ def words_on_edit(
     return out
 
 
+# 8-Dec, a French workspace: the recogniser starts a new word at a lone apostrophe or
+# hyphen, so "d'acheter" came out as "d" + "'acheter" and "étapes-là" as "étapes" + "-là",
+# and the captions read "d 'acheter" with a line break possible between the two parts.
+_APOSTROPHES = ("'", "\u2019")
+_HYPHEN_PART = re.compile(r"^[-\u2010\u2011][^\W\d_]")  # "-là", "-t", never "-5"
+_ELIDED = {
+    "c", "ç", "d", "j", "l", "m", "n", "s", "t", "qu", "jusqu", "lorsqu", "puisqu", "quoiqu",
+    "presqu", "quelqu", "aujourd", "entr", "prud",
+}
+
+
+def _elision(text: str) -> bool:
+    """d, l, qu, jusqu, aujourd: the part before an elided French apostrophe."""
+    return text.casefold() in _ELIDED
+
+
+def join_split_words(
+    words: list[dict[str, Any]], language: str = "en", anchors: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """French caption words as they are written. A part split off at an apostrophe
+    ("d" + "'acheter", "aujourd" + "'hui") or a hyphen ("étapes" + "-là", "a" + "-t" +
+    "-il") goes back onto the word before it, and an elided "d'", "l'", "qu'", "jusqu'"
+    onto the word after it. The joined word starts when its first part starts and ends
+    when its last part ends, so no caption line can break inside it. Any word list:
+    {text, start, end} on either clock, {text, start_s, end_s}, or {text, start} alone.
+
+    English and Hebrew come back exactly as they are: there "students' books" and
+    "tell 'em" are two words, and Hebrew "וכו'" ends its word. A word a caption note
+    starts on stays its own word: one carrying "caption_anchor", or one whose midpoint and
+    text a requested anchor names (`anchors`, as words_on_edit matches them)."""
+    if language != "fr":
+        return list(words)
+    noted = {(a.get("word_s"), str(a.get("text") or "").casefold()) for a in anchors or []}
+
+    def fixed(w: dict[str, Any]) -> bool:
+        if "caption_anchor" in w:
+            return True
+        start, end = w.get("start", w.get("start_s")), w.get("end", w.get("end_s"))
+        if not noted or start is None or end is None:
+            return False
+        return (round((float(start) + float(end)) / 2, 3), str(w.get("text") or "").casefold()) in noted
+
+    out: list[dict[str, Any]] = []
+    for w in words:
+        text = str(w.get("text") or "").strip()
+        before = str(out[-1].get("text") or "").strip() if out else ""
+        glued = bool(text and before) and (
+            (text[:1] in _APOSTROPHES and text[1:2].isalpha() and _elision(before))
+            or bool(_HYPHEN_PART.match(text))
+            or (before[-1:] in _APOSTROPHES and _elision(before[:-1]) and text[:1].isalpha())
+        )
+        if not glued or fixed(out[-1]) or fixed(w):
+            out.append(w)
+            continue
+        joined = {**out[-1], "text": before + text}
+        for key in ("end", "end_s"):
+            if key in w:
+                joined[key] = max(float(w[key]), float(joined.get(key, w[key])))
+        out[-1] = joined
+    return out
+
+
 def _cues_from_words(
     words: list[dict[str, Any]], keep: list[list[float]], gap_s: float, anchors: list[dict[str, Any]],
+    language: str = "en",
 ) -> list[dict[str, Any]]:
     """Subtitle cues from the kept words (fillers and cut words never appear)."""
-    mapped = words_on_edit(words, keep, anchors)
+    mapped = join_split_words(words_on_edit(words, keep, anchors), language)
     explicit_starts = {w["start"] for w in mapped if "caption_anchor" in w}
     timed = [
         (w["start"], w["end"], str(w["text"]))
@@ -1466,11 +1560,13 @@ def _cues_from_words(
     ]
 
 
-def build_cues(plan: dict[str, Any]) -> list[dict[str, Any]]:
+def build_cues(plan: dict[str, Any], language: str = "en") -> list[dict[str, Any]]:
     keep = plan.get("keep") or []
     if plan.get("words"):
         overrides = plan.get("overrides") or {}
-        return _cues_from_words(plan["words"], keep, caption_gap_s(overrides), overrides.get("caption_anchors") or [])
+        return _cues_from_words(
+            plan["words"], keep, caption_gap_s(overrides), overrides.get("caption_anchors") or [], language
+        )
     cues: list[dict[str, Any]] = []
     for unit in plan.get("units") or []:
         if not unit.get("kept"):

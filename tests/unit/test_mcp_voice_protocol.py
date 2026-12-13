@@ -188,6 +188,8 @@ VOICE_TOOLS = [
     "tce_put_away",
     "tce_restore_idea",
     "tce_choose_hook",
+    "tce_openings",
+    "tce_set_openings",
     "tce_reorder_week",
     "tce_undo",
     "tce_write_script",

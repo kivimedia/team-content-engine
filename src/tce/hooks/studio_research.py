@@ -29,7 +29,10 @@ PLATFORMS = {
     "linkedin": {"average_watch_seconds", "views", "shares"},
 }
 RATES = {"stayed_to_watch", "completion_rate", "skip_rate", "average_percentage_viewed"}
-COMPARABLE = RATES | {"average_watch_seconds"}
+PER_THOUSAND = {"qualified_inquiries", "bookings", "shares", "saves", "three_second_views"}
+for _available in PLATFORMS.values():
+    _available.update({"qualified_inquiries", "bookings", "creator_minutes"})
+COMPARABLE = RATES | PER_THOUSAND | {"average_watch_seconds", "creator_minutes"}
 _DOMAINS = {
     "youtube": ("youtube.com", "youtu.be"),
     "instagram": ("instagram.com",),
@@ -207,6 +210,10 @@ def signals(ws: uuid.UUID) -> list[dict]:
                     observation=f"{int(v.get('views') or 0):,} total views across markets when observed. Lifetime average {v.get('views_per_hour', 0)} views/hour.",
                 )
             )
+    # Weekly discovery runs outside the API. Keep manual search IDs and any
+    # selected sources valid even when both paths found the same public video.
+    from tce.hooks import discovery
+    entries.extend(discovery.signals(ws))
     today = _day().isoformat()
     for s in entries:
         s["expired"] = bool(s.get("expires_on") and s["expires_on"] < today)
@@ -261,12 +268,18 @@ async def import_signal(ws: uuid.UUID, item: dict) -> dict:
     return record
 
 
-def compare(outcomes: list[dict]) -> list[dict]:
+def measure(row: dict) -> float:
+    if row["metric"] in PER_THOUSAND:
+        return 1000 * row["value"] / row["exposures"]
+    return row["value"]
+
+
+def compare(outcomes: list[dict], *, limit: int | None = 40) -> list[dict]:
     """Compare matched same-age observations; one pair of posts is an observation, never causal proof."""
     grouped: dict[tuple, list[dict]] = {}
     for row in outcomes:
         if (
-            not row.get("exposures")
+            (not row.get("exposures") and row["metric"] != "creator_minutes")
             or row["metric"] not in COMPARABLE
             or not row.get("candidate_id")
         ):
@@ -286,20 +299,25 @@ def compare(outcomes: list[dict]) -> list[dict]:
             ):
                 continue
             a, b = sorted((a, b), key=lambda r: (r["observed_on"], r["post_url"]))
-            difference = round(b["value"] - a["value"], 2)
+            difference = round(measure(b) - measure(a), 4)
+            lower = b["metric"] in {"skip_rate", "creator_minutes"}
+            winner = (b if (difference > 0) != lower else a)["hook_id"] if difference else None
             results.append(
                 {
                     "first": a,
                     "second": b,
                     "metric": b["metric"],
                     "difference": difference,
-                    "unit": "seconds"
-                    if b["metric"] == "average_watch_seconds"
+                    "winner": winner,
+                    "unit": "per 1,000 views" if b["metric"] in PER_THOUSAND else
+                    "minutes" if b["metric"] == "creator_minutes" else
+                    "seconds" if b["metric"] == "average_watch_seconds"
                     else "percentage points",
                     "next_experiment": "Try these openings again on the next comparable video and keep the body and measurement window the same.",
                 }
             )
-    return sorted(results, key=lambda c: c["second"]["observed_on"])[-40:]
+    results.sort(key=lambda c: c["second"]["observed_on"])
+    return results[-limit:] if limit else results
 
 
 async def search_context(sm: Any, ws: uuid.UUID) -> dict:
@@ -345,6 +363,8 @@ async def creator_context(sm: Any, ws: uuid.UUID, title: str, topics: list[str])
             {
                 "platform": pair["first"]["platform"],
                 "metric": pair["metric"],
+                "unit": pair["unit"],
+                "difference": pair["difference"],
                 "first": {
                     k: pair["first"][k] for k in ("hook_id", "value", "exposures", "observed_on")
                 },

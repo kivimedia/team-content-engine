@@ -181,7 +181,8 @@ SCOPED_PAGE_PATHS = frozenset({
     "/workspace.css", "/workspace.js", "/creator-studio.js", "/creator-studio.css", "/creator-research.js", "/workspace-sw.js", "/workspace.webmanifest",
     "/workspace-icon-192.png", "/workspace-icon-512.png",
     "/talk-voice.js", "/talk-voice.css", "/recording.css", "/recording.js", "/recording-resume.js",
-    "/i18n-he.js", "/i18n-he.css", "/take-reward.js",
+    "/i18n-he.js", "/i18n-he.css", "/i18n-fr.js", "/take-reward.js",
+    "/person-switch.js", "/person-switch.css",
 })
 SCOPED_PAGE_PREFIXES = ("/topics/", "/scripts/", "/library/")
 # Every route under these is workspace scoped (tests/unit/test_scoped_editor_access.py
@@ -195,9 +196,18 @@ def studio_pilot(workspace_id: uuid.UUID | None) -> bool:
     return str(workspace_id) in {entry.strip().lower() for entry in settings.studio_pilot_workspaces.split(",")}
 
 
+def hootsuite_workspace(workspace_id: uuid.UUID | None) -> bool:
+    """8-Dec (T-28067): a client login whose workspace has Hootsuite switched on."""
+    if workspace_id is None:
+        return False
+    return str(workspace_id) in {entry.strip().lower() for entry in settings.hootsuite_workspaces.split(",")}
+
+
 def scoped_path_allowed(path: str, workspace_id: uuid.UUID | None = None) -> bool:
     if path in {"/make", "/hooks", "/trends", "/api/v1/hooks"} or path.startswith("/api/v1/hooks/"):
         return studio_pilot(workspace_id)
+    if path in {"/hootsuite", "/hootsuite/callback"} or path.startswith("/api/v1/hootsuite/"):
+        return hootsuite_workspace(workspace_id)
     if path in SCOPED_PAGE_PATHS or path.startswith(SCOPED_PAGE_PREFIXES):
         return True
     return path.startswith(SCOPED_API_PREFIXES)

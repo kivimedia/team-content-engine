@@ -31,6 +31,7 @@ from sqlalchemy.pool import NullPool
 from tce.api import dashboard
 from tce.api.routers import content_runs as content_runs_router
 from tce.api.routers import editorial as editorial_router
+from tce.api.routers import hooks as hooks_router
 from tce.api.routers import production as prod
 from tce.db.session import get_db
 from tce.editorial.lineup import week_start_for
@@ -133,6 +134,7 @@ def studio(monkeypatch, tmp_path):
     app = FastAPI()
     app.include_router(dashboard.router)
     app.include_router(prod.router, prefix="/api/v1")
+    app.include_router(hooks_router.router, prefix="/api/v1")
     app.include_router(editorial_router.router, prefix="/api/v1")
     # The page asks whether a worker is running before he presses anything, so the
     # harness serves that route too rather than letting it 404 into the console.
@@ -225,6 +227,9 @@ def test_phone_hook_chooser_selects_a_new_version_and_locks_after_a_clip(studio,
         # Choosing the opening is its own step now, before the studio opens.
         chooser = page.locator("#hookView")
         chooser.wait_for(state="visible")
+        assert page.locator("#hookView .hook-option:visible").count() == 1
+        assert page.locator("#hookView .hook-why:visible").count() == 0
+        page.click("#hookView .hook-alternatives > summary")
         layout = page.evaluate(LAYOUT_JS)
         assert layout["overflowX"] is False, layout
         assert layout["cardCount"] == 3
@@ -242,6 +247,8 @@ def test_phone_hook_chooser_selects_a_new_version_and_locks_after_a_clip(studio,
         with page.expect_response(
             lambda r: "/choose-hook" in r.url and r.request.method == "POST"
         ) as chosen:
+            if not page.locator("#hookView .hook-alternatives").evaluate("el => el.open"):
+                page.click("#hookView .hook-alternatives > summary")
             page.locator("#hookView .hook-option").nth(1).locator(".hook-use").click()
         assert chosen.value.status == 200
         chooser.wait_for(state="hidden")
@@ -370,6 +377,8 @@ def test_a_flagged_opening_keeps_the_studio_closed_and_says_why(studio, tmp_path
         with page.expect_response(
             lambda r: "/choose-hook" in r.url and r.request.method == "POST"
         ) as chosen:
+            if not page.locator("#hookView .hook-alternatives").evaluate("el => el.open"):
+                page.click("#hookView .hook-alternatives > summary")
             page.locator("#hookView .hook-option").nth(1).locator(".hook-use").click()
         assert chosen.value.status == 200
         flagged = chosen.value.json()
@@ -398,7 +407,9 @@ def test_a_flagged_opening_keeps_the_studio_closed_and_says_why(studio, tmp_path
             lambda r: r.url.endswith("/recording-sessions") and r.request.method == "POST",
             timeout=60000,
         ) as take_set:
-            page.locator("#hookView .hook-option").first.locator(".hook-use").click()
+            # By id: his pick (the flagged one) is now the recommended, first card.
+            page.click("#hookView .hook-alternatives > summary")
+            page.locator("#hookView .hook-option[data-hook-id='hook-1'] .hook-use").click()
         assert fixed.value.status == 200
         assert (fixed.value.json()["version"], fixed.value.json()["status"]) == (3, "ready")
         assert take_set.value.status == 201
@@ -721,6 +732,9 @@ def test_split_screen_recording_can_always_be_stopped_and_the_layouts_switch(stu
         assert page.locator("#finishClipButton").inner_text().startswith("Stop")
         page.screenshot(path=str(tmp_path / "split-recording.png"))
 
+        # Let the fake camera deliver a real take. An empty take is discarded
+        # and correctly asks for an opening again on the next Record press.
+        page.wait_for_function("document.getElementById('timer').textContent !== '00:00'")
         # Stop really stops: the take is kept and the full bar comes back.
         page.click("#finishClipButton")
         page.wait_for_function(
@@ -741,6 +755,7 @@ def test_split_screen_recording_can_always_be_stopped_and_the_layouts_switch(stu
         assert swapped["camera"] < swapped["reader"], f"the swap did not put the video on top: {swapped}"
         assert swapped["tabs"] < swapped["words"], f"swapped, the Points bar is not above the words: {swapped}"
         page.click("#recordButton")
+        assert page.locator("#hookChooser").is_hidden()
         page.wait_for_function(
             "() => document.getElementById('studioView').classList.contains('is-recording')",
             timeout=20000,
@@ -948,6 +963,8 @@ def test_a_pick_waits_for_its_whole_script_with_a_progress_line(studio, tmp_path
         hint = page.locator("#hookView .hook-view-hint").text_content()
         assert "whole script" in hint and "stays the same" not in hint, hint
 
+        if not page.locator("#hookView .hook-alternatives").evaluate("el => el.open"):
+            page.click("#hookView .hook-alternatives > summary")
         page.locator("#hookView .hook-option").nth(2).locator(".hook-use").click()
         page.wait_for_function(
             "() => document.querySelector('#hookView .hook-option[data-hook-id=\"hook-3\"] .hook-use')"
@@ -997,6 +1014,8 @@ def test_no_writer_capacity_keeps_the_opening_and_says_so(studio, tmp_path, monk
         page.wait_for_selector(".idea-card")
         page.click(".idea-card")
         page.locator("#hookView").wait_for(state="visible")
+        if not page.locator("#hookView .hook-alternatives").evaluate("el => el.open"):
+            page.click("#hookView .hook-alternatives > summary")
         page.locator("#hookView .hook-option").nth(1).locator(".hook-use").click()
         page.wait_for_selector("#hookView .hook-option[data-hook-id='hook-2'] .hook-note")
         after = page.evaluate(PROGRESS_JS, "hook-2")
@@ -1024,3 +1043,154 @@ async def _queue_versions(sessionmaker) -> list[int]:
 
     async with sessionmaker() as s:
         return [r.version for r in (await s.execute(select(RecordingPacket))).scalars().all()]
+
+
+def test_phone_opening_is_asked_again_on_a_video_answered_before(studio, tmp_path):
+    """T-27290 (3-Dec): the batch's second video opened straight in the studio
+    because the phone remembered an earlier answer for that script version. Every
+    video asks its opening, recommended first, until a clip binds the take set."""
+    from playwright.sync_api import Error as PlaywrightError
+    from playwright.sync_api import sync_playwright
+
+    cid = studio["candidate_id"]
+    with sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch(
+                headless=True,
+                args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+            )
+        except PlaywrightError as exc:  # pragma: no cover - environment dependent
+            pytest.skip(f"Chromium is not installed for Playwright: {exc}")
+        context = browser.new_context(
+            viewport=PHONE, device_scale_factor=2, is_mobile=True, has_touch=True,
+            permissions=["camera", "microphone"],
+        )
+        # What the phone carried on 3-Dec: this version answered on an earlier visit.
+        context.add_init_script(f"localStorage.setItem('tce-hook-chosen-{cid}-v1', '1')")
+        page = context.new_page()
+        page.goto(f"{studio['base']}/record")
+        page.wait_for_selector(".idea-card")
+        page.click(".idea-card")
+        page.locator("#hookView").wait_for(state="visible", timeout=10000)
+        assert page.locator("#hookView .hook-option:visible").count() == 1
+        assert page.locator("#hookView .hook-why:visible").count() == 0
+        page.click("#hookView .hook-alternatives > summary")
+        layout = page.evaluate(LAYOUT_JS)
+        assert layout["overflowX"] is False, layout
+        assert layout["cardCount"] == 3 and layout["smallTargets"] == 0, layout
+        assert layout["firstRank"].startswith("Recommended"), layout
+        assert page.locator("#studioView").is_hidden()
+        page.screenshot(path=str(tmp_path / "opening-asked-again-phone.png"))
+
+        # Keeping the recommended one opens the studio, and that Record press records.
+        page.locator("#hookView .hook-option").first.locator(".hook-use").click()
+        page.wait_for_selector("#studioView:not([hidden])")
+        page.wait_for_timeout(1000)
+        page.click("#recordButton")
+        page.wait_for_function(
+            "() => document.getElementById('studioView').classList.contains('is-recording')",
+            timeout=20000,
+        )
+        assert page.locator("#hookChooser").is_hidden()
+        browser.close()
+
+
+OWN_JS = """
+() => {
+  const box = document.querySelector('#hookView .hook-own');
+  const input = box.querySelector('.hook-own-input');
+  const use = box.querySelector('.hook-own-use');
+  const vw = window.innerWidth;
+  const r = (el) => el.getBoundingClientRect();
+  const last = [...document.querySelectorAll('#hookView .hook-option')].pop();
+  return {
+    overflowX: document.documentElement.scrollWidth > vw + 1,
+    fits: r(box).left >= 0 && r(box).right <= vw + 1,
+    belowTheOpenings: r(box).top >= r(last).bottom - 1,
+    inputFontPx: parseFloat(getComputedStyle(input).fontSize),
+    buttonHeight: r(use).height,
+    buttonDisabled: use.disabled,
+    label: box.querySelector('.hook-own-label').textContent,
+  };
+}
+"""
+
+
+def test_phone_he_writes_his_own_opening_and_the_script_follows_it(studio, tmp_path, monkeypatch):
+    """T-27344 (3-Dec call): the opening step offered only the suggested openings.
+    He types his own line, it becomes the opening, and line two follows from it."""
+    from playwright.sync_api import sync_playwright
+
+    from tce.editorial import packets as packets_mod
+    from tce.llm import LLMUnavailable
+
+    mine = "Most coaches plan the lessons first, and that is why nobody finishes."
+
+    class Result:
+        def __init__(self, data):
+            self.structured, self.text, self.job_id = data, "", uuid.uuid4()
+
+    async def complete(request, *, wait_timeout_s=None, **_kw):
+        if wait_timeout_s == 0:
+            raise LLMUnavailable("timeout", "queued", job_id=uuid.uuid4())
+        await asyncio.sleep(4)  # the writer takes a while
+        import json
+
+        from tests.unit.test_recording_hook_choice import script_for
+
+        listed = json.loads(
+            request.messages[0]["content"]
+            .split("THE OPENINGS TO WRITE A WHOLE SCRIPT FOR:\n", 1)[1]
+            .split("\n\nEVIDENCE", 1)[0]
+        )
+        return Result({"scripts": [{"hook_id": h["hook_id"], **script_for(h["text"], "own")} for h in listed]})
+
+    monkeypatch.setattr(packets_mod._llm, "complete", complete)
+    with sync_playwright() as pw:
+        browser, page = _phone(pw)
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(f"{studio['base']}/record")
+        page.wait_for_selector(".idea-card")
+        page.click(".idea-card")
+        page.locator("#hookView").wait_for(state="visible")
+        page.click("#hookView .hook-alternatives > summary")
+        before = page.evaluate(OWN_JS)
+        assert not before["overflowX"] and before["fits"] and before["belowTheOpenings"], before
+        assert before["inputFontPx"] >= 16 and before["buttonHeight"] >= 44, before
+        assert before["buttonDisabled"] and before["label"] == "Or write your own opening", before
+        # The existing openings stay exactly as they were: three cards, three buttons.
+        layout = page.evaluate(LAYOUT_JS)
+        assert layout["cardCount"] == 3 and layout["smallTargets"] == 0, layout
+
+        page.fill("#hookView .hook-own-input", mine)
+        page.locator("#hookView .hook-own").scroll_into_view_if_needed()
+        page.screenshot(path=str(tmp_path / "own-opening-typed-phone.png"))
+        page.click("#hookView .hook-own-use")
+        page.wait_for_function(
+            "() => /Writing|Saving/.test(document.querySelector('#hookView .hook-own-state').textContent)",
+            timeout=5000,
+        )
+        assert page.locator("#studioView").is_hidden()
+        page.screenshot(path=str(tmp_path / "own-opening-writing-phone.png"))
+        try:
+            page.wait_for_selector("#studioView:not([hidden])", timeout=30000)
+        except Exception:
+            raise AssertionError(page.locator("#hookView .hook-own-state").text_content()) from None
+        page.click("#scriptTab")
+        lines = page.locator("#reader .reader-line").all_text_contents()
+        assert lines[0].endswith(mine), lines
+        assert lines[1].endswith("Here is the own part people skip."), lines
+
+        # Next time the opening is asked, his line is the recommended, current one.
+        page.click("#homeButton")
+        page.wait_for_selector(".idea-card")
+        page.click(".idea-card")
+        page.locator("#hookView").wait_for(state="visible")
+        ranks = page.locator("#hookView .hook-rank").all_text_contents()
+        assert ranks[0] == "Recommended · your opening · current opening", ranks
+        mine_card = page.locator("#hookView .hook-option", has_text=mine)
+        assert mine_card.locator(".hook-why").count() == 0
+        page.screenshot(path=str(tmp_path / "own-opening-recommended-phone.png"))
+        browser.close()
+    assert not errors, errors

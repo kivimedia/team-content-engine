@@ -276,6 +276,12 @@ def test_trends_page_real_example_then_a_yes_goes_on_big_ideas(studio, tmp_path,
                 assert c["decide"] == ["I want this one", "Not for me"] and c["inside"], c
             assert every["lastClear"], every  # T-26416: the last button sits fully above the bottom menu
             page.evaluate("window.scrollTo(0, 0)")
+            primary = page.locator('[data-business="record"]')
+            primary.wait_for()
+            assert primary.evaluate("b => b.getBoundingClientRect().bottom <= innerHeight")
+            page.locator("[data-trend-card]").first.evaluate(
+                "card => card.scrollIntoView({block:'start',behavior:'instant'})"
+            )
             page.wait_for_timeout(200)
             m = page.evaluate(TREND_MEASURE)
             page.screenshot(path=str(out / f"trends-new-{name}.png"))
