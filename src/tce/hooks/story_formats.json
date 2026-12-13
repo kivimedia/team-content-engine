@@ -1,0 +1,821 @@
+[
+  {
+    "id": "two-role-sale",
+    "title": "Play both sides of a sale",
+    "effort": "Two takes",
+    "evidence_label": "Across creators",
+    "description": "Open with a buyer’s objection. The expert asks one question. The buyer’s answer exposes the problem. Hold the reaction.",
+    "why": "The last line changes how the viewer hears the first. Ideal for explaining why a service has value.",
+    "evidence": "Chris Kohler’s two-character office skit reached 15.2M in Shorti’s Dec 11 snapshot. It reports 14 times his usual three-week views against 27 posts. The Washington Post separately documented Erika Kullberg playing both sides of an airline conversation. Ava also uses scripted dialogue.",
+    "sources": [
+      {
+        "label": "Chris Kohler · the question proves the point",
+        "url": "https://www.instagram.com/reel/DfGoRHrA0cI/"
+      },
+      {
+        "label": "Shorti · Chris Kohler comparison",
+        "url": "https://shorti.ai/en/v/instagram_DfGoRHrA0cI"
+      },
+      {
+        "label": "Washington Post · two roles",
+        "url": "https://www.washingtonpost.com/travel/tips/tiktok-flight-bump-refund-erika-kullberg/"
+      },
+      {
+        "label": "Ava · dialogue transcript",
+        "url": "https://www.linkedin.com/posts/personal-brand-launch_how-to-create-a-month-worth-of-viral-content-activity-7274522617192095744-xl9l"
+      }
+    ],
+    "lines": [
+      "Can we just use a playlist at our wedding?",
+      "Sure. Who’s going to fade it down when your dad stands up to speak?",
+      "I guess I’ll keep my hand on the volume.",
+      "In your wedding dress?"
+    ],
+    "film": "Face right for the buyer and left for the DJ. Record both buyer lines, change once, then record the DJ. End with a silent glance from the buyer captured in the first take.",
+    "edit": "Cut by role in story order. Keep the final silent look. Give only the speaker the next line.",
+    "featured": true
+  },
+  {
+    "id": "three-frustrations",
+    "title": "Show the goal, name three frustrations",
+    "effort": "One take",
+    "evidence_label": "Creator breakdown",
+    "description": "Start with the result the viewer wants. Name three things getting in the way. Demonstrate the first fix.",
+    "why": "The audience recognizes its own problem before it hears your advice. Easy to try without a prop.",
+    "evidence": "Ava places hair, dog training and baking examples side by side. Their displayed counts are 1.6M, 2.3M and 416K. These are her labels on the examples. The original counters were not independently checked.",
+    "sources": [
+      {
+        "label": "One pattern in three industries",
+        "url": "https://www.instagram.com/reel/DdWPM-EvoKs/"
+      }
+    ],
+    "lines": [
+      "Want everyone dancing before the first chorus ends?",
+      "The lights are up, the chairs are full, and nobody wants to go first.",
+      "Ask the couple to pick four friends before the party.",
+      "When the music starts, those four go straight to the floor."
+    ],
+    "film": "Read into the lens. Tap three fingers as you name the obstacles.",
+    "edit": "Bring up each obstacle on its word. Clear all three as the solution starts. End on four simple figures stepping onto a floor.",
+    "featured": true
+  },
+  {
+    "id": "good-better-best",
+    "title": "Point to Good, Better, Best",
+    "effort": "Point once per item",
+    "evidence_label": "Across creators",
+    "description": "Choose one task. Point at three fixed positions, giving a more useful answer each time. Reveal the top pick last.",
+    "why": "It turns a familiar comparison into a small guessing game. This is the closest starting point in TCE’s current library.",
+    "evidence": "Ryan Choice uncovers study tools on a three-grade board. The GimmeTheSauce index reports 418K for Ryan and 27.2M for Amber’s ranked apps. Grade names differ.",
+    "sources": [
+      {
+        "label": "Ryan Choice · three ranks",
+        "url": "https://www.instagram.com/reel/DajyiUSoh1p/"
+      },
+      {
+        "label": "Amber · three grades",
+        "url": "https://www.tiktok.com/@amber.memories/video/7650726152536935700"
+      },
+      {
+        "label": "GimmeTheSauce · 71 formats",
+        "url": "https://gimmethesauce.com/viral-formats"
+      }
+    ],
+    "lines": [
+      "How do you get guests to find the photo booth?",
+      "Good. Put up a sign.",
+      "Better. Show them where it is during your welcome.",
+      "Best. Put the first funny photo on the big screen."
+    ],
+    "film": "Leave room above your head. Point to the three marked spots as each cue lights up.",
+    "edit": "Hold three headings in place. Uncover one answer per gesture and freeze the finished board.",
+    "featured": true
+  },
+  {
+    "id": "essential-or-optional",
+    "title": "Sort the things customers worry about",
+    "effort": "One take",
+    "evidence_label": "Across creators",
+    "description": "Name an item, pause for a guess, then place it under one of two headings. Every earlier answer stays visible.",
+    "why": "A business can explain tradeoffs without pushing the most expensive choice.",
+    "evidence": "Ava sorts screenshots into two columns. Josh Jerge uses the same sorting decision with a waiting circle. GimmeTheSauce reports about 1M for his example. Different indexes disagree on Ava’s count, so the repeat matters more here.",
+    "sources": [
+      {
+        "label": "A verdict that stays visible",
+        "url": "https://www.instagram.com/reel/DQ1iunmjZ9j/"
+      },
+      {
+        "label": "Josh · two columns",
+        "url": "https://www.tiktok.com/@josh_jerge/video/7664963629984288014"
+      },
+      {
+        "label": "GimmeTheSauce · 71 formats",
+        "url": "https://gimmethesauce.com/viral-formats"
+      },
+      {
+        "label": "Content Copilot · historical index",
+        "url": "https://www.contentcopilot.so/playbook/personalbrandlaunch"
+      }
+    ],
+    "lines": [
+      "What matters when you book a wedding DJ?",
+      "A giant light rig? Optional.",
+      "A backup microphone for the speeches? Essential.",
+      "A playlist for dinner? Optional. Someone who knows when dinner ends? Essential."
+    ],
+    "film": "Read the questions naturally. Leave a small gap before each answer. No pointing required.",
+    "edit": "Keep two columns on screen. Add each item to the matching side when you give the verdict.",
+    "featured": false
+  },
+  {
+    "id": "grade-and-defend",
+    "title": "Grade each item and defend the grade",
+    "effort": "One take",
+    "evidence_label": "Across creators",
+    "description": "State a single criterion. Give each item a letter and one specific reason. Keep the board visible so viewers can disagree.",
+    "why": "Different from Good, Better, Best. Multiple items can end up in one row and some rows can stay empty.",
+    "evidence": "Ava lists tier charts among visual openings. DarkUGC documents S through D for app reviews. GimmeTheSauce reports 2.4M and 2M for two related S through F boards. The exact five-row scale is optional.",
+    "sources": [
+      {
+        "label": "Forty visual openings",
+        "url": "https://www.instagram.com/reel/Dg3HODcB2F_/"
+      },
+      {
+        "label": "DarkUGC · S to D apps",
+        "url": "https://darkugc.com/video/tt-7642519578832112916"
+      },
+      {
+        "label": "Jeff Nippard · tier board",
+        "url": "https://www.tiktok.com/@jeffnippardfitness/video/7607951419785612565"
+      },
+      {
+        "label": "Vinny Rodriguez · tier board",
+        "url": "https://www.tiktok.com/@thevinnyrodriguez/video/7660232621309431054"
+      },
+      {
+        "label": "GimmeTheSauce · 71 formats",
+        "url": "https://gimmethesauce.com/viral-formats"
+      }
+    ],
+    "lines": [
+      "I’m grading party favors by whether guests actually use them.",
+      "D for a keychain with my wedding date. Whose keys would that go on?",
+      "B for a cookie. It’ll be gone before the drive home.",
+      "S for a photo strip with your best friends. That one goes on the fridge."
+    ],
+    "film": "Read the suggested ratings after checking they match your opinion. For books, use books you know and choose one criterion, such as how useful they are to a first-time founder.",
+    "edit": "Hold the grade board on screen. Add each item as you say its grade.",
+    "featured": false
+  },
+  {
+    "id": "numbered-list",
+    "title": "Fill a numbered list as you speak",
+    "effort": "One take",
+    "evidence_label": "Across creators",
+    "description": "Promise a count, start with visible empty slots and fill exactly one per item. Finish on a board worth pausing.",
+    "why": "It works even when the only performance is reading. Long lists need a readable finish.",
+    "evidence": "Ava uses this twice on her public grid. Her 34 story ideas showed 34.2K and her 40 visual openings showed 20.8K. A finance example assembles a shorter numbered rail. The exact clip naming 25 editing systems remains unidentified.",
+    "sources": [
+      {
+        "label": "Thirty-four story ideas",
+        "url": "https://www.instagram.com/reel/DgyAMHPPxuK/"
+      },
+      {
+        "label": "Forty visual openings",
+        "url": "https://www.instagram.com/reel/Dg3HODcB2F_/"
+      },
+      {
+        "label": "Numbered list · finance",
+        "url": "https://www.tiktok.com/@asesorfinancieromjr/video/7601986709563264278"
+      },
+      {
+        "label": "GimmeTheSauce · 71 formats",
+        "url": "https://gimmethesauce.com/viral-formats"
+      }
+    ],
+    "lines": [
+      "Here are 25 things to check before your next event.",
+      "Date, start time, finish time, address, parking.",
+      "Entrance, stairs, elevator, loading area, outlets.",
+      "Stage, lights, speakers, microphones, spare batteries.",
+      "Dinner, speeches, first dance, cake, last song.",
+      "Rain plan, emergency contact, cleanup, payment, ride home."
+    ],
+    "film": "Read in five groups. Pause between groups. Repeat just the group you stumble on.",
+    "edit": "Count each spoken item against the list. Display five at a time, then hold the complete checklist. Flag missing or repeated items before export.",
+    "featured": false
+  },
+  {
+    "id": "old-vs-new",
+    "title": "Replace an old line with a better one",
+    "effort": "Two takes",
+    "evidence_label": "Breakout",
+    "description": "One version of the presenter gives a familiar line. Another replaces it with something specific. Repeat on a new topic.",
+    "why": "The viewer gets a sentence they can use immediately. Two fixed positions make the change easy to follow.",
+    "evidence": "ViralSpot’s Nov 29 audit reports 216,673 views for Ava’s old and new openings against a 41,545 median over 166 Reels. That is 5.2 times the median. It is a historical comparison without an age adjustment.",
+    "sources": [
+      {
+        "label": "Two versions of the same person",
+        "url": "https://www.instagram.com/reel/Ddrmf9VOWd5/"
+      },
+      {
+        "label": "ViralSpot · November audit",
+        "url": "https://viralspot.ai/profile_audit/personalbrandlaunch"
+      }
+    ],
+    "lines": [
+      "We offer flexible packages.",
+      "Tell me when dinner ends and I’ll show you where the dancing fits.",
+      "We provide excellent support.",
+      "If the timeline changes, you can call the person holding the microphone."
+    ],
+    "film": "Record lines one and three on the left. Stand on the other side for lines two and four. Use this example only if the service matches.",
+    "edit": "Lock the background. Keep both versions visible and put the replacement words beside the active speaker.",
+    "featured": false
+  },
+  {
+    "id": "three-roles",
+    "title": "Have three versions of you compare options",
+    "effort": "Three takes",
+    "evidence_label": "Same creator",
+    "description": "Put the same person in three positions. Each speaks for one option. Ask the same question across all three.",
+    "why": "A buyer can compare packages by purpose without reading a pricing page.",
+    "evidence": "Ava repeats the three-copy staging for audience stages and social platforms. This is repeat use by one creator, separate from the two-role conversation.",
+    "sources": [
+      {
+        "label": "Three buyers, three voices",
+        "url": "https://www.instagram.com/reel/DXui_NmjJyY/"
+      },
+      {
+        "label": "Three platforms talk back",
+        "url": "https://www.instagram.com/reel/DXfEKHHDLDm/"
+      },
+      {
+        "label": "Ava · her experience with clones",
+        "url": "https://www.linkedin.com/posts/personal-brand-launch_what-format-goes-most-viral-activity-7447979125060976642-_GJv"
+      }
+    ],
+    "lines": [
+      "Which music setup fits your room?",
+      "I’m the playlist. Pick me for a small dinner with someone watching the volume.",
+      "I’m the DJ. Pick me when the dance floor needs a change of pace.",
+      "I’m the host. Pick me when six people have speeches and nobody knows who’s next."
+    ],
+    "film": "Keep the camera fixed. Start in the middle. Film one position at a time and leave the other two thirds clear.",
+    "edit": "Bring each speaker forward in turn and label the active role.",
+    "featured": false
+  },
+  {
+    "id": "guess-a-b",
+    "title": "Ask the viewer to pick A or B",
+    "effort": "One take",
+    "evidence_label": "Creator breakdown",
+    "description": "Offer two versions of the same thing. Wait for a choice. Reveal the difference, then give the viewer a rule to use.",
+    "why": "The question gives the viewer a reason to stay for the explanation. You can ask for a preference without claiming a winner.",
+    "evidence": "Ava asks viewers to choose between clips from three fields. Her second lesson is that the stronger examples she selected open with varied images under a voiceover. That observation does not establish causation.",
+    "sources": [
+      {
+        "label": "Guess the winning opening",
+        "url": "https://www.instagram.com/reel/DgTEGunhhmA/"
+      },
+      {
+        "label": "Ava · A/B transcript",
+        "url": "https://www.linkedin.com/posts/personal-brand-launch_what-do-all-these-viral-storytelling-videos-activity-7494724654562140161-gvsR"
+      },
+      {
+        "label": "Same words, different delivery",
+        "url": "https://www.instagram.com/reel/DgpiI4nBvba/"
+      }
+    ],
+    "lines": [
+      "Which wedding invitation makes it easier to arrive on time?",
+      "A. The ceremony starts at four.",
+      "B. Take your seat by three fifty. The doors close at four.",
+      "I’d choose B. It tells guests when to be in their seats."
+    ],
+    "film": "Face the camera for each line. Leave room over your shoulders for two text cards.",
+    "edit": "Put A and B side by side, hold the guess, then underline the decisive words. Never claim either won a test without real results.",
+    "featured": false
+  },
+  {
+    "id": "input-result",
+    "title": "Point to the input, then the result",
+    "effort": "Point twice",
+    "evidence_label": "Same creator",
+    "description": "Show a starting request on one side and its visible result on the other. Repeat with a different request.",
+    "why": "A short demonstration can replace a broad claim about what a service does.",
+    "evidence": "Ava uses this pattern for editing visuals and twice for different prompts. Repeating it on her own page establishes reuse by one account.",
+    "sources": [
+      {
+        "label": "Request on the left, result on the right",
+        "url": "https://www.instagram.com/reel/DdRFl3Pv5bW/"
+      },
+      {
+        "label": "A prompt and a result",
+        "url": "https://www.instagram.com/reel/Dg2XLFdBubB/"
+      },
+      {
+        "label": "A second prompt and result Reel",
+        "url": "https://www.instagram.com/reel/DgupidgpwXu/"
+      }
+    ],
+    "lines": [
+      "What does a DJ do with a request like, keep it relaxed?",
+      "For dinner, I’d write, music low enough for a conversation.",
+      "Now try, get everyone involved.",
+      "For the first song, I’d write, pick a chorus three generations know."
+    ],
+    "film": "Point left on each vague request and right on each proposed instruction.",
+    "edit": "Turn the spoken requests into left-hand cards. Reveal the rewritten brief on the other side. Label this a sample brief.",
+    "featured": false
+  },
+  {
+    "id": "parallel-plans",
+    "title": "Run two plans on the same clock",
+    "effort": "One take",
+    "evidence_label": "Reported reach",
+    "description": "Advance through three moments while two plans update alongside one another.",
+    "why": "The customer can picture what changes at a particular moment instead of hearing an abstract promise.",
+    "evidence": "Ava advances through days with two schedules. GimmeTheSauce reports 1.7M views for this example. That is a reach signal without a matched comparison.",
+    "sources": [
+      {
+        "label": "Two plans on one clock",
+        "url": "https://www.instagram.com/reel/DWBm-iAlZb4/"
+      },
+      {
+        "label": "GimmeTheSauce · 71 formats",
+        "url": "https://gimmethesauce.com/viral-formats"
+      }
+    ],
+    "lines": [
+      "Here are two ways to run wedding speeches.",
+      "Before dinner, hope everyone knows the order, or text each speaker their cue.",
+      "During dinner, hunt for the mic, or have it waiting beside the host.",
+      "After the toast, sit in silence, or have the next song ready."
+    ],
+    "film": "Stand centered with your palms open. Read each time cue once.",
+    "edit": "Lock the two plans on either side. Change both cards on the same time cue. Keep the last comparison visible.",
+    "featured": false
+  },
+  {
+    "id": "two-solutions",
+    "title": "Offer two ways to solve one problem",
+    "effort": "Point twice",
+    "evidence_label": "Across creators",
+    "description": "Name the job. Match a do-it-yourself option to a paid alternative. Reset both sides for the next job.",
+    "why": "It helps buyers decide when doing it themselves is enough.",
+    "evidence": "GimmeTheSauce reports 355K for Ava’s version and 6.4M for Skyline’s. Both compare alternatives under stable headings. Their counts come from different platforms.",
+    "sources": [
+      {
+        "label": "Two tools for each job",
+        "url": "https://www.instagram.com/reel/DUDi_x3DT-c/"
+      },
+      {
+        "label": "Skyline · paid and free",
+        "url": "https://www.tiktok.com/@skylineauh/video/7481313539697806593"
+      },
+      {
+        "label": "GimmeTheSauce · 71 formats",
+        "url": "https://gimmethesauce.com/viral-formats"
+      }
+    ],
+    "lines": [
+      "Which wedding jobs can you handle yourself?",
+      "For a dinner playlist, use your phone or hire a DJ.",
+      "For announcements, ask a friend or book a host.",
+      "The question is who you want working during the party."
+    ],
+    "film": "Say the job first, then gesture once toward each side.",
+    "edit": "Keep the headings in place. Change the two text cards for each new job.",
+    "featured": false
+  },
+  {
+    "id": "deny-the-action",
+    "title": "Start an action, then deny it",
+    "effort": "Prop",
+    "evidence_label": "Your example",
+    "description": "Begin a familiar action. Interrupt the viewer’s assumption out loud. Reveal the real reason for being there.",
+    "why": "A prop earns its place when the reveal leads directly to the service.",
+    "evidence": "Your tire example is the reference. I found a related covered-car reveal that swaps the expected car for appliances. It is a different joke. No verified reach for the tire version.",
+    "sources": [
+      {
+        "label": "The Quinettos · the covered surprise",
+        "url": "https://www.instagram.com/reel/DVyqdOUjXlS/"
+      },
+      {
+        "label": "Shorti · covered car",
+        "url": "https://shorti.ai/en/v/instagram_DVyqdOUjXlS"
+      }
+    ],
+    "lines": [
+      "Think I’m changing this tire?",
+      "I’m actually checking whether this van fits under the loading entrance.",
+      "A ballroom can hold three hundred guests and still have a tiny service door.",
+      "Before you book, ask how the equipment gets in."
+    ],
+    "film": "Start crouched beside a parked van. Stand on the second line. Use a doorway shot if you have one.",
+    "edit": "Keep the first beat free of explanatory text. Cut wider on the correction and end on the question.",
+    "featured": false
+  },
+  {
+    "id": "handshake",
+    "title": "Turn a reach into a handshake",
+    "effort": "Two people",
+    "evidence_label": "Your example",
+    "description": "A customer bends toward a staged bill. A greeter turns the reaching hand into a handshake and welcomes them in.",
+    "why": "This is a physical joke. Its timing carries the story, so the owner needs precise movement cues and very little dialogue.",
+    "evidence": "I found a related cash pickup followed by a café detour. It does not contain your doorway handshake. Keep the exact version as an original test.",
+    "sources": [
+      {
+        "label": "Öğülcan · the unexpected detour",
+        "url": "https://www.instagram.com/reel/DcquHKTsOes/"
+      },
+      {
+        "label": "Shorti · café sequence",
+        "url": "https://shorti.ai/en/v/instagram_DcquHKTsOes"
+      }
+    ],
+    "lines": [
+      "Welcome in.",
+      "You found the entrance.",
+      "Now let me show you the best seat in the house."
+    ],
+    "film": "Use a partner and a prop bill. Frame the whole doorway. Capture the silent handshake first, then speak the welcome.",
+    "edit": "Hold the reach and handshake in a single shot so the joke is legible. Cut to the seat on the final word. No artificial crowd or customer testimonial.",
+    "featured": false
+  },
+  {
+    "id": "tournament",
+    "title": "Let viewers decide the final",
+    "effort": "One take",
+    "evidence_label": "Reported reach",
+    "description": "Four contenders enter. Pick the first two winners, then leave the final decision to your audience.",
+    "why": "A short list turns into a game with a real reason to reply.",
+    "evidence": "A football animation moves teams through a bracket. Shorti reported 2.9M views on Dec 13. A spoken, four-choice version is our adaptation.",
+    "sources": [
+      {
+        "label": "Izzane · stop at the final",
+        "url": "https://www.instagram.com/reel/DgLi_CBhmHR/"
+      },
+      {
+        "label": "Shorti · view snapshot",
+        "url": "https://shorti.ai/en/v/instagram_DgLi_CBhmHR"
+      }
+    ],
+    "lines": [
+      "Four late-night wedding snacks. Only one gets on the menu.",
+      "Sliders versus pizza? Pizza. One hand, no fork.",
+      "Donuts versus ice cream? Donuts. Nothing melts on your outfit.",
+      "Now you decide. Pizza or donuts?"
+    ],
+    "film": "Look toward each side as you name a pair. Pause after the final question.",
+    "edit": "Place four text cards into a bracket. Move the two winners toward the center. Leave the last slot open.",
+    "featured": false
+  },
+  {
+    "id": "imaginary-brief",
+    "title": "Design for an imaginary customer",
+    "effort": "One take",
+    "evidence_label": "Creator breakdown",
+    "description": "Set a fictional brief with one hard constraint. Show what you would change and invite the next brief.",
+    "why": "The viewer sees how you think even when you cannot share client work.",
+    "evidence": "Ava explains the format in a public transcript. Keep the scenario explicitly fictional throughout. There is no claimed customer result.",
+    "sources": [
+      {
+        "label": "Ava · sample brief",
+        "url": "https://www.linkedin.com/posts/personal-brand-launch_the-fake-case-study-activity-7483858083044249600-VZeT"
+      }
+    ],
+    "lines": [
+      "Imagine a café with twelve seats and a line out the door every morning.",
+      "I’d move the menu to the window so people can choose outside.",
+      "Then I’d give prepaid orders their own pickup shelf.",
+      "What’s the first thing you’d move in your café?"
+    ],
+    "film": "Read it straight through. Gesture to one side for the window and the other for the shelf.",
+    "edit": "Keep a sample scenario label visible. Build a simple floor plan with a window, counter and shelf as each one is mentioned.",
+    "featured": false
+  },
+  {
+    "id": "three-intervals",
+    "title": "Give the viewer a three-part routine",
+    "effort": "One take",
+    "evidence_label": "Creator breakdown",
+    "description": "Choose one outcome. Reveal what to do every day, every week and every month.",
+    "why": "A time cue makes each piece of advice easy to remember.",
+    "evidence": "Ava describes the repeating time intervals and how they can be delivered with speech or footage in her own breakdown.",
+    "sources": [
+      {
+        "label": "Ava · time intervals",
+        "url": "https://www.linkedin.com/posts/personal-brand-launch_this-hook-structure-is-going-very-viral-right-activity-7444722098951925761-5mtF"
+      }
+    ],
+    "lines": [
+      "Want a useful photo library for your bakery?",
+      "Every day, get one close-up before the tray goes out.",
+      "Every week, photograph the same bestseller from a new angle.",
+      "Every month, retire the pictures of things you no longer sell."
+    ],
+    "film": "Raise one more finger for each time period. Keep the same position.",
+    "edit": "Add a row to a calendar for every interval. Finish with all three reminders on screen.",
+    "featured": false
+  },
+  {
+    "id": "missing-letters",
+    "title": "Make a word puzzle out of a launch",
+    "effort": "One take",
+    "evidence_label": "Reported reach",
+    "description": "Leave a few letters visible and give a physical clue before revealing the answer.",
+    "why": "The audience can play without knowing your business.",
+    "evidence": "Romina Palm points to a partly hidden destination next to luggage. Shorti reported 1.5M views on Dec 10. The spoken answer is an addition for this bakery version.",
+    "sources": [
+      {
+        "label": "Romina Palm · missing letters",
+        "url": "https://www.instagram.com/reel/Dgsnmn5un4B/"
+      },
+      {
+        "label": "Shorti · view snapshot",
+        "url": "https://shorti.ai/en/v/instagram_Dgsnmn5un4B"
+      }
+    ],
+    "lines": [
+      "Can you guess Saturday’s special from two letters?",
+      "It starts with C and ends with T.",
+      "The clue is all those buttery layers.",
+      "It’s a croissant. Did you get it before the clue?"
+    ],
+    "film": "Bring a paper pastry bag into view. Give the viewer two seconds before opening it.",
+    "edit": "Show nine letter spaces with C and T in place. Keep the answer and its captions hidden until the last line.",
+    "featured": false
+  },
+  {
+    "id": "three-tests",
+    "title": "Make one product answer three questions",
+    "effort": "Prop",
+    "evidence_label": "Reported reach",
+    "description": "Put three common objections on screen and let one uninterrupted demonstration settle each one.",
+    "why": "A real test makes a buyer’s decision easier than a list of specifications.",
+    "evidence": "A bag closure is fitted, inverted and used for pouring in Sam’s demonstration. Shorti reported 1.4M views on Nov 25.",
+    "sources": [
+      {
+        "label": "Sam · test the closure",
+        "url": "https://www.instagram.com/reel/De2Uq2jSABi/"
+      },
+      {
+        "label": "Shorti · view snapshot",
+        "url": "https://shorti.ai/en/v/instagram_De2Uq2jSABi"
+      }
+    ],
+    "lines": [
+      "Three things I’d check before buying a work bag.",
+      "Does my laptop fit with the charger in there too?",
+      "Can I reach my keys with one hand?",
+      "And does the whole thing stand up when I set it down?"
+    ],
+    "film": "Gather a work bag, laptop, keys and charger. Capture each test, then record the narration.",
+    "edit": "Add the question before each test and leave the result in frame. Avoid a pass badge unless the footage supports it.",
+    "featured": false
+  },
+  {
+    "id": "two-moves",
+    "title": "Solve it in two moves",
+    "effort": "One take",
+    "evidence_label": "Creator breakdown",
+    "description": "Pair two actions with their payoff. Repeat the pattern on a second part of the same problem.",
+    "why": "The viewer can put the advice into practice immediately.",
+    "evidence": "In Ava’s breakdown, two concrete actions lead to a desired result. The structure repeats with new actions and a new payoff.",
+    "sources": [
+      {
+        "label": "Ava · two actions",
+        "url": "https://www.linkedin.com/posts/personal-brand-launch_3-viral-videos-same-hook-structure-all-activity-7439282110793895938-okeN"
+      }
+    ],
+    "lines": [
+      "Want a less chaotic check-in table?",
+      "Print the badges and sort them by surname. Guests can find their own.",
+      "Put blank badges beside a pen. Late additions can join in too.",
+      "That leaves the host free to welcome people."
+    ],
+    "film": "Count off each pair with your fingers, then pause for the outcome.",
+    "edit": "Show two small action cards, replace them with the outcome and reset for the next pair.",
+    "featured": false
+  },
+  {
+    "id": "show-the-kit",
+    "title": "Show the kit, then put it to work",
+    "effort": "Props",
+    "evidence_label": "Reported reach",
+    "description": "Start with the complete bundle. Show individual parts, then reveal them all working together.",
+    "why": "A buyer can imagine the finished experience from a few ordinary objects.",
+    "evidence": "The source post is labeled AI content. It moves from a packed outfit to separate pieces and the assembled look. Shorti reported 3.4M views on Dec 4. The business version calls for real materials.",
+    "sources": [
+      {
+        "label": "@khushhali_finds · outfit in a bag",
+        "url": "https://www.instagram.com/reel/DeykKQRug1Y/"
+      },
+      {
+        "label": "Shorti · view snapshot",
+        "url": "https://shorti.ai/en/v/instagram_DeykKQRug1Y"
+      }
+    ],
+    "lines": [
+      "This whole photo booth fits in one tote.",
+      "The fabric becomes the backdrop.",
+      "The stand holds your phone, and the lamp lights your face.",
+      "Here’s the photo you can take with all three."
+    ],
+    "film": "Film your actual kit, its parts and a finished test photo. Use this script only with a kit that fits.",
+    "edit": "Cut on each item name and end with the real photo held long enough to inspect.",
+    "featured": false
+  },
+  {
+    "id": "escalation",
+    "title": "Act out the same moment as it gets worse",
+    "effort": "One take",
+    "evidence_label": "Reported reach",
+    "description": "Repeat a familiar situation. Turn up one variable at a time and let your expression change with it.",
+    "why": "The audience recognizes the pattern and waits to see how far it goes.",
+    "evidence": "A creator plays a boss reacting to increasingly late arrivals. The final delay goes beyond the workday. Shorti reported 1.4M views on Dec 12.",
+    "sources": [
+      {
+        "label": "@zousui_superz · increasingly late",
+        "url": "https://www.instagram.com/reel/DgWZFKlA_VU/"
+      },
+      {
+        "label": "Shorti · view snapshot",
+        "url": "https://shorti.ai/en/v/instagram_DgWZFKlA_VU"
+      }
+    ],
+    "lines": [
+      "You’d like to add one guest? I’ll grab a chair.",
+      "Ten more? Give me a second to move that table.",
+      "Fifty more? How attached are we to the dance floor?",
+      "Another hundred? Lovely. Which day are they coming?"
+    ],
+    "film": "Record in one spot. Start helpful, gradually panic, then go completely calm for the last line.",
+    "edit": "Change only the guest count above the speaker. Hold the pause before the final question.",
+    "featured": false
+  },
+  {
+    "id": "starting-zero",
+    "title": "Show what you would do starting from zero",
+    "effort": "One take",
+    "evidence_label": "Creator breakdown",
+    "description": "Remove a resource people assume you need. Set a deadline, then give a plan that fits those limits.",
+    "why": "A tight constraint makes vague advice specific.",
+    "evidence": "Ava’s official transcript begins with an ambitious goal and a deadline. It shows a hypothetical strategy. The example below makes no promise of bookings.",
+    "sources": [
+      {
+        "label": "Ava · starting over",
+        "url": "https://www.linkedin.com/posts/personal-brand-launch_how-i-would-go-from-0-to-1-million-followers-activity-7442649153937125376-p8m_"
+      }
+    ],
+    "lines": [
+      "If I were a new DJ with no wedding footage and one weekend, here’s what I’d do.",
+      "Saturday morning, film one entrance in an empty room.",
+      "In the afternoon, play it back with three different music cues.",
+      "Sunday, ask a wedding planner which one feels right for their couples."
+    ],
+    "film": "Use one finger per step. Leave space for a weekend calendar.",
+    "edit": "Start with an empty gallery graphic, add each task to the calendar and finish on the question.",
+    "featured": false
+  },
+  {
+    "id": "parallel-race",
+    "title": "Make your two selves race",
+    "effort": "Two takes",
+    "evidence_label": "Reported reach",
+    "description": "Show the same person getting stuck and solving the problem at the same time. End when one side finishes first.",
+    "why": "The visual contrast works without a back-and-forth conversation.",
+    "evidence": "A clothing demonstration uses two copies of the presenter side by side. Shorti reported 7.1M views on Nov 6. Our version adds a race to that simultaneous staging.",
+    "sources": [
+      {
+        "label": "@bobrownn · solve it alongside yourself",
+        "url": "https://www.instagram.com/reel/DfZ9MthoMzn/"
+      },
+      {
+        "label": "Shorti · view snapshot",
+        "url": "https://shorti.ai/en/v/instagram_DfZ9MthoMzn"
+      }
+    ],
+    "lines": [
+      "Two ways to find a rental order.",
+      "On the left, I’m looking through every text I got this week.",
+      "On the right, I’m scanning the label on the box.",
+      "I’m already loading the van. My other self is still scrolling."
+    ],
+    "film": "Use a sample order. Lock the phone, act out searching on the left and scanning on the right, then read the narration separately.",
+    "edit": "Align both starts, keep the dividing line fixed and hold the searching side for an extra beat. Use actual takes to show the difference.",
+    "featured": false
+  },
+  {
+    "id": "guess-by-sound",
+    "title": "Let the audience guess by sound",
+    "effort": "Sound and prop",
+    "evidence_label": "Reported reach",
+    "description": "Hide the source of a distinctive sound for a moment, then reveal it.",
+    "why": "A business with recognizable tools or textures can play a short guessing game.",
+    "evidence": "The source shows two people taking turns with food and marking guesses. Shorti describes the sound challenge and reports 2.6M views on Dec 12. The research playback was muted.",
+    "sources": [
+      {
+        "label": "@jinssinae_bulkup · guess the food",
+        "url": "https://www.instagram.com/reel/DgSJX8hN5Sa/"
+      },
+      {
+        "label": "Shorti · view snapshot",
+        "url": "https://shorti.ai/en/v/instagram_DgSJX8hN5Sa"
+      }
+    ],
+    "lines": [
+      "Can you tell what we’re making just by listening?",
+      "That first sound was the grinder.",
+      "That hiss is milk steaming.",
+      "And that little tap? Your cappuccino hitting the counter."
+    ],
+    "film": "Record three real sounds with close shots of the grinder, steamer and cup. Read the lines separately, leaving gaps for the sounds.",
+    "edit": "Play each sound first. Wait one beat before showing the image and its caption. Keep music out of the guessing section.",
+    "featured": false
+  },
+  {
+    "id": "five-openings",
+    "title": "Open the same story five ways",
+    "effort": "One take",
+    "evidence_label": "Creator breakdown",
+    "description": "Hold one event constant and rewrite the first sentence five ways. Ask which one makes people want the next line.",
+    "why": "A practical way to test a hook before spending time on a full video.",
+    "evidence": "Ava adapts five different openings to the same material, alternating inspiration and her own version. Here the examples describe one fictional event.",
+    "sources": [
+      {
+        "label": "Ava · five ways to open",
+        "url": "https://www.linkedin.com/posts/personal-brand-launch_watch-me-make-5-viral-storytelling-hooks-activity-7499435731858157568-Ektj"
+      }
+    ],
+    "lines": [
+      "Imagine the power goes out at a wedding. Which opening would you keep?",
+      "The first dance started in the dark.",
+      "The DJ had the night off for exactly forty seconds.",
+      "What do you do when the music stops halfway through a wedding?",
+      "A hundred guests looked at one person. The DJ.",
+      "The room went quiet. Then somebody started singing."
+    ],
+    "film": "Read each candidate separately. Leave a beat between lines. Keep the setup hypothetical.",
+    "edit": "Keep each opening separate and number it as it starts. Hold all five numbers for the vote.",
+    "featured": false
+  },
+  {
+    "id": "mystery-pockets",
+    "title": "Reveal what the object does by filling it",
+    "effort": "Props",
+    "evidence_label": "Reported reach",
+    "description": "Show an odd setup, add one item at a time and only name the finished object at the end.",
+    "why": "Each item supplies another clue. Keep the answer off screen until the last addition.",
+    "evidence": "A row of cups attached to a belt becomes a portable snack holder. Shorti reported 10M views on Nov 18.",
+    "sources": [
+      {
+        "label": "@dailyoriginalvids · the mystery belt",
+        "url": "https://www.instagram.com/reel/DfDP-FQx_Ip/"
+      },
+      {
+        "label": "Shorti · view snapshot",
+        "url": "https://shorti.ai/en/v/instagram_DfDP-FQx_Ip"
+      }
+    ],
+    "lines": [
+      "Why are there three empty pockets behind the curtain?",
+      "One gets a spare marker and a roll of tape.",
+      "The next gets a printed copy of the running order.",
+      "The last gets fresh batteries. That’s the host’s emergency kit."
+    ],
+    "film": "Film the pockets close up. Add the objects in order and pull back on the final phrase.",
+    "edit": "Use three quick cuts, preserve the sounds of the objects and delay the title until the wider shot.",
+    "featured": false
+  },
+  {
+    "id": "doorway",
+    "title": "Walk through a doorway to the payoff",
+    "effort": "Footage",
+    "evidence_label": "Reported reach",
+    "description": "Start outside the room. Delay the wide view until the camera crosses the threshold.",
+    "why": "A venue can show how a guest experiences the reveal in a single continuous shot.",
+    "evidence": "A hotel room opens onto a large window and a landscape. Shorti reported 7.2M views on Dec 13. Use a real reveal the owner can show.",
+    "sources": [
+      {
+        "label": "@seosum · the hotel door",
+        "url": "https://www.instagram.com/reel/DgCigCoM34X/"
+      },
+      {
+        "label": "Shorti · view snapshot",
+        "url": "https://shorti.ai/en/v/instagram_DgCigCoM34X"
+      }
+    ],
+    "lines": [
+      "This is the bit a floor plan can’t show you.",
+      "You walk down this ordinary hallway.",
+      "Then the doors open.",
+      "And suddenly you can see the whole dance floor from the entrance."
+    ],
+    "film": "Walk through an empty venue once. Cross the doorway halfway through the shot. Read the narration afterward.",
+    "edit": "Keep the doorway shot continuous with narration. Reveal the view at the change in the story.",
+    "featured": false
+  }
+]

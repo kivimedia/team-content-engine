@@ -336,6 +336,22 @@ async def workspace_rules(request: Request):
     return await _workspace_page(request)
 
 
+@router.get("/story-shelf.js", include_in_schema=False)
+async def story_shelf_js():
+    from fastapi.responses import FileResponse
+
+    return FileResponse(Path(__file__).with_name("story-shelf.js"), media_type="application/javascript",
+                        headers=_STUDIO_ASSET_HEADERS)
+
+
+@router.get("/story-shelf.css", include_in_schema=False)
+async def story_shelf_css():
+    from fastapi.responses import FileResponse
+
+    return FileResponse(Path(__file__).with_name("story-shelf.css"), media_type="text/css",
+                        headers=_STUDIO_ASSET_HEADERS)
+
+
 @router.get("/creator-studio.js", include_in_schema=False)
 async def creator_studio_js():
     from fastapi.responses import FileResponse
@@ -429,6 +445,7 @@ async def workspace_js():
     return Response(
         _WORKSPACE_JS_PATH.read_text(encoding="utf-8"),
         media_type="application/javascript",
+        headers=_STUDIO_ASSET_HEADERS,
     )
 
 

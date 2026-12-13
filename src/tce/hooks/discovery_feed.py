@@ -38,6 +38,18 @@ OWNER_QUERIES = (
     "balloon business pricing",
     "AI for small business workflow",
 )
+# Half the owner's search slots keep following buyers, half seek repeatable
+# ways of telling stories across industries. Nothing here names a client.
+STORY_QUERIES = (
+    "small business skit two characters",
+    "tier list ranking products",
+    "guess the price challenge",
+    "one product three tests",
+    "viral video formats breakdown",
+    "same hook different niches",
+    "behind the scenes transformation",
+    "if I started from scratch",
+)
 MAX_WORKSPACES = 4
 MAX_SEARCHES = 2
 MAX_CHANNELS = 16
@@ -63,11 +75,15 @@ class Focus:
     seeds: tuple[str, ...]
     owner: bool = True
 
-    def matches(self, v: dict, tracked: bool) -> bool:
+    def matches(self, v: dict, tracked: bool, structure_search: bool = False) -> bool:
         text = v["title"] + " " + " ".join(v.get("tags", []))
         if NOISE.search(text) or trending._SPORT.search(text):
             return False
         if self.owner:
+            # A search hit is only an invitation to watch. Its title never
+            # establishes a match or supplies a script.
+            if structure_search:
+                return not trending._foreign(v["title"])
             return (
                 trending.in_field(v) or (tracked and not trending._foreign(v["title"]))
             ) and bool(BUYER.search(text))
@@ -195,6 +211,7 @@ class YouTube:
         offset = ((at.date().toordinal() // 7) * MAX_SEARCHES) % len(focus.queries)
         terms = (focus.queries[offset:] + focus.queries[:offset])[:MAX_SEARCHES]
         ids = dict.fromkeys(focus.seeds)
+        structure_hits = set()
         for term in terms:
             items = self.get(
                 "search",
@@ -211,6 +228,8 @@ class YouTube:
                 vid = (s.get("id") or {}).get("videoId", "")
                 if isinstance(vid, str) and VIDEO_ID.fullmatch(vid):
                     ids[vid] = None
+                    if focus.owner and term in STORY_QUERIES:
+                        structure_hits.add(vid)
 
         first = self.videos(list(ids))
         tracked = {
@@ -226,7 +245,9 @@ class YouTube:
                 v = _sample(item, at)
                 if not v:
                     continue
-                v["fits"] = focus.matches(v, v["channel_id"] in tracked)
+                v["fits"] = focus.matches(
+                    v, v["channel_id"] in tracked, v["video_id"] in structure_hits
+                )
                 for key in ("description", "tags", "category_id", "language"):
                     v.pop(key)
                 samples[v["video_id"]] = v
@@ -265,7 +286,12 @@ class YouTube:
 def batches(focus: Focus, at: datetime) -> list[Focus]:
     """Cover four public topics a week, first following seeds, then finding new channels."""
     terms = focus.queries
-    if len(terms) > 4:
+    if focus.owner and terms == OWNER_QUERIES:
+        week = at.date().toordinal() // 7
+        business = (week * 2) % len(OWNER_QUERIES)
+        story = (week * 2) % len(STORY_QUERIES)
+        terms = OWNER_QUERIES[business : business + 2] + STORY_QUERIES[story : story + 2]
+    elif len(terms) > 4:
         offset = ((at.date().toordinal() // 7) * 4) % len(terms)
         terms = (terms[offset:] + terms[:offset])[:4]
     return [
