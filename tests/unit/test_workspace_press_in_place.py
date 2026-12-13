@@ -421,7 +421,10 @@ def test_a_decision_leaves_at_once_quick_presses_go_in_order_and_undo_takes_it_b
     assert "Idea 6" not in page.evaluate(TITLES)
     page.wait_for_timeout(200)
     assert len(held.routes) == 1
-    page.screenshot(path=str(shots / "b8-topics-after-press-phone.png"), full_page=False)
+    # Chromium hides text carets by editing every input during a screenshot.
+    # That leaves style="" on the new idea inputs and changes the exact DOM
+    # comparison below. Capture both shots without modifying any controls.
+    page.screenshot(path=str(shots / "b8-topics-after-press-phone.png"), full_page=False, caret="initial")
 
     # The element he is on stays the same node through the re-read, and the page stays put.
     page.evaluate("() => { const b = [...document.querySelectorAll('#view article.card h3')]"
@@ -443,7 +446,7 @@ def test_a_decision_leaves_at_once_quick_presses_go_in_order_and_undo_takes_it_b
 
     toast = page.locator(".toast")
     assert "Undo" in toast.text_content()
-    page.screenshot(path=str(shots / "b8-undo-line-phone.png"), full_page=False)
+    page.screenshot(path=str(shots / "b8-undo-line-phone.png"), full_page=False, caret="initial")
     away = page.request.get(f"{server['base']}/api/v1/editorial/topics?filter=away").json()
     assert [t["title"] for t in away["topics"]] == ["Idea 6"]
 
