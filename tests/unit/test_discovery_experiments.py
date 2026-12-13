@@ -64,7 +64,9 @@ def test_four_niches_get_a_weekly_chance_with_no_duplicate_ids(setup, monkeypatc
     monkeypatch.setattr(feed.YouTube, "collect", scan)
     result = d.refresh(focus)
     assert len(groups) == 2
-    assert set(groups[0] + groups[1]) == set(feed.OWNER_QUERIES)
+    assert len(set(groups[0] + groups[1])) == 4
+    assert set(groups[0]) <= set(feed.OWNER_QUERIES)
+    assert set(groups[1]) <= set(feed.STORY_QUERIES)
     assert result["videos"] == 3 and result["matched_channels"] == 2
     assert d.refresh(focus)["skipped"] and len(groups) == 2
 

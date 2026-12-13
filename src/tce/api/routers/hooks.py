@@ -51,7 +51,7 @@ from pydantic import BaseModel
 
 from tce.api.private_access import require_private_access, require_private_workspace, scoped_editor_workspace, studio_pilot
 from tce.api.routers.editorial import get_editorial_sessionmaker
-from tce.api.routers import trends_business
+from tce.api.routers import storytelling, trends_business
 from tce.editorial import lineup as lineup_service
 from tce.editorial.common import open_session
 from tce.hooks import ai_match, format_library, format_script, formats, hook_number, library, owner_proofs, script_fit, trend_idea, trending
@@ -72,6 +72,7 @@ async def require_owner(
 
 
 router.include_router(trends_business.routes(require_owner))
+router.include_router(storytelling.router)
 
 
 class FavoriteRequest(BaseModel):
