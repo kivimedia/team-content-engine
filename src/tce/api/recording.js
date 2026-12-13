@@ -91,6 +91,22 @@ function visualHookOfferModel(idea, apiV1 = "/api/v1") {
   };
 }
 
+/* T-28929 (13-Dec): "No hook assigned" on the list opens a picker, not the recording:
+   the hook TCE recommends for this video first, then every hook in the library.
+   Pure, so it is tested without a browser. */
+function hookPickerModel(idea, library, apiV1 = "/api/v1") {
+  const offer = visualHookOfferModel(idea, apiV1);
+  const top = offer.show ? { id: offer.id, name: offer.name, what: offer.what, why: offer.why, clip: offer.clip } : null;
+  const seen = new Set(top ? [top.id] : []);
+  const rest = [];
+  for (const hook of Array.isArray(library) ? library : []) {
+    if (!hook || !hook.id || !hook.name || seen.has(hook.id)) continue;
+    seen.add(hook.id);
+    rest.push({ id: hook.id, name: hook.name, what: hook.what || "" });
+  }
+  return { title: String(idea?.title || ""), top, library: rest };
+}
+
 /* 1-Dec (QC call): the number a number hook shows comes from the script ("we
    recommend the number is X, it's in the script, would you like to change it?"),
    he can type another, and with no number that fits it says so and offers a
@@ -818,6 +834,121 @@ function rebindIdeas(ideas, next) {
   });
   $("hookViewVisualNone").addEventListener("click", (event) => setNoVisualHook(true, event.currentTarget, $("hookViewVisualState")));
 
+  /* T-28929 (13-Dec): a video on the list with no hook. Tapping its "No hook assigned"
+     label opens this picker: the recommended hook first, then the hook library. His
+     pick goes on that video the same way as the Hook Studio (the opening is rewritten
+     for it), and the list shows the hook. Nothing here opens the recording. */
+  function hookPickerAllowed(idea) {
+    return hookOfferAllowed(idea) && !idea.on_the_way && !idea.active_session_id
+      && !idea.continue_upload_id && idea.active_session_status !== "finalizing";
+  }
+
+  let hookLibrary = null;
+  async function libraryHooks() {
+    if (hookLibrary) return hookLibrary;
+    const data = await answer(await fetch(`${apiV1}/hooks`, { credentials: "same-origin" }));
+    hookLibrary = Array.isArray(data.hooks) ? data.hooks : [];
+    return hookLibrary;
+  }
+
+  function hookPickCard(item, recommended) {
+    const card = document.createElement("div");
+    card.className = "visual-hook-swap-item";
+    const name = document.createElement("strong");
+    name.textContent = item.name;
+    const why = document.createElement("span");
+    why.textContent = [item.what, item.why].filter(Boolean).join(" ");
+    const use = document.createElement("button");
+    use.type = "button";
+    use.className = recommended ? "visual-hook-ready" : "visual-hook-how";
+    use.textContent = "Use this hook";
+    use.addEventListener("click", () => pickHookFromList(item, use));
+    card.append(name, why, use);
+    return card;
+  }
+
+  function paintHookPicker(idea, library) {
+    const model = hookPickerModel(idea, library, apiV1);
+    $("hookPickTitle").textContent = model.title;
+    const clip = $("hookPickClip");
+    $("hookPickRecommended").hidden = !model.top;
+    $("hookPickTop").replaceChildren(...(model.top ? [hookPickCard(model.top, true)] : []));
+    if (model.top && clip.getAttribute("src") !== model.top.clip) {
+      clip.hidden = false;
+      clip.onerror = () => { clip.hidden = true; };
+      clip.src = model.top.clip;
+      clip.play().catch(() => { /* a muted loop; the still frame is enough */ });
+    }
+    $("hookPickLibrary").hidden = !model.library.length;
+    $("hookPickList").replaceChildren(...model.library.map((item) => hookPickCard(item, false)));
+  }
+
+  async function openHookPicker(idea) {
+    if (state.recorder && state.recorder.state !== "inactive") return;
+    state.pickIdea = idea;
+    const clip = $("hookPickClip");
+    clip.pause();
+    clip.removeAttribute("src");
+    $("hookPickState").textContent = "Loading the hook library";
+    paintHookPicker(idea, hookLibrary || []);
+    $("hookPickSheet").hidden = false;
+    $("hookPickClose").focus({ preventScroll: true });
+    try {
+      const library = await libraryHooks();
+      if (state.pickIdea !== idea) return;
+      $("hookPickState").textContent = "";
+      paintHookPicker(idea, library);
+    } catch (error) {
+      if (state.pickIdea === idea) $("hookPickState").textContent = `Could not load the hook library: ${error.message}`;
+    }
+  }
+
+  function closeHookPicker() {
+    state.pickIdea = null;
+    $("hookPickSheet").hidden = true;
+    $("hookPickClip").pause();
+  }
+
+  async function pickHookFromList(item, button) {
+    const idea = state.pickIdea;
+    if (!idea) return;
+    const buttons = [...$("hookPickSheet").querySelectorAll(".visual-hook-swap-item button")];
+    buttons.forEach((each) => { each.disabled = true; });
+    const status = $("hookPickState");
+    const label = button.textContent;
+    button.textContent = "Putting it on this video";
+    status.textContent = `Putting ${item.name} on this video`;
+    const started = Date.now();
+    try {
+      await hooksApi(`/${encodeURIComponent(item.id)}/pick`, { candidate_id: idea.candidate_id, ...offeredInputs(idea, item.id) });
+      // The opening is rewritten for the hook, as in the Hook Studio; wait for it so
+      // the video he opens next already has its new first line.
+      while (state.pickIdea === idea) {
+        const result = await answer(await fetch(`${apiV1}/hooks/for/${encodeURIComponent(idea.candidate_id)}`, { credentials: "same-origin" }));
+        const pick = result.hooks?.find((hook) => hook.id === item.id);
+        const seconds = Math.round((Date.now() - started) / 1000);
+        if (!pick || pick.script?.state !== "writing" || seconds >= 600) break;
+        status.textContent = `${item.name} is on this video. Writing the opening for it (${seconds}s).`;
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+      }
+      if (state.pickIdea !== idea) return;
+      closeHookPicker();
+      await loadQueue();
+      showNotice(`${item.name} is on this video. Tap the video to record it.`, 6500);
+    } catch (error) {
+      if (state.pickIdea === idea) {
+        status.textContent = error.message;
+        buttons.forEach((each) => { each.disabled = false; });
+        button.textContent = label;
+      }
+    }
+  }
+
+  $("hookPickClose").addEventListener("click", () => closeHookPicker());
+  $("hookPickSheet").addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeHookPicker();
+  });
+
   function formatSeenKey(candidateId, formatId) {
     return `tce-format-seen-${candidateId}-${formatId}`;
   }
@@ -1130,12 +1261,29 @@ function rebindIdeas(ideas, next) {
         tag.append(" · ", value);
       }
       row.appendChild(tag);
+      return tag;
     }
     chip("length", facts.length, [facts.range]);
     if (facts.estimate > 0) chip("estimate", "Script estimate", [facts.estimate + " sec"]);
     if (facts.trends.length) chip("trend", "Trend", facts.trends);
     if (facts.hooks.length) chip("hook", "Visual hook", facts.hooks);
-    if (facts.status) chip("unassigned", facts.status);
+    if (facts.status === "No hook assigned" && hookPickerAllowed(idea)) {
+      // T-28929: this label picks a hook; the rest of the card still opens the recording.
+      const tag = chip("unassigned", facts.status, ["Pick one"]);
+      tag.classList.add("record-pick");
+      tag.setAttribute("role", "button");
+      tag.tabIndex = 0;
+      tag.setAttribute("aria-label", "No hook assigned. Pick a visual hook");
+      const open = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openHookPicker(idea);
+      };
+      tag.addEventListener("click", open);
+      tag.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") open(event);
+      });
+    } else if (facts.status) chip("unassigned", facts.status);
     const title = host.querySelector("strong");
     if (title) title.after(row);
     else host.appendChild(row);

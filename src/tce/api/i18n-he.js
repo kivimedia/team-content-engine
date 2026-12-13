@@ -112,6 +112,13 @@
     "Regular length": "אורך רגיל",
     "Trend": "טרנד",
     "No hook assigned": "לא נבחר פתיח ויזואלי",
+    // T-28929: the label opens a hook picker.
+    "Pick one": "לבחור אחד",
+    "Pick a visual hook": "בחירת פתיח ויזואלי",
+    "Recommended for this video": "מומלץ לסרטון הזה",
+    "Hook library": "ספריית הפתיחים",
+    "Loading the hook library": "טוען את ספריית הפתיחים",
+    "Putting it on this video": "מוסיף לסרטון הזה",
     "Ready to record": "מוכן להקלטה",
     // 1-Dec (QC call): the number from the script, his to change, and the hook swap menu.
     "Your number": "המספר שלך",

@@ -129,6 +129,13 @@
     "Regular length": "Durée normale",
     "Trend": "Tendance",
     "No hook assigned": "Aucune accroche attribuée",
+    // T-28929: the label opens a hook picker.
+    "Pick one": "En choisir une",
+    "Pick a visual hook": "Choisir une accroche visuelle",
+    "Recommended for this video": "Recommandée pour cette vidéo",
+    "Hook library": "Bibliothèque d'accroches",
+    "Loading the hook library": "Chargement de la bibliothèque d'accroches",
+    "Putting it on this video": "Ajout à cette vidéo",
     "Ready to record": "Prêt à filmer",
     // 1-Dec (QC call): the number from the script, hers to change, and the hook swap menu.
     "Your number": "Votre chiffre",

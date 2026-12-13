@@ -185,6 +185,27 @@
       </div>
     </section>
 
+    <!-- T-28929 (13-Dec): "No hook assigned" on the list opens this picker, never the recording. -->
+    <section id="hookPickSheet" class="visual-hook-sheet" hidden role="dialog" aria-modal="true" aria-labelledby="hookPickTitle">
+      <div class="visual-hook-sheet-inner">
+        <div class="hook-pick-head">
+          <span class="visual-hook-label">Pick a visual hook</span>
+          <button id="hookPickClose" type="button" class="visual-hook-how">Close</button>
+        </div>
+        <h2 id="hookPickTitle"></h2>
+        <p id="hookPickState" class="visual-hook-number-state" role="status"></p>
+        <div id="hookPickRecommended" class="visual-hook-swap" hidden>
+          <strong class="visual-hook-label">Recommended for this video</strong>
+          <video id="hookPickClip" class="visual-hook-clip" muted loop playsinline preload="metadata"></video>
+          <div id="hookPickTop" class="visual-hook-swap-list"></div>
+        </div>
+        <div id="hookPickLibrary" class="visual-hook-swap" hidden>
+          <strong class="visual-hook-label">Hook library</strong>
+          <div id="hookPickList" class="visual-hook-swap-list"></div>
+        </div>
+      </div>
+    </section>
+
     <section id="formatSheet" class="visual-hook-sheet format-sheet" hidden role="dialog" aria-modal="true" aria-labelledby="formatSheetTitle">
       <div class="visual-hook-sheet-inner">
         <span class="visual-hook-label" id="formatSheetKicker"></span>
