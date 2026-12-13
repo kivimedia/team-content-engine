@@ -1,11 +1,13 @@
 """The creator asks once. Topics presents the rewrite without a research-review step."""
 from __future__ import annotations
 
+import asyncio
+import uuid
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from tests.unit.test_workspace_press_in_place import DESKTOP, PHONE, _page, browser, server  # noqa: F401
+from tests.unit.test_workspace_press_in_place import DESKTOP, PHONE, WS, _page, browser, server  # noqa: F401
 
 
 def _simulate_rewrite(page, initial="idle"):
@@ -18,16 +20,18 @@ def _simulate_rewrite(page, initial="idle"):
     def topics(route):
         active = parse_qs(urlsplit(route.request.url).query)["filter"][0]
         status = job["status"]
-        pending = status in ("running", "writing")
-        failed = status in ("missing", "failed")
+        pending = status in ("running", "writing", "script")
+        failed = status in ("missing", "failed", "script_failed")
         revised = status == "returned"
-        row = dict(original)
+        row = dict(original, has_script=bool(job.get("packet_id")))
         if pending or failed:
             row.update(decision="improve", research={"status": status})
         if revised:
             row.update(title="A sharper pitch", big_idea="One clear step to take today",
                        pitch_revision={"title": original["title"], "lesson": original["big_idea"],
                                        "updated_at": "2026-12-13T10:00:00Z"})
+            if job.get("packet_id"):
+                row["pitch_revision"].update(script_updated=True, packet_id=job["packet_id"])
         rows = [row] if (active == "improve") == (pending or failed) else []
         if job.get("second_failed") and active == "improve":
             rows.append({"candidate_id": "other", "decision": "improve", "title": "Another pitch",
@@ -41,7 +45,7 @@ def _simulate_rewrite(page, initial="idle"):
 
     def decide(route):
         job["writes"].append(route.request.post_data_json)
-        job["status"] = "running"
+        job["status"] = "script" if job["status"] == "script_failed" else "running"
         route.fulfill(json={"candidate_id": "sample", "decision": "improve", "placed": None})
 
     page.route("**/api/v1/editorial/topics?*", topics)
@@ -134,5 +138,61 @@ def test_completed_rewrite_keeps_other_failures_visible(server, browser):
     page.get_by_text("Improved by AI").wait_for(timeout=9000)
     assert page.get_by_text("1 needs attention").is_visible()
     assert not job["writes"]
+    assert not page.errors
+    page.context.close()
+
+
+@pytest.fixture
+def revised_packet(server):
+    """Use the real workshop endpoint on the fixture database for the direct link."""
+    from tce.models.editorial import RecordingPacket
+
+    packet_id = uuid.uuid4()
+
+    async def seed():
+        async with server["sm"]() as db:
+            db.add(RecordingPacket(id=packet_id, workspace_id=WS, candidate_id=uuid.UUID(server["ideas"]["Idea 1"]),
+                                   version=2, bullets=["Updated outline"], script_phrases=["Read this revised line."],
+                                   status="ready", public_safety={"checked": True, "status": "clean"}))
+            await db.commit()
+
+    asyncio.run(seed())
+    return str(packet_id)
+
+
+@pytest.mark.parametrize("size", [PHONE, DESKTOP])
+def test_updated_script_returns_and_opens_the_new_wording(server, revised_packet, browser, size, tmp_path):
+    page = _page(browser, size)
+    job = _simulate_rewrite(page, "script_failed")
+    job["packet_id"] = revised_packet
+    page.goto(f"{server['base']}/topics?filter=improve")
+    page.get_by_text("1 needs attention").wait_for(timeout=9000)
+    assert "Script rewrite stopped" in page.locator(".topic-research").inner_text()
+    assert "Script written" not in page.locator("article").inner_text()
+    page.get_by_role("button", name="Retry script rewrite").click()
+    page.get_by_text("TCE will return the updated pitch and script to Needs review.").wait_for(timeout=4000)
+    page.get_by_text("Rewriting the script", exact=True).wait_for(timeout=4000)
+    assert not page.locator(".topic-research button").count()
+    assert "Script updated" not in page.locator("article").inner_text()
+    assert "Script written" not in page.locator("article").inner_text()
+    job["status"] = "returned"
+    page.get_by_text("Improved by AI").wait_for(timeout=9000)
+    assert page.get_by_text("Script updated", exact=True).count() == 1
+    assert "Script written" not in page.locator("article").inner_text()
+    assert not page.locator("[data-filter=improve]").count()
+    assert job["writes"] == [{"decision": "improve"}]
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.locator(".toast").wait_for(state="hidden", timeout=10000)
+    direct = page.get_by_role("button", name="Open the script", exact=True)
+    direct.evaluate("button => button.scrollIntoView({block: 'center'})")
+    assert direct.evaluate("""button => {
+        const box = button.getBoundingClientRect();
+        return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === button;
+    }""")
+    page.screenshot(path=str(tmp_path / "updated-script.png"))
+    direct.click()
+    page.wait_for_url(f"{server['base']}/scripts/{revised_packet}")
+    page.get_by_text("Read this revised line.", exact=True).wait_for(timeout=9000)
+    assert page.locator("[data-wtab=script]").get_attribute("aria-pressed") == "true"
     assert not page.errors
     page.context.close()

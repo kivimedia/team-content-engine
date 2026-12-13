@@ -281,7 +281,7 @@ async def complete(
         )
     except queue.QueueError as exc:
         raise _map_errors(exc) from exc
-    if job.job_type == "pitch_rewrite":
+    if job.job_type in ("pitch_rewrite", "pitch_script_rewrite"):
         from tce.editorial.pitch_work import job_finished
 
         await job_finished(db, job)
@@ -302,7 +302,7 @@ async def fail(job_id: uuid.UUID, body: FailBody, db: AsyncSession = Depends(get
         )
     except queue.QueueError as exc:
         raise _map_errors(exc) from exc
-    if job.job_type == "pitch_rewrite":
+    if job.job_type in ("pitch_rewrite", "pitch_script_rewrite"):
         from tce.editorial.pitch_work import job_finished
 
         await job_finished(db, job)

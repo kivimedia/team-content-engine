@@ -475,8 +475,14 @@
     "Copywriting ideas": "רעיונות לכתיבה שיווקית",
     "Needs review": "מחכה לבדיקה",
     "AI work": "עבודת AI",
-    "TCE checks sources, rewrites the pitch and returns it to Needs review.":
-      "TCE בודק מקורות, משכתב את ההצעה ומחזיר אותה ל״מחכה לבדיקה״.",
+    "TCE rewrites the pitch and any existing script, then returns the idea to Needs review.":
+      "TCE משכתב את ההצעה ואת התסריט, אם יש כזה, ומחזיר את הרעיון ל״מחכה לבדיקה״.",
+    "Rewriting the script": "משכתב את התסריט",
+    "Script rewrite stopped": "שכתוב התסריט נעצר",
+    "Retry script rewrite": "לנסות לשכתב שוב את התסריט",
+    "Script updated": "התסריט עודכן",
+    "TCE will return the updated pitch and script to Needs review.":
+      "TCE יחזיר את ההצעה ואת התסריט המעודכנים ל״מחכה לבדיקה״.",
     "Improved by AI": "שופר בעזרת AI",
     "Previous pitch": "ההצעה הקודמת",
     "Checking sources": "בודק מקורות",

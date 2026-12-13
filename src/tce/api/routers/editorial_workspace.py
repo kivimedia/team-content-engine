@@ -385,13 +385,15 @@ async def decide_topic(
 
                 owner = news_rules.owner_policy(ws)
                 pending = pitch_work.request_for(candidate) if owner else {}
-                retry = owner and (pending.get("state") not in ("research", "writing")
+                retry = owner and (pending.get("state") not in ("research", "writing", "script")
                                    or pending.get("note") != decision.note)
-                if before != "improve" or retry:
+                if retry and before == "improve" and await pitch_work.retry_script(db, candidate, decision):
+                    pitch_requested = True
+                elif before != "improve" or retry:
                     research, created = await voice_agent.start_research(db, ws, cid, by=body.by)
                     research_id = research.id
                     if owner:
-                        pitch_work.start(candidate, decision, research)
+                        await pitch_work.start(db, candidate, decision, research)
                         pitch_requested = True
             await db.commit()
         except (*ServiceError, voice_agent.VoiceError) as error:

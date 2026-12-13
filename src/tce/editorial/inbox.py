@@ -413,11 +413,13 @@ def _pitch_status(candidate: TopicCandidate, decision: TopicDecision | None) -> 
     gates = candidate.gates or {}
     if decision and decision.decision == "improve":
         state = (gates.get("_pitch_request") or {}).get("state")
-        status = {"research": "running", "writing": "writing", "failed": "failed"}.get(state, "missing")
+        status = {"research": "running", "writing": "writing", "failed": "failed",
+                  "script": "script", "script_failed": "script_failed"}.get(state, "missing")
         return {"research": {"status": status}}
     history = gates.get("_pitch_revisions") or []
     if history and decision and not decision.decision and decision.decided_by == "tce":
-        return {"pitch_revision": {k: history[-1][k] for k in ("title", "lesson", "updated_at")}}
+        latest = history[-1]
+        return {"pitch_revision": {k: latest.get(k) for k in ("title", "lesson", "updated_at", "packet_id")}}
     return {}
 
 
@@ -499,7 +501,7 @@ async def list_topics(
             continue
         progress = _pitch_status(candidate, decision) if owner else {}
         if "research" in progress:
-            running = progress["research"]["status"] in ("running", "writing")
+            running = progress["research"]["status"] in ("running", "writing", "script")
             research_counts["running" if running else "attention"] += 1
         elif "pitch_revision" in progress and not taken_undecided and _matches("best", candidate, decision):
             research_counts["ready"] += 1
@@ -520,7 +522,12 @@ async def list_topics(
         ids_on_page = [uuid.UUID(row["candidate_id"]) for row in page]
         packets = await page_packets(db, ws, ids_on_page)
         for row in page:
-            row["has_script"] = uuid.UUID(row["candidate_id"]) in packets
+            packet = packets.get(uuid.UUID(row["candidate_id"]))
+            row["has_script"] = packet is not None
+            if revision := row.get("pitch_revision"):
+                revision["script_updated"] = bool(packet and revision["packet_id"] == str(packet.id))
+                if not revision["script_updated"]:
+                    revision.pop("packet_id", None)
         add_video_details(
             ws, week_start_for(None).date().isoformat(), page, {c.id: c for c in candidates}, packets
         )

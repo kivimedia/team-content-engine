@@ -515,8 +515,14 @@
     "Copywriting ideas": "Idées de rédaction publicitaire",
     "Needs review": "À examiner",
     "AI work": "Travail de l'IA",
-    "TCE checks sources, rewrites the pitch and returns it to Needs review.":
-      "TCE vérifie les sources, réécrit la proposition et la remet dans « À examiner ».",
+    "TCE rewrites the pitch and any existing script, then returns the idea to Needs review.":
+      "TCE réécrit la proposition et le script existant, le cas échéant, puis remet l'idée dans « À examiner ».",
+    "Rewriting the script": "Réécriture du script",
+    "Script rewrite stopped": "Réécriture du script interrompue",
+    "Retry script rewrite": "Relancer la réécriture du script",
+    "Script updated": "Script mis à jour",
+    "TCE will return the updated pitch and script to Needs review.":
+      "TCE remettra la proposition et le script mis à jour dans « À examiner ».",
     "Improved by AI": "Améliorée par l'IA",
     "Previous pitch": "Proposition précédente",
     "Checking sources": "Vérification des sources",

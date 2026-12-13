@@ -885,26 +885,30 @@
     return html + "</div>";
   }
 
-  var rewriteHint = "TCE checks sources, rewrites the pitch and returns it to Needs review.";
+  var rewriteHint = "TCE rewrites the pitch and any existing script, then returns the idea to Needs review.";
 
   function rewriteProgress(topic) {
     var phase = (topic.research || {}).status;
     var message = {
       running: "Checking sources",
       writing: "Rewriting the pitch",
+      script: "Rewriting the script",
+      script_failed: "Script rewrite stopped",
       failed: "Rewrite stopped"
     }[phase] || "No rewrite saved";
-    var retry = phase !== "running" && phase !== "writing";
+    var retry = phase !== "running" && phase !== "writing" && phase !== "script";
     var html = '<div class="topic-research' + (retry ? " needs-attention" : "") + '"><strong>' + message + '</strong>';
     if (retry) {
       html += '<button class="btn" type="button" data-decide="improve" data-id="' + esc(topic.candidate_id)
-        + '">Retry rewrite</button>';
+        + '">' + (phase === "script_failed" ? "Retry script rewrite" : "Retry rewrite") + '</button>';
     }
     return html + '</div>';
   }
 
   function topicCard(topic) {
     var revision = !window.TCE_SCOPED && topic.pitch_revision;
+    var scriptUpdated = revision && revision.script_updated;
+    var improving = !window.TCE_SCOPED && topic.decision === "improve";
     var html = '<article class="card' + (topic.decision === "away" ? " is-dim" : "") + '">';
     if (revision) html += '<span class="research-ready pitch-badge">Improved by AI</span>';
     html += "<h3>" + esc(topic.title) + "</h3>";
@@ -924,11 +928,12 @@
     }
     html += sourceIdentity(topic);
     if (topic.timely) html += '<span class="tag is-timely">' + esc(topic.freshness_note) + "</span>";
-    if (topic.has_script) html += '<span class="tag is-ready">Script written</span>';
+    if (scriptUpdated) html += '<span class="tag is-ready">Script updated</span>';
+    else if (topic.has_script && !improving) html += '<span class="tag is-ready">Script written</span>';
     if (topic.added_anyway) html += '<span class="tag">Added anyway: your call</span>';
 
     if (topic.decision) {
-      if (topic.decision === "improve" && !window.TCE_SCOPED) {
+      if (improving) {
         html += rewriteProgress(topic);
       } else html += '<p class="section-hint">' + esc(topic.set_aside_by_engine
         ? "Set aside by the engine: a newer run replaced it, or its news went stale. Putting it in the week brings it back."
@@ -954,7 +959,7 @@
       /* Four decisions. Asking for the script lives in the topic room, after
          the idea is worth pursuing. The owner sorts an idea four ways since
          18-Nov-2026 (T-22744): Good, Needs AI work, Needs my thinking, Bad. */
-      html += decideButtons(topic.candidate_id, true);
+      html += decideButtons(topic.candidate_id, true, scriptUpdated && revision.packet_id);
     }
     html += "</article>";
     return html;
@@ -988,7 +993,7 @@
 
   /* The undecided idea's buttons. `withRoom` is the list card, which also opens
      the topic room (Discuss, or Open it for the owner); the room itself has none. */
-  function decideButtons(id, withRoom) {
+  function decideButtons(id, withRoom, updatedPacket) {
     var owner = !window.TCE_SCOPED;
     var html = '<div class="btn-row">';
     if (owner) {
@@ -996,7 +1001,10 @@
       html += '<button class="btn" type="button" data-decide="improve" data-id="' + esc(id) + '" title="' + rewriteHint + '">Needs AI work</button>';
       html += '<button class="btn" type="button" data-decide="discuss" data-id="' + esc(id) + '">Needs my thinking</button>';
       html += '<button class="btn quiet" type="button" data-decide="away" data-id="' + esc(id) + '">Bad: ditch it</button>';
-      if (withRoom) html += '<button class="btn quiet" type="button" data-open-room="' + esc(id) + '">Open it</button>';
+      if (withRoom) html += '<button class="btn quiet" type="button" data-open-room="' + esc(id) + '">'
+        + (updatedPacket ? "Open the topic" : "Open it") + '</button>';
+      if (updatedPacket) html += '<button class="btn quiet" type="button" data-open-script="'
+        + esc(updatedPacket) + '" data-full-script>Open the script</button>';
     } else {
       html += '<button class="btn primary" type="button" data-decide="this_week" data-id="' + esc(id) + '">Put in this week</button>';
       if (withRoom) html += '<button class="btn" type="button" data-open-room="' + esc(id) + '">Discuss</button>';
@@ -1006,11 +1014,12 @@
     return html + "</div>";
   }
 
-  function decisionSentence(decision) {
+  function decisionSentence(decision, hasScript) {
     if (!window.TCE_SCOPED) {
       return {
         this_week: "Good: in this week's list.",
-        improve: "TCE will rewrite this pitch and return it to Needs review.",
+        improve: hasScript ? "TCE will return the updated pitch and script to Needs review."
+                           : "TCE will rewrite this pitch and return it to Needs review.",
         discuss: "Needs your thinking. It is under Needs my thinking.",
         later: "Saved for later before the four choices. It waits under Needs my thinking.",
         away: "Bad: ditched. It will not be offered again."
@@ -2343,7 +2352,7 @@
     html += '<span class="tag">Version ' + (brief.version || 1) + "</span>";
 
     if (data.decision) {
-      html += '<p class="section-hint">' + esc(decisionSentence(data.decision)) + "</p>";
+      html += '<p class="section-hint">' + esc(decisionSentence(data.decision, data.script)) + "</p>";
     } else {
       html += decideButtons(data.candidate_id, false);
     }
@@ -5898,7 +5907,7 @@
       if (t.candidate_id !== candidateId) return;
       t.decision = decision;
       if (decision === "improve") {
-        t.research = { status: "running" };
+        t.research = { status: t.research && t.research.status === "script_failed" ? "script" : "running" };
         delete t.pitch_revision;
       }
       t.set_aside_by_engine = false;
@@ -5974,6 +5983,9 @@
      takes exactly that write back. */
   function decide(candidateId, decision) {
     var page = pageKey();
+    var hasScript = decision === "improve" && (page === "topics"
+      ? state.topics.topics.some(function (t) { return t.candidate_id === candidateId && t.has_script; })
+      : state.room && state.room.script);
     var leaves = page === "topics" && leavesTopics(state.topics && state.topics.filter, decision);
     var op = {
       page: page, card: "t" + candidateId,
@@ -5990,7 +6002,7 @@
           ? (result.placed.slot === "reserve"
             ? "In the reserve list."
             : "In this week's list at number " + result.placed.rank + ".")
-          : decisionSentence(decision);
+          : decisionSentence(decision, hasScript);
         // No change id: the write changed nothing, so there is nothing to take back.
         if (result.change_id) offerUndo(toast(said, false, UNDO_MS), candidateId, result.change_id);
         else toast(said);
@@ -6161,7 +6173,11 @@
     if (d.undoDecision !== undefined) { undoDecision(target); return; }
     if (d.addAnyway !== undefined) { addAnyway(target, d.addAnyway); return; }
     if (d.openRoom !== undefined) { go("/topics/" + d.openRoom); return; }
-    if (d.openScript !== undefined) { go("/scripts/" + d.openScript); return; }
+    if (d.openScript !== undefined) {
+      if (d.fullScript !== undefined) state.workshopTab = "script";
+      go("/scripts/" + d.openScript);
+      return;
+    }
     if (d.move !== undefined) { moveItem(d.id, d.move); return; }
     if (d.slot !== undefined) { moveItem(d.id, "slot", d.slot); return; }
     if (d.remove !== undefined) { moveItem(d.remove, "remove"); return; }

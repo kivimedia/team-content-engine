@@ -67,7 +67,7 @@ async def apply_revision(
         "public_angle": candidate.public_angle,
     }
     expected = {**before, "id": request_id, "note": decision.note}
-    if not isinstance(request, dict) or request.get("state") not in ("research", "writing"):
+    if not isinstance(request, dict) or request.get("state") not in ("research", "writing", "script"):
         return False
     if any(k not in request or request[k] != v for k, v in expected.items()):
         return False
