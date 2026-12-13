@@ -1658,6 +1658,13 @@
     var business = document.querySelector('[data-business-root]');
     if (business && window.tceBusinessTrends) window.tceBusinessTrends(business, {api:api,esc:esc,prefix:prefix});
     else if(business) business.hidden = true;
+    if (!window.TCE_SCOPED && business && window.TCEStoryShelf) {
+      var stories = document.createElement('section');
+      stories.id = 'storytelling';
+      stories.setAttribute('aria-label', 'Storytelling trends');
+      business.before(stories);
+      window.TCEStoryShelf(stories, {api:api,esc:esc,prefix:prefix});
+    }
     var research = document.querySelector('[data-studio-research]');
     var toggle = document.querySelector('[data-research-toggle]');
     toggle.onclick = function () {
@@ -1680,10 +1687,11 @@
     if (!waiting) return;
     studioPoll = setTimeout(async function check() {
       if (state.route !== route) return;
-      if (document.hidden || document.querySelector('[data-studio-research]:not([hidden]),[data-owner-comparison]:focus-within,[data-business-root] details[open],[data-business-root] textarea,[data-business-root] [data-business=record]:disabled,[data-business-root] [data-business=refresh]:disabled') || document.activeElement.matches('input,select,textarea') || document.querySelector('details[open] :focus')) { studioPoll = setTimeout(check, 3500); return; }
+      if (document.hidden || document.querySelector('[data-story-dialog][open],#storytelling:focus-within,[data-studio-research]:not([hidden]),[data-owner-comparison]:focus-within,[data-business-root] details[open],[data-business-root] textarea,[data-business-root] [data-business=record]:disabled,[data-business-root] [data-business=refresh]:disabled') || document.activeElement.matches('input,select,textarea') || document.querySelector('details[open] :focus')) { studioPoll = setTimeout(check, 3500); return; }
       try {
         var fresh = await api('/hooks', { retry: false });
         if (state.route !== route) return;
+        if (document.querySelector('[data-story-dialog][open]')) { studioPoll = setTimeout(check, 3500); return; }
         var a = route === 'hooks' ? data.hooks : data.big_ideas;
         var b = route === 'hooks' ? fresh.hooks : fresh.big_ideas;
         if (JSON.stringify(a) === JSON.stringify(b)) { studioPoll = setTimeout(check, 3500); return; }

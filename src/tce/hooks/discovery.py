@@ -17,8 +17,8 @@ import uuid
 
 import httpx
 
-from tce.hooks import formats, library, trending
-from tce.hooks.discovery_feed import Focus, collect_week
+from tce.hooks import discovery_external, formats, library, trending
+from tce.hooks.discovery_feed import Focus, collect_week, workspaces
 from tce.hooks.discovery_trials import experiments, reason, shortlist, spoken_example
 
 WEEK = timedelta(days=7)
@@ -92,6 +92,7 @@ def _prune(data: dict, at: datetime) -> None:
         for s in data.get("samples", [])
         if timedelta(0) <= at - datetime.fromisoformat(s["observed_at"]) < KEEP
     ]
+    data["external"] = discovery_external.recent(data, at, KEEP)
     ids = {s["video_id"] for s in data["samples"]}
     data["reviews"] = {k: v for k, v in data.get("reviews", {}).items() if k in ids}
 
@@ -195,7 +196,7 @@ def _candidate(item: dict) -> bool:
         re.fullmatch(r"candidate-[a-z0-9]+(?:-[a-z0-9]+)*", str(item.get("format_id", "")))
         and len(item["format_id"]) <= 64
         and isinstance(item.get("format_name"), str)
-        and re.fullmatch(r"[\w][\w ,&'-]{4,79}", item["format_name"])
+        and re.fullmatch(r"[\w][\w ,&'\u2019-]{4,79}", item["format_name"])
         and item["format_name"].strip().casefold()
         not in {f.name.casefold() for f in formats.FORMATS}
     )
@@ -237,15 +238,20 @@ def _status(data: dict, at: datetime) -> dict:
     if state in {"ok", "partial"} and not _fresh(data, at):
         state = "stale"
     rows = _candidates(data, at)
-    patterns = _patterns(rows, _history(data, at))
-    detail = data.get("detail") or "No weekly observations yet."
+    history = _history(data, at)
+    patterns = _patterns(rows, history)
+    external = discovery_external.observations(data, at, KEEP, WEEK)
+    suggested = experiments(rows, patterns, external, history)
+    detail = data.get("detail") or "No weekly YouTube observations yet."
     if state == "stale":
-        detail = "These observations expired. A fresh search is due."
+        detail = "The YouTube scan expired. A fresh search is due."
     elif state == "ok":
         if not rows:
-            detail = "No recent matches for this audience this week."
+            detail = "No recent YouTube matches for this audience this week."
         elif patterns:
             detail = "TCE found the same reviewed format on multiple channels above earlier comparable uploads."
+        elif suggested:
+            detail = "These are storytelling experiments. Business results are unmeasured."
         else:
             detail = (
                 "Research only. No reviewed format has cleared the comparison on two channels yet."
@@ -259,7 +265,8 @@ def _status(data: dict, at: datetime) -> dict:
         "videos": len(rows),
         "matched_channels": len({v["channel_id"] for v in rows}),
         "shortlisted": len(shortlist(rows)),
-        "experiments": experiments(rows, patterns),
+        "experiments": suggested,
+        "external_reviewed": sum(not row["historical"] for row in external),
         "patterns": patterns,
         "detail": detail,
         "reviewed": sum(bool(r["review"]) for r in rows),
@@ -324,7 +331,9 @@ def review_queue(ws: uuid.UUID) -> list[dict]:
     for v in rows:
         v["shortlisted"] = v["video_id"] in first
         v["research_reason"] = reason(v)
-    return sorted(rows, key=lambda v: first.index(v["video_id"]) if v["shortlisted"] else len(first))
+    return sorted(
+        rows, key=lambda v: first.index(v["video_id"]) if v["shortlisted"] else len(first)
+    )
 
 
 def review(ws: uuid.UUID, items: list[dict]) -> dict:
@@ -355,7 +364,7 @@ def review(ws: uuid.UUID, items: list[dict]) -> dict:
             if _candidate(item) and any(
                 r.get("format_id") == item["format_id"]
                 and r.get("format_name") != item["format_name"].strip()
-                for r in reviews.values()
+                for r in [*reviews.values(), *data.get("external", {}).values()]
             ):
                 raise ValueError("Use the same name for repeated observations of this new format.")
             seen.add(vid)
@@ -384,6 +393,36 @@ def review(ws: uuid.UUID, items: list[dict]) -> dict:
             }
         _save(ws, data)
         return _status(data, at)
+
+
+def review_external(ws: uuid.UUID, items: list[dict]) -> dict:
+    """Import watched public examples atomically without redating the automated scan."""
+    if not any(f.workspace == ws and f.owner for f in workspaces()):
+        raise ValueError("External research is restricted to the owner.")
+    if not isinstance(items, list) or not 1 <= len(items) <= 50:
+        raise ValueError("Supply 1 to 50 watched public examples.")
+    with _exclusive(ws):
+        data, at = _read(ws), _now()
+        entries = discovery_external.recent(data, at, KEEP)
+        names = {
+            r["format_id"]: r.get("format_name")
+            for r in [*data.get("reviews", {}).values(), *entries.values()]
+        }
+        for item in items:
+            row = discovery_external.prepare(item, at, _candidate)
+            vid, fid = row["video_id"], row["format_id"]
+            if vid in entries and entries[vid] != row:
+                raise ValueError("This post was already reviewed. Do not relabel or redate it.")
+            if (
+                fid not in formats.BY_ID
+                and names.setdefault(fid, row["format_name"]) != row["format_name"]
+            ):
+                raise ValueError("Use a consistent name for this format.")
+            entries[vid] = row
+        data["external"] = entries
+        result = _status(data, at)
+        _save(ws, data)
+        return result
 
 
 def refresh(focus: Focus) -> dict:

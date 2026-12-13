@@ -401,11 +401,19 @@
         trials=d.trials||[];
         trialPicker.innerHTML=trials.map(t=>'<button type="button" class="btn quiet" data-test-format="'+esc(t.id)+'">'+esc('Try '+t.title)+'</button>').join('');
         const experiments=(d.experiments||[]).map(p=>{
-          const x=p.examples[0];
-          const link=safe(x.url)?'<a target="_blank" rel="noopener noreferrer" href="'+esc(x.url)+'">'+esc(x.channel)+'</a>':esc(x.channel);
-          return '<article><h3>Worth testing · '+esc(p.name)+'</h3><p>'+link+' · '+esc(String(x.views))+' views · '+
-            esc(String(x.comparisons.length))+' earlier videos compared</p><p>'+esc([x.opening,x.proof,x.next_step].join(' '))+'</p>'+
-            (p.candidate?(x.trial_lines?'<p>A one-take script is available above.</p>':'<p>New idea under review. A recording guide is still needed.</p>'):'<a href="#format-'+encodeURIComponent(p.format_id)+'">Try this format</a>')+'</article>';
+          const examples=(p.examples||[]).map(x=>{
+            const link=safe(x.url)?'<a target="_blank" rel="noopener noreferrer" href="'+esc(x.url)+'">'+esc(x.channel)+'</a>':esc(x.channel);
+            const views=x.views==null?'Count unavailable':Number(x.views).toLocaleString()+' views';
+            const measured=x.views_date?' on '+date(x.views_date):'';
+            const count=safe(x.views_source)?'<a target="_blank" rel="noopener noreferrer" href="'+esc(x.views_source)+'">'+esc(views+measured)+'</a>':esc(views+measured);
+            const comparison=x.median_views?'Reported median of '+x.comparison_count+' posts was '+Number(x.median_views).toLocaleString():
+              (x.comparisons?.length?x.comparisons.length+' earlier videos compared':'No matched baseline');
+            return '<p>'+link+' · '+esc(({instagram:'Instagram',tiktok:'TikTok',youtube:'YouTube'})[x.platform]||'YouTube')+' · '+esc(x.historical?'Earlier review':'Reviewed')+' '+esc(date(x.observed_on))+
+              ' · '+count+' · '+esc(comparison)+'</p><p>'+esc([x.opening,x.proof,x.next_step].join(' '))+'</p>';
+          }).join('');
+          return '<article><h3>Worth testing · '+esc(p.name)+'</h3>'+
+            (p.reason?'<p>'+esc(p.reason)+'</p>':'')+examples+
+            (p.candidate?(trials.some(t=>t.format_id===p.format_id)?'<p>A one-take script is available above.</p>':'<p>New idea under review. A recording guide is still needed.</p>'):'<a href="#format-'+encodeURIComponent(p.format_id)+'">Try this format</a>')+'</article>';
         }).join('');
         const patterns=(d.patterns||[]).map(p=>'<article><h3>'+esc(p.name)+'</h3>'+
           (p.examples||[]).map(x=>'<p>'+(safe(x.url)?'<a target="_blank" rel="noopener noreferrer" href="'+esc(x.url)+'">'+esc(x.title)+'</a>':esc(x.title))+
@@ -414,6 +422,7 @@
         research.innerHTML='<p><strong>'+esc(d.last_run_at?'Last check '+date(d.last_run_at):'Weekly creator research')+'</strong>'+
           ' · '+esc(d.channels||0)+' channels · '+esc(d.videos||0)+' videos'+(d.next_due_at?' · Next check '+esc(date(d.next_due_at)):'')+'</p>'+
           '<p>'+esc((d.matched_channels||0)+' creators with matches · '+(d.shortlisted||0)+' shortlisted to watch · '+(d.reviewed||0)+' watched')+'</p>'+
+          (d.external_reviewed?'<p>'+esc(d.external_reviewed+' additional public examples reviewed this week.')+'</p>':'')+
           '<p>'+esc(d.detail||'')+'</p>'+patterns+experiments;
       }catch(e){research.innerHTML='<p>'+esc(e.message)+'</p>'+btn('research','Retry weekly research');}
     }
