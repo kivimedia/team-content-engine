@@ -112,6 +112,17 @@
     "Walking studio": "Studio en marchant",
     "Loading your scripts": "Chargement de vos scripts",
     "This recording sitting": "Cette séance de tournage",
+    "Short": "Court",
+    "Medium": "Moyen",
+    "Regular": "Normal",
+    "15-20 sec": "15 à 20 s",
+    "30-60 sec": "30 à 60 s",
+    "Usual length": "Durée habituelle",
+    "Suggested": "Suggéré",
+    "Hook idea": "Idée d'accroche",
+    "Spoken hook": "Accroche orale",
+    "Opening line": "Phrase d'accroche",
+    "No hook yet": "Pas encore d'accroche",
     "Super short": "Très court",
     "1m video": "Vidéo de 1 min",
     "Regular length": "Durée normale",
@@ -493,13 +504,34 @@
     "Open it": "L'ouvrir",
     "Record first": "Filmer en premier",
     "Start a new take set": "Nouvelle séance",
+    "Where it came from": "Origine de l'idée",
+    "Where ideas came from": "Origine des idées",
+    "Other views": "Autres vues",
+    "Other topic views": "Autres vues des sujets",
+    "All ideas": "Toutes les idées",
+    "From my calls": "De mes appels",
+    "From my builds": "De mes projets",
+    "From the news": "De l'actualité",
+    "Copywriting ideas": "Idées de rédaction publicitaire",
+    "Needs review": "À examiner",
+    "AI research": "Recherche par l'IA",
+    "Choosing Needs AI work starts one search. TCE gathers sources and leaves the pitch for you to review.":
+      "Le choix « À retravailler par l'IA » lance une seule recherche. TCE rassemble les sources et vous laisse examiner la proposition.",
+    "Research ready for your review": "Recherche prête à examiner",
+    "Searching your sources and the web": "Recherche dans vos sources et sur le Web",
+    "Research stopped": "Recherche interrompue",
+    "No research saved for this request": "Aucune recherche enregistrée pour cette demande",
+    "Web search unavailable": "Recherche Web indisponible",
+    "No results found": "Aucun résultat",
+    "Review sources": "Examiner les sources",
+    "Your evidence": "Vos sources",
+    "Web results": "Résultats du Web",
     "Best matches": "Les plus pertinents",
     "Calls": "Appels",
     "Code": "Code",
     "AI news": "Actus IA",
     "Evergreen": "Intemporel",
-    "Ideas for any time": "Idées toujours pertinentes", "About software": "Sur les logiciels",
-    "These ideas are waiting for your decision and don’t depend on current news.": "Ces idées attendent votre décision et ne dépendent pas de l’actualité.",
+    "About software": "Sur les logiciels",
     "Later": "Plus tard",
     "Put away": "Mis de côté",
     "Change how many a week": "Changer le nombre par semaine",
@@ -631,8 +663,8 @@
     "Bad: ditch it": "Mauvais : à jeter",
     "Bad": "Mauvais",
     "Good: in this week's list.": "Bien : dans la liste de la semaine.",
-    "Needs AI work: fresh research on it has started. It is under Needs AI work.":
-      "À retravailler par l'IA : une nouvelle recherche a commencé. L'idée est sous À retravailler par l'IA.",
+    "Research requested. See AI research for results.":
+      "Recherche demandée. Consultez les résultats dans « Recherche par l'IA ».",
     "Needs your thinking. It is under Needs my thinking.": "À réfléchir. L'idée est sous À réfléchir.",
     "Saved for later before the four choices. It waits under Needs my thinking.":
       "Gardée pour plus tard avant les quatre choix. Elle attend sous À réfléchir.",
@@ -1225,8 +1257,9 @@
 
   // Topic filter names as the page writes them inside a count ("3 ideas best matches").
   var FILTER_NAMES = {
+    "needs review": "à examiner", "ai research": "recherche par l'IA",
     "best matches": "les plus pertinentes", "calls": "appels", "code": "code", "ai news": "actus IA",
-    "for any time": "toujours pertinentes", "about software": "sur les logiciels",
+    "about software": "sur les logiciels",
     "evergreen": "intemporelles", "later": "plus tard", "put away": "mises de côté",
     "needs ai work": "à retravailler par l'IA", "needs my thinking": "à réfléchir", "bad": "mauvaises"
   };
@@ -1300,6 +1333,10 @@
     [/^Worth saying until (.+)$/, function (_, d) { return "À dire avant " + frDate(d); }],
     [/^From your note: ([\s\S]*)$/, "D'après votre note : $1"],
     [/^From the video: ([\s\S]*)$/, "D'après la vidéo : $1"],
+    // Topic counts must precede the general source description below.
+    [/^(All ideas|Needs review|From my calls|From my builds|From the news|AI research|Needs my thinking|Bad|Copywriting ideas|About software) · (\d+)$/, function (_, label, n) {
+      return EXACT[label] + " · " + n;
+    }],
     [/^From (.+), (.+) and (\d+) more$/, "D'après $1, $2 et $3 autres"],
     // One or two sources (every clip and story card shows "From <source>").
     [/^From (.+) and (.+)$/, "D'après $1 et $2"],
@@ -1416,7 +1453,10 @@
     [/^Week of (\S+)$/, "Semaine du $1"],
     [/^(\d+) recordings?$/, function (_, n) { return n + plural(n, " enregistrement", " enregistrements"); }],
     [/^(\d+) videos? a week$/, function (_, n) { return n + plural(n, " vidéo", " vidéos") + " par semaine"; }],
-    [/^(\d+) ideas? (best matches|calls|code|ai news|evergreen|for any time|about software|later|put away)$/i, function (_, n, f) {
+    [/^(\d+) ready for you$/, function (_, n) { return n + plural(n, " prête à examiner", " prêtes à examiner"); }],
+    [/^(\d+) in progress$/, "$1 en cours"],
+    [/^(\d+) needs? attention$/, "$1 à vérifier"],
+    [/^(\d+) ideas? (best matches|needs review|ai research|calls|code|ai news|evergreen|about software|later|put away)$/i, function (_, n, f) {
       return n + plural(n, " idée", " idées") + " · " + nb(FILTER_NAMES[f.toLowerCase()]);
     }],
     [/^(\d+) of (\d+) videos? planned\.(?: (\d+) other\.)?$/, function (_, a, b, o) {

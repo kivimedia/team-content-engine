@@ -95,6 +95,17 @@
     "Walking studio": "אולפן הליכה",
     "Loading your scripts": "טוען את התסריטים שלך",
     "This recording sitting": "ההקלטה של עכשיו",
+    "Short": "קצר",
+    "Medium": "בינוני",
+    "Regular": "רגיל",
+    "15-20 sec": "15-20 שניות",
+    "30-60 sec": "30-60 שניות",
+    "Usual length": "האורך הרגיל",
+    "Suggested": "מוצע",
+    "Hook idea": "רעיון לפתיח",
+    "Spoken hook": "פתיח מדובר",
+    "Opening line": "משפט פתיחה",
+    "No hook yet": "עדיין אין פתיח",
     "Super short": "קצר במיוחד",
     "1m video": "סרטון של דקה",
     "Regular length": "אורך רגיל",
@@ -453,13 +464,34 @@
     "Open it": "לפתוח",
     "Record first": "קודם להקליט",
     "Start a new take set": "הקלטה חדשה",
+    "Where it came from": "מקור הרעיון",
+    "Where ideas came from": "מקורות הרעיונות",
+    "Other views": "תצוגות נוספות",
+    "Other topic views": "תצוגות נוספות של הנושאים",
+    "All ideas": "כל הרעיונות",
+    "From my calls": "מהשיחות שלי",
+    "From my builds": "מהפיתוחים שלי",
+    "From the news": "מהחדשות",
+    "Copywriting ideas": "רעיונות לכתיבה שיווקית",
+    "Needs review": "מחכה לבדיקה",
+    "AI research": "מחקר של AI",
+    "Choosing Needs AI work starts one search. TCE gathers sources and leaves the pitch for you to review.":
+      "בחירה ב״צריך עוד עבודת AI״ מפעילה חיפוש אחד. TCE אוסף מקורות ומשאיר את ההצעה לבדיקה שלך.",
+    "Research ready for your review": "המחקר מוכן לבדיקה שלך",
+    "Searching your sources and the web": "מחפש במקורות שלך וברשת",
+    "Research stopped": "המחקר נעצר",
+    "No research saved for this request": "לא נשמר מחקר לבקשה הזאת",
+    "Web search unavailable": "החיפוש ברשת לא זמין",
+    "No results found": "לא נמצאו תוצאות",
+    "Review sources": "לבדוק את המקורות",
+    "Your evidence": "המקורות שלך",
+    "Web results": "תוצאות מהרשת",
     "Best matches": "הכי מתאימים",
     "Calls": "שיחות",
     "Code": "קוד",
     "AI news": "חדשות AI",
     "Evergreen": "תמיד רלוונטי",
-    "Ideas for any time": "רעיונות לכל זמן", "About software": "על תוכנה",
-    "These ideas are waiting for your decision and don’t depend on current news.": "הרעיונות האלה מחכים להחלטה שלך ואינם תלויים בחדשות.",
+    "About software": "על תוכנה",
     "Later": "אחר כך",
     "Put away": "בצד",
     "Change how many a week": "לשנות כמה בשבוע",
@@ -583,8 +615,8 @@
     "Bad: ditch it": "לא טוב: לוותר",
     "Bad": "לא טוב",
     "Good: in this week's list.": "טוב: ברשימה של השבוע.",
-    "Needs AI work: fresh research on it has started. It is under Needs AI work.":
-      "צריך עוד עבודת AI: התחיל עליו מחקר חדש. הוא תחת צריך עוד עבודת AI.",
+    "Research requested. See AI research for results.":
+      "הבקשה למחקר נשלחה. התוצאות יופיעו תחת ״מחקר של AI״.",
     "Needs your thinking. It is under Needs my thinking.": "מחכה שתחשוב עליו. הוא תחת צריך שאחשוב עליו.",
     "Saved for later before the four choices. It waits under Needs my thinking.":
       "נשמר לאחר כך לפני ארבע הבחירות. הוא מחכה תחת צריך שאחשוב עליו.",
@@ -987,8 +1019,9 @@
 
   // Topic filter names as the page writes them inside a count ("3 ideas best matches").
   var FILTER_NAMES = {
+    "needs review": "מחכה לבדיקה", "ai research": "מחקר של AI",
     "best matches": "הכי מתאימים", "calls": "שיחות", "code": "קוד", "ai news": "חדשות AI",
-    "for any time": "לכל זמן", "about software": "על תוכנה",
+    "about software": "על תוכנה",
     "evergreen": "תמיד רלוונטי", "later": "אחר כך", "put away": "בצד",
     "needs ai work": "צריך עוד עבודת AI", "needs my thinking": "צריך שאחשוב עליו", "bad": "לא טוב"
   };
@@ -1054,6 +1087,10 @@
     [/^Worth saying until (.+)$/, "רלוונטי עד $1"],
     [/^From your note: ([\s\S]*)$/, "מההערה שלך: $1"],
     [/^From the video: ([\s\S]*)$/, "מהסרטון: $1"],
+    // Topic counts must precede the general source description below.
+    [/^(All ideas|Needs review|From my calls|From my builds|From the news|AI research|Needs my thinking|Bad|Copywriting ideas|About software) · (\d+)$/, function (_, label, n) {
+      return EXACT[label] + " · " + n;
+    }],
     [/^From (.+), (.+) and (\d+) more$/, "מתוך $1, $2 ועוד $3"],
     // 23-Oct: one or two sources (every clip and story card once his lane ideas
     // reached Topics showed "From David Blaine - ..." in English).
@@ -1149,8 +1186,11 @@
     [/^Week of (\S+)$/, "השבוע של $1"],
     [/^(\d+) recordings?$/, "$1 הקלטות"],
     [/^(\d+) videos? a week$/, "$1 סרטונים בשבוע"],
-    [/^(\d+) ideas? (best matches|calls|code|ai news|evergreen|for any time|about software|later|put away)$/i, function (_, n, f) {
-      return n + " רעיונות · " + FILTER_NAMES[f.toLowerCase()];
+    [/^(\d+) ready for you$/, function (_, n) { return n + (n === "1" ? " מוכן לבדיקה" : " מוכנים לבדיקה"); }],
+    [/^(\d+) in progress$/, "$1 בתהליך"],
+    [/^(\d+) needs? attention$/, function (_, n) { return n + (n === "1" ? " דורש טיפול" : " דורשים טיפול"); }],
+    [/^(\d+) ideas? (best matches|needs review|ai research|calls|code|ai news|evergreen|about software|later|put away)$/i, function (_, n, f) {
+      return n + (n === "1" ? " רעיון · " : " רעיונות · ") + FILTER_NAMES[f.toLowerCase()];
     }],
     [/^(\d+) of (\d+) videos? planned\.(?: (\d+) other\.)?$/, function (_, a, b, o) {
       return a + " מתוך " + b + " סרטונים מתוכננים." + (o ? " " + o + " אחר." : "");

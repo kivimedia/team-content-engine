@@ -1414,12 +1414,14 @@ async def lineup_to_json(
     source_counts = {"calls": 0, "builds": 0, "news": 0, "other": 0}
     if owner:
         from tce.editorial import packets as packets_module, video_formats
+        from tce.editorial.topic_video_details import add_video_details
+
+        add_video_details(ws, lineup.week_start.date().isoformat(), rendered, candidates, packets)
 
         for row in rendered:
             cid = uuid.UUID(row["candidate_id"])
             candidate = candidates.get(cid)
             if candidate:
-                row["video_format"] = video_formats.assignment(candidate)
                 row["timing"] = packets_module.format_script_check(candidate, packets.get(cid))
         for row in primary:
             category = row.get("source_category") or "other"

@@ -753,6 +753,23 @@
     ]);
     state.topics = results[0];
     state.turnedDown = results[1].ideas || [];
+    scheduleResearchRead(state.topics);
+  }
+
+  // Refresh only while the server sees unfinished research. A result updates the
+  // count on the default view too. Never start work or interrupt an edit here.
+  var researchTimer;
+  function scheduleResearchRead(data) {
+    clearTimeout(researchTimer);
+    if (!data.research_counts || !data.research_counts.running) return;
+    researchTimer = setTimeout(function () {
+      if (pageKey() !== "topics" || state.topics !== data) return;
+      if (document.hidden || presses.length || rereading.running) {
+        scheduleResearchRead(data);
+        return;
+      }
+      quietReread();
+    }, 2500);
   }
 
   async function renderTopics() {
@@ -765,21 +782,29 @@
   }
 
   function topicsStatus(data) {
-    var label = data.filter_label === "Ideas for any time" ? "for any time" : data.filter_label;
-    return data.total + " " + plural(data.total, "idea") + " " + esc(label).toLowerCase();
+    if (data.research_counts) return esc(data.filter_label) + " · " + data.total;
+    return data.total + " " + plural(data.total, "idea") + " " + esc(data.filter_label).toLowerCase();
   }
 
   function topicsHtml(data, turnedDown) {
     var html = '<div class="page">';
     html += '<div class="page-head"><p class="kicker">Editorial workspace</p><h1>Topics</h1>';
-    html += '<p class="lede">Decide what is worth your time. Nothing here asks the engine for anything.</p></div>';
+    if (!data.research_counts) html += '<p class="lede">Decide what is worth your time. Nothing here asks the engine for anything.</p>';
+    html += "</div>";
 
     var filters = data.filters || [];
     var ownerFilters = filters.some(function (f) { return f.key === "builds"; });
     var activeFilter = data.filter === "code" && ownerFilters ? "builds" : data.filter;
     function chip(f) {
+      var info = "";
+      var counts = data.research_counts;
+      if (f.key === "improve" && counts) {
+        if (counts.ready) info += '<span class="research-ready">' + counts.ready + ' ready for you</span>';
+        if (counts.running) info += '<span>' + counts.running + ' in progress</span>';
+        if (counts.attention) info += '<span>' + counts.attention + (counts.attention === 1 ? " needs" : " need") + ' attention</span>';
+      }
       return '<button class="chip" type="button" data-filter="' + esc(f.key) + '" aria-pressed="'
-           + (f.key === activeFilter ? "true" : "false") + '">' + esc(f.label) + "</button>";
+           + (f.key === activeFilter ? "true" : "false") + '"><span>' + esc(f.label) + "</span>" + info + "</button>";
     }
     if (ownerFilters) {
       var origins = { all: true, calls: true, builds: true, news: true };
@@ -796,8 +821,8 @@
       html += "</div>";
     }
 
-    if (ownerFilters && data.filter === "evergreen") {
-      html += '<p class="section-hint">These ideas are waiting for your decision and don’t depend on current news.</p>';
+    if (ownerFilters && data.filter === "improve") {
+      html += '<p class="section-hint">Choosing Needs AI work starts one search. TCE gathers sources and leaves the pitch for you to review.</p>';
     }
     var topics = data.topics || [];
     if (!topics.length) {
@@ -831,9 +856,41 @@
     return html + "</div>";
   }
 
+  function researchDetails(result) {
+    var status = result && result.status;
+    var message = {
+      ready: "Research ready for your review",
+      running: "Searching your sources and the web",
+      failed: "Research stopped",
+      empty: "No results found"
+    }[status] || "No research saved for this request";
+    var html = '<div class="topic-research"><strong>' + message + '</strong>';
+    if (result && result.web_available === false) html += '<p>Web search unavailable</p>';
+    if (status !== "ready") return html + '</div>';
+    html += '<details><summary>Review sources</summary>';
+    if (result.evidence && result.evidence.length) {
+      html += '<h4>Your evidence</h4><ul>';
+      result.evidence.forEach(function (e) {
+        html += '<li><strong>' + esc(e.title) + '</strong>' + (e.excerpt ? '<p>' + esc(e.excerpt) + '</p>' : '') + '</li>';
+      });
+      html += '</ul>';
+    }
+    if (result.web && result.web.length) {
+      html += '<h4>Web results</h4><ul>';
+      result.web.forEach(function (w) {
+        if (!/^https?:\/\//i.test(w.url)) return;
+        html += '<li><a href="' + esc(w.url) + '" target="_blank" rel="noopener noreferrer">' + esc(w.title) + '</a>'
+          + (w.description ? '<p>' + esc(w.description) + '</p>' : '') + '</li>';
+      });
+      html += '</ul>';
+    }
+    return html + '</details></div>';
+  }
+
   function topicCard(topic) {
     var html = '<article class="card' + (topic.decision === "away" ? " is-dim" : "") + '">';
     html += "<h3>" + esc(topic.title) + "</h3>";
+    html += videoFacts(topic);
     html += suggestedTitle(topic);
     html += solutionIdentity(topic);
     html += '<p class="big-idea">' + esc(topic.big_idea) + "</p>";
@@ -849,7 +906,9 @@
     if (topic.added_anyway) html += '<span class="tag">Added anyway: your call</span>';
 
     if (topic.decision) {
-      html += '<p class="section-hint">' + esc(topic.set_aside_by_engine
+      if (topic.decision === "improve" && !window.TCE_SCOPED) {
+        html += researchDetails(topic.research);
+      } else html += '<p class="section-hint">' + esc(topic.set_aside_by_engine
         ? "Set aside by the engine: a newer run replaced it, or its news went stale. Putting it in the week brings it back."
         : decisionSentence(topic.decision)) + "</p>";
       html += '<div class="actions">';
@@ -881,6 +940,7 @@
   function turnedDownCard(idea) {
     var html = '<article class="card">';
     html += "<h3>" + esc(idea.idea) + "</h3>";
+    html += videoFacts(idea);
     html += '<p class="why">' + esc(idea.gate ? "Did not pass the " + idea.gate + " check: " : "The checks said: ")
          + esc(idea.reason) + "</p>";
     html += '<div class="actions"><button class="btn" type="button" data-add-anyway="'
@@ -927,7 +987,7 @@
     if (!window.TCE_SCOPED) {
       return {
         this_week: "Good: in this week's list.",
-        improve: "Needs AI work: fresh research on it has started. It is under Needs AI work.",
+        improve: "Research requested. See AI research for results.",
         discuss: "Needs your thinking. It is under Needs my thinking.",
         later: "Saved for later before the four choices. It waits under Needs my thinking.",
         away: "Bad: ditched. It will not be offered again."
@@ -950,6 +1010,36 @@
     medium: ["Medium", "30-60 sec", "Teach a rule with an example and a check."],
     regular: ["Regular", "Usual length", "Tell the story with its evidence and tradeoffs."]
   };
+
+  function videoFacts(item) {
+    var kind = lengths[item.video_length];
+    if (!kind || window.TCE_SCOPED) return "";
+    var html = '<div class="video-facts"><span class="format-note video-length">';
+    if (item.video_length_suggested) html += '<span>Suggested</span> ';
+    html += '<strong>' + esc(kind[0]) + '</strong>';
+    if (kind !== lengths.regular) html += ' <span>' + esc(kind[1]) + '</span>';
+    html += '</span>';
+
+    function badge(label, name) {
+      return '<span class="video-detail"><strong>' + label + '</strong>'
+        + (name ? ' <span>' + esc(name) + '</span>' : '') + '</span>';
+    }
+    if (item.trend_based || item.assigned_trend_name) html += badge("Trend", item.assigned_trend_name);
+    if (item.assigned_visual_hook_name) html += badge("Visual hook", item.assigned_visual_hook_name);
+    else if (item.no_visual_hook) html += badge("No visual hook");
+    var idea = item.hook_idea;
+    if (idea && idea.text) {
+      if (idea.kind === "spoken") {
+        html += '<details><summary>' + (idea.selected ? 'Spoken hook' : 'Hook idea') + '</summary>'
+             + '<p>' + esc(idea.text) + '</p></details>';
+      } else {
+        html += badge("Hook idea", idea.text);
+      }
+    } else if (!item.assigned_visual_hook_name && !item.no_visual_hook) {
+      html += '<span class="video-unset">No hook yet</span>';
+    }
+    return html + '</div>';
+  }
 
   function formatButton(action, text, primary) {
     return '<button type="button" class="btn' + (primary ? ' primary' : '') +
@@ -986,16 +1076,16 @@
     if (!item.timing || window.TCE_SCOPED) return "";
     var t = item.timing;
     var kind = lengths[item.video_format];
-    var text = kind ? kind[0] + " · " + kind[1] : "No format set";
-    if (t.words != null) text += " · " + t.words + " words · about " + Math.round(t.seconds) + " sec";
-    var html = '<div class="format-note"><strong>' + esc(text) + '</strong>';
+    var text = item.video_length ? "" : (kind ? kind[0] + " · " + kind[1] : "No format set");
+    if (t.words != null) text += (text ? " · " : "") + t.words + " words · about " + Math.round(t.seconds) + " sec";
+    var html = text ? '<strong>' + esc(text) + '</strong>' : '';
     if (t.in_range === false) html += '<p class="notice">' + esc(t.guidance) + '</p>';
     if (kind && kind !== lengths.regular && !item.filmed && !item.on_the_way) {
       html += '<details><summary>Prepare this video</summary><p>' + esc(item.big_idea) + '</p><ol>' +
         (t.prep || []).map(function (s) { return '<li>' + esc(s) + '</li>'; }).join("") +
         '</ol><small>Estimate at 140 words a minute. Time a read with your demo.</small></details>';
     }
-    return html + '</div>';
+    return html ? '<div class="format-note">' + html + '</div>' : '';
   }
 
   function showDraft(panel, plan) {
@@ -1248,7 +1338,8 @@
     var html = '<article class="card week-card">';
     html += '<div class="card-title-row"><span class="rank">' + (item.rank || index + 1) + "</span>";
     html += "<h3>" + esc(item.title) + "</h3></div>";
-    html += '<p class="hook-on hooks-entry" data-hook-on="' + esc(item.candidate_id) + '" hidden></p>';
+    // Older and client payloads still use the weekly assignments endpoint.
+    html += videoFacts(item) || '<p class="hook-on hooks-entry" data-hook-on="' + esc(item.candidate_id) + '" hidden></p>';
     html += suggestedTitle(item);
     html += solutionIdentity(item);
     if (item.reason) html += '<p class="why">' + esc(item.reason) + "</p>";

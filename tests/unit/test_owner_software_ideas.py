@@ -32,8 +32,8 @@ def test_unapproved_software_queue_recovers_plain_english_pitch_and_excludes_new
     assert "software" not in keys and "software" in inbox.OWNER_HIDDEN_FILTERS
     assert "code" not in keys and keys.count("builds") == 1
     assert labels["builds"] == "From my builds"
-    assert labels["evergreen"] == "Ideas for any time"
-    assert "evergreen" in keys
+    assert labels["best"] == "Needs review"
+    assert "evergreen" not in keys
     assert inbox._matches("builds", idea, None)
     assert inbox._matches("software", idea, None)
     for decision in ("discuss", "away", "later", "this_week", "improve"):
