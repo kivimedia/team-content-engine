@@ -115,4 +115,18 @@ if [ "$(date -u +%M)" = "00" ] && [ "$(env_value TCE_BUSINESS_TRENDS)" != "0" ] 
     exec timeout 25m "$APP_DIR/.venv/bin/python" -u scripts/business_trends_week.py
   ) </dev/null >>"${LOG%.log}-trends.log" 2>&1 &
 fi
+# Owner pitch review and linked document reconciliation use this same heartbeat.
+# A separate process keeps Google I/O out of the API request. The lock and
+# hourly checkpoint prevent overlaps and repeats across service restarts.
+if [ -x "$APP_DIR/.venv/bin/python" ] && [ -f "$APP_DIR/src/tce/editorial/maintenance.py" ]; then
+  (
+    cd "$APP_DIR" || exit 1
+    STATE="/home/ziv/state/tce"
+    mkdir -p "$STATE" || exit 1
+    export PATH="/usr/local/bin:$PATH" PYTHONPATH="$APP_DIR/src"
+    exec flock -n "$STATE/editorial-maintenance.lock" timeout 260 \
+      "$APP_DIR/.venv/bin/python" -u -m tce.editorial.maintenance \
+      --workspaces "$WORKSPACES" --state "$STATE"
+  ) </dev/null >>"$LOG.editorial" 2>&1 &
+fi
 exit "$FAILED"

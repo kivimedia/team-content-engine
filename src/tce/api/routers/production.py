@@ -465,6 +465,36 @@ async def export_packet_route(
             )
         )
     ).scalar_one_or_none()
+    # An owner can press Export immediately after a rewrite, before the next
+    # background pass. Resolve the existing identity first so it cannot fork.
+    from tce.editorial import doc_sync, news_rules
+    from tce.models.editorial import ExportIntent
+
+    if candidate and news_rules.owner_policy(ws) and google_client() is not None:
+        linked = await db.scalar(
+            select(RecordingPacket.id)
+            .outerjoin(ExportIntent, (ExportIntent.packet_id == RecordingPacket.id)
+                       & (ExportIntent.workspace_id == ws))
+            .where(RecordingPacket.workspace_id == ws,
+                   RecordingPacket.candidate_id == candidate.id,
+                   RecordingPacket.version < packet.version,
+                   RecordingPacket.google_doc_id.is_not(None) | ExportIntent.document_id.is_not(None))
+            .limit(1)
+        )
+        if linked and not packet.google_doc_id:
+            outcome = await doc_sync.sync_candidate(db, ws, candidate.id)
+            if (outcome["status"] not in {"current", "synced"}
+                    or outcome.get("packet_id") != str(packet_id)):
+                raise HTTPException(
+                    status_code=409,
+                    detail="The linked Google Doc could not be updated safely. "
+                           "Your TCE script and the existing Doc are both kept.",
+                )
+            await db.refresh(packet)
+            return {
+                "status": "exported", "google_doc_id": packet.google_doc_id,
+                "google_doc_url": packet.google_doc_url, "access": packet.google_doc_access,
+            }
     try:
         result = await export_packet_durable(
             db,
