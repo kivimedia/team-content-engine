@@ -6102,7 +6102,7 @@
      any branch below whose action is missing from this list. */
   var CLICK_ACTIONS = [
     "formats",
-    "go", "filter", "catfilter", "libfilter", "decide", "open-room", "open-script", "move",
+    "go", "filter", "catfilter", "libfilter", "decide", "open-room", "open-script", "full-script", "move",
     "slot", "remove", "ask-script", "change", "edit", "restore", "wtab",
     "edit-request", "review", "rewrite", "notify", "choose-hook", "more-hooks",
     "watch", "watch-close", "voice-undo", "voice-restore",
