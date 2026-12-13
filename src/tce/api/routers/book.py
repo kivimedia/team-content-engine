@@ -52,7 +52,7 @@ from pathlib import Path
 from typing import Any
 
 import structlog
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
@@ -135,12 +135,17 @@ def narration_state(book: BookStore, chapters: list[dict[str, Any]] | None = Non
 
 
 @router.get("/chapters")
-async def list_chapters(ws: uuid.UUID = Depends(require_owner)) -> dict[str, Any]:
+async def list_chapters(response: Response, ws: uuid.UUID = Depends(require_owner)) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "private, no-store"
     book = store()
     chapters = book.chapters()
     context = _reading_context(book, chapters)
+    rows = summary(book, chapters)
+    resumes = book.resumes(chapters)
+    for row in rows:
+        row["resume"] = resumes.get(row["n"])
     return {
-        "chapters": summary(book, chapters),
+        "chapters": rows,
         "catch_up": context,
         "source": "editor" if book.record is not None else "import",
         "narration": narration_state(book, chapters),
@@ -265,7 +270,8 @@ async def get_catch_up(ws: uuid.UUID = Depends(require_owner)) -> dict[str, Any]
 
 
 @router.get("/chapters/{n}")
-async def get_chapter(n: int, ws: uuid.UUID = Depends(require_owner)) -> dict[str, Any]:
+async def get_chapter(n: int, response: Response, ws: uuid.UUID = Depends(require_owner)) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "private, no-store"
     return _chapter_view(store(), n)
 
 
@@ -284,6 +290,7 @@ def _chapter_view(book: BookStore, n: int) -> dict[str, Any]:
     previous = next((c for c in reversed(chapters[:at]) if c["recap"]), None)
     return {
         **chapter,
+        "resume": book.resumes([chapter]).get(n),
         "catch_up": context,
         "previous_context": {
             "n": previous["n"], "title": previous["title"],
@@ -305,6 +312,28 @@ def _chapter_view(book: BookStore, n: int) -> dict[str, Any]:
         "narration": narration_state(book, chapters),
         "editor_seat": settings.book_editor_seat,
     }
+
+
+class ResumeBody(BaseModel):
+    version: int = Field(strict=True, ge=0)
+    question: str = Field(max_length=1000)
+    answer: str = Field(min_length=1, max_length=4000)
+    at: int = Field(strict=True, gt=0, le=8_640_000_000_000_000)
+
+
+@router.post("/chapters/{n}/resume")
+async def save_resume(n: int, body: ResumeBody, ws: uuid.UUID = Depends(require_owner)) -> dict[str, Any]:
+    """Remember the last actual answer, even if the editor was interrupted before replying."""
+    if not body.answer.strip() or body.answer.lstrip().startswith("[Where I am in the Book]"):
+        raise HTTPException(status_code=422, detail="An answer is required")
+    resume = {"question": body.question.strip(), "answer": body.answer.strip(), "at": body.at}
+    try:
+        saved = store().save_resume(n, body.version, resume)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"There is no chapter {n}") from exc
+    if not saved:
+        raise HTTPException(status_code=409, detail="The chapter or conversation has changed")
+    return {"ok": True, "resume": resume}
 
 
 class StatusBody(BaseModel):
@@ -351,8 +380,6 @@ async def paragraph_audio(n: int, i: int, cached: bool = False, ws: uuid.UUID = 
         # 23-Nov-2026 (wait-less F10): ?cached=1 is the page reading ahead, and it gets only
         # audio already made. A paragraph not made yet is never bought here and the budget is
         # not read: it is asked for again, without the flag, when its turn comes, as before.
-        from fastapi.responses import Response
-
         return Response(status_code=204, headers={"Cache-Control": "no-store"})
     state = narration_state(book)
     if not state["configured"] or state["spent_chars"] + len(text) > state["budget_chars"]:
