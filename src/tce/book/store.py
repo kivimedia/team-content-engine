@@ -6,6 +6,7 @@ handful of chapters with one owner. Everything lives under
 
   chapters.json   [{"n", "title", "part", "paragraphs": [...]}] - the text as imported
   state.json      {"status": {"<n>": {...}}, "chars_spent": int, "episodes": int}
+  resume.json     the last exchange per chapter, private to the owner
   audio/<sha>.mp3 one narrated paragraph, cached by its text and voice
 
 A chapter's status is draft, in review or approved. Approve is his; the book editor
@@ -587,6 +588,53 @@ class BookStore:
         if self.record is not None:
             return self.record.chapters()
         return list(self._read("chapters.json", []))
+
+    @staticmethod
+    def _resume_scope(chapter: dict[str, Any]) -> dict[str, Any]:
+        # A held outline must never inherit a previously readable draft's conversation.
+        # Imported chapters have no version, so identify those by their text.
+        if "version" not in chapter:
+            text = "\n".join(chapter["paragraphs"])
+            return {"import": hashlib.sha256(text.encode()).hexdigest()}
+        return {
+            "version": chapter["version"],
+            "readable": chapter["readable"],
+            "layout": (chapter.get("layout") or {}).get("version"),
+        }
+
+    def resumes(self, chapters: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+        """Read only exchanges for this snapshot, without modifying the editor's record."""
+        saved = self._read("resume.json", {})
+        result = {}
+        for chapter in chapters:
+            entry = saved.get(str(chapter["n"]))
+            if entry and entry["scope"] == self._resume_scope(chapter):
+                result[chapter["n"]] = entry["resume"]
+        return result
+
+    def save_resume(self, n: int, version: int, resume: dict[str, Any]) -> bool:
+        """Keep one turn per chapter. A delayed request cannot undo a newer save."""
+        self.root.mkdir(parents=True, exist_ok=True)
+        with _lock, (self.root / ".resume.lock").open("a") as lock:
+            if os.name == "posix":
+                import fcntl
+
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            chapter = next((c for c in self.chapters() if c["n"] == n), None)
+            if chapter is None:
+                raise KeyError(n)
+            if chapter.get("version", 0) != version:
+                return False
+            scope = self._resume_scope(chapter)
+            saved = self._read("resume.json", {})
+            previous = saved.get(str(n))
+            if previous and previous["scope"] == scope and previous["resume"]["at"] >= resume["at"]:
+                return previous["resume"] == resume
+            saved[str(n)] = {"scope": scope, "resume": resume}
+            # Create the private temporary file with owner-only permissions before writing.
+            (self.root / "resume.json.tmp").touch(mode=0o600)
+            self._write("resume.json", saved)
+            return True
 
     def state(self) -> dict[str, Any]:
         data = self._read("state.json", {})

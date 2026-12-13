@@ -335,14 +335,14 @@ body.has-player,body.has-player.device-voice { padding-bottom:var(--player-space
 .review-focus, .layout-plan { margin: 0; padding: 0; border: 0; border-radius: 0; }
 .review-focus h1, .chapter-head h1 { margin: 5px 0 12px; font: 700 clamp(29px, 5vw, 38px)/1.1 Georgia, serif; letter-spacing: -.02em; }
 #focusIdea, #planIdea { margin: 0 0 18px; color: var(--body); font-size: 19px; line-height: 1.45; }
-#outlineHeading, .plan-h, #discussionTitle { margin: 0 0 7px; font-size: 18px; line-height: 1.35; }
+#outlineHeading, .plan-h { margin: 0 0 7px; font-size: 18px; line-height: 1.35; }
 #outlineHeading, .plan-h { margin-top: 18px; }
 .plan-covers { gap: 7px; line-height: 1.45; font-size: 18px; padding-inline-start: 1.55em; }
 .plan-covers li { padding-inline-start: 5px; }
 .plan-covers li::marker { color: #2e579c; font-weight: 700; }
-#discussion, .plan-question { margin: 20px 0 0; padding: 16px 18px; background: #edf4ff; border: 0; border-radius: 10px; }
-#discussionTitle, .plan-question h2 { color: #244f96; margin-top: 0; }
-#focusQuestion, #planQuestion { font-size: 18px; line-height: 1.45; margin: 0; }
+.plan-question { margin: 20px 0 0; padding: 16px 18px; background: #edf4ff; border: 0; border-radius: 10px; }
+.plan-question h2 { color: #244f96; margin-top: 0; }
+#planQuestion { font-size: 18px; line-height: 1.45; margin: 0; }
 #keyboardSlot, #planKeyboard { margin-top: 8px; }
 #listTalk { font-size: 17px; font-weight: 650; border: 0; padding-inline: 0; background: transparent; color: #1642aa; }
 .reading-links { margin: 14px 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -364,7 +364,7 @@ body.has-player,body.has-player.device-voice { padding-bottom:var(--player-space
   #bookMain { padding: 12px 16px 32px; }
   #lastChapter { margin-bottom: 18px; padding-inline-start: 12px; }
   #lastRecap, #lastNumber, #reviewContext, #chapterPart { font-size: 16px; }
-  #focusIdea, #planIdea, .plan-covers, #focusQuestion, #planQuestion { font-size: 17px; }
+  #focusIdea, #planIdea, .plan-covers, #planQuestion { font-size: 17px; }
   .topbar { grid-template-columns: 44px minmax(0,1fr) auto; gap: 6px; padding-inline: 9px; }
   .book-mic { padding-inline: 10px; gap: 4px; font-size: 16px; }
   .topbar .film-button { font-size: 15px; max-width: 76px; padding: 4px; border-radius: 8px; }
@@ -374,4 +374,25 @@ body.has-player,body.has-player.device-voice { padding-bottom:var(--player-space
 
 .plan-covers li[aria-current] { color: #163e91; font-weight: 700; }
 #noteHistory summary { font-size: 17px; }
-#discussion + #outlineHeading { margin-top: 18px; }
+
+/* Show the conversation first. One microphone starts it. */
+.talk-ready { margin: 2px 0 20px; padding: 14px 16px; background: #f2f6fc; border-radius: 12px; overflow-wrap: anywhere; }
+.ready-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: .92rem; color: var(--helper); }
+#readyLabel { color: #344a66; }
+.talk-ready[data-ready="yes"] #readyLabel { color: #176045; }
+.talk-ready[data-ready="yes"] #readyLabel::before { content: ""; display: inline-block; margin-right: 8px; border-radius: 50%; width: 9px; height: 9px; background: #147350; }
+#readyTopic { margin: 7px 0 0; font-size: 1.14rem; line-height: 1.38; color: var(--ink); }
+#readyTopic:empty { display: none; }
+#readySignin { display: inline-block; margin-top: 8px; font-weight: 600; color: #184da2; }
+#readySignin[hidden] { display: none; }
+#talkReady #keyboardSlot { margin-top: 6px; }
+.editor-state[data-turn="you"] { color: #176045; font-weight: 700; }
+#editorSave { color: #854d09; font-size: .95rem; }
+
+#editorOpening { font-size: 1.06rem; line-height: 1.45; margin: 8px 0 14px; color: var(--ink); overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .editor-head { align-items: stretch; flex-direction: column; }
+  .editor-head-actions > button { flex: 1; min-height: 44px; }
+  .editor-who { gap: 3px; }
+  .editor-state { margin-top: 14px; }
+}
