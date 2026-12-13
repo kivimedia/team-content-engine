@@ -693,8 +693,8 @@ def test_part_one_has_no_layout_step_and_a_client_cannot_reach_it(api, held):
 def test_the_page_opens_a_new_chapter_on_its_layout_with_the_three_steps():
     html = (BOOK_DIR / "book.html").read_text(encoding="utf-8")
     js = (BOOK_DIR / "book.js").read_text(encoding="utf-8")
-    for needle in ('id="layoutPlan"', "The layout is right", "Write this chapter", "Workshop this chapter",
-                   'id="planNoteForm"', "One question for you", "Your own outline lines", 'id="stepsLine"'):
+    for needle in ('id="layoutPlan"', "Approve outline", "Write this chapter", "Workshop this chapter",
+                   'id="planNoteForm"', "Talk it through", "Your own outline lines", 'id="stepsLine"'):
         assert needle in html, needle
     # The layout sits above where the text would be, and the chat panel stays first in the page.
     assert html.index('id="editorPanel"') < html.index('id="layoutPlan"') < html.index('id="paragraphs"')
