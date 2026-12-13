@@ -48,9 +48,49 @@ PLATFORM_CROPS = {
 }
 
 
+# Nano Banana 3 (Google's picture model, released 8-Dec-2026) on fal, reached with
+# the same fal key as Flux. The Creative Director's "gemini" tag means "readable
+# words in the picture", which is what this model does best. fal bills it by token,
+# about 18% above Google's list price: about $0.04 for a 1K picture.
+NANO_BANANA_3_FAL_MODEL = "google/nano-banana-3"
+NANO_BANANA_3_COST_1K_USD = 0.04
+# Aspect ratios fal's google/nano-banana-3 accepts (checked 9-Dec-2026).
+NANO_BANANA_3_ASPECTS = {
+    "auto", "21:9", "16:9", "3:2", "4:3", "5:4", "1:1",
+    "4:5", "3:4", "2:3", "9:16", "4:1", "1:4", "8:1", "1:8",
+}
+
+
+def _is_nano_banana(model: str) -> bool:
+    return model.startswith("google/nano-banana")
+
+
+def _nano_banana_payload(
+    prompt_text: str, negative_prompt: str | None, aspect_ratio: str | None
+) -> dict[str, Any]:
+    """Request body for fal's google/nano-banana-3: it takes aspect_ratio and
+    resolution (not Flux's image_size) and has no negative prompt, so the things
+    to avoid ride along at the end of the prompt."""
+    aspect = (aspect_ratio or "16:9").strip().lower()
+    if aspect == "square":
+        aspect = "1:1"
+    if aspect not in NANO_BANANA_3_ASPECTS:
+        aspect = "16:9"
+    prompt = prompt_text
+    if negative_prompt:
+        prompt = f"{prompt_text}\n\nAvoid: {negative_prompt}"
+    return {
+        "prompt": prompt,
+        "aspect_ratio": aspect,
+        "resolution": "1K",
+        "output_format": "png",
+        "num_images": 1,
+    }
+
+
 # Creative Director tags each prompt with `best_platform`. Map that to a real
-# model id we can dispatch to. Where we don't yet have an API for the requested
-# platform (gemini, midjourney), fall back to fal.ai's Flux Pro — historically
+# model id we can dispatch to. "gemini" goes to Nano Banana 3 (above). Midjourney
+# has no API we hold, so it falls back to fal.ai's Flux Pro — historically
 # the most reliable diagram-renderer we have a key for, and gpt-image-2 has
 # proven to time out on dense diagram prompts (~9 min before failing).
 _BEST_PLATFORM_TO_MODEL = {
@@ -64,9 +104,12 @@ _BEST_PLATFORM_TO_MODEL = {
     "gpt-image-2": "gpt-image-2",
         "gpt-image-2.5-sunburst": "gpt-image-2.5-sunburst",
         "gpt-image-2.5-flare": "gpt-image-2.5-flare",
-    # Platforms we don't have direct APIs for. Flux Pro renders text overlays
-    # and clean diagrams more reliably than gpt-image-2 within our timeout.
-    "gemini": "fal-ai/flux-pro/v1.1",
+    # Words in the picture: Nano Banana 3 on fal (9-Dec-2026; was Flux Pro).
+    "gemini": NANO_BANANA_3_FAL_MODEL,
+    "nano_banana": NANO_BANANA_3_FAL_MODEL,
+    "nano-banana-3": NANO_BANANA_3_FAL_MODEL,
+    # No API we hold. Flux Pro renders clean stylized pictures more reliably
+    # than gpt-image-2 within our timeout.
     "midjourney": "fal-ai/flux-pro/v1.1",
 }
 
@@ -86,6 +129,10 @@ def _resolve_model_for(best_platform: str | None) -> str:
 
 def _alternate_model_for(model: str) -> str:
     """Pick a different-provider fallback model for cross-provider retry."""
+    if _is_nano_banana(model):
+        # Nano Banana 3 failed — Flux Pro, what this tag used before 9-Dec-2026
+        # (gpt-image-2 times out on dense text pictures).
+        return DEFAULT_FAL_MODEL
     if model.startswith("fal-ai/"):
         # fal failed — try OpenAI
         return "gpt-image-2.5-sunburst"
@@ -146,31 +193,40 @@ class ImageGenerationService:
 
         start = time.monotonic()
 
-        # Map aspect ratio to fal.ai image_size value
-        image_size = DEFAULT_IMAGE_SIZE
-        if aspect_ratio:
-            image_size = ASPECT_RATIO_MAP.get(
-                aspect_ratio,
-                ASPECT_RATIO_MAP.get(aspect_ratio.lower(), DEFAULT_IMAGE_SIZE),
-            )
+        # Caller's resolved_model only routes to fal here; honor it but fall
+        # back to the historical Flux Pro default if the resolved id isn't a
+        # fal.ai model (e.g. an unknown string).
+        is_nb3 = _is_nano_banana(resolved_model)
+        fal_model = (
+            resolved_model
+            if is_nb3 or resolved_model.startswith("fal-ai/")
+            else DEFAULT_FAL_MODEL
+        )
 
-        payload: dict[str, Any] = {
-            "prompt": prompt_text,
-            "image_size": image_size,
-            "num_images": 1,
-        }
-        if negative_prompt:
-            payload["negative_prompt"] = negative_prompt
+        payload: dict[str, Any]
+        if is_nb3:
+            payload = _nano_banana_payload(prompt_text, negative_prompt, aspect_ratio)
+        else:
+            # Map aspect ratio to fal.ai image_size value
+            image_size = DEFAULT_IMAGE_SIZE
+            if aspect_ratio:
+                image_size = ASPECT_RATIO_MAP.get(
+                    aspect_ratio,
+                    ASPECT_RATIO_MAP.get(aspect_ratio.lower(), DEFAULT_IMAGE_SIZE),
+                )
+
+            payload = {
+                "prompt": prompt_text,
+                "image_size": image_size,
+                "num_images": 1,
+            }
+            if negative_prompt:
+                payload["negative_prompt"] = negative_prompt
 
         headers = {
             "Authorization": f"Key {self.api_key}",
             "Content-Type": "application/json",
         }
-
-        # Caller's resolved_model only routes to fal here; honor it but fall
-        # back to the historical Flux Pro default if the resolved id isn't a
-        # fal.ai model (e.g. an unknown string).
-        fal_model = resolved_model if resolved_model.startswith("fal-ai/") else DEFAULT_FAL_MODEL
 
         async with httpx.AsyncClient(timeout=120) as client:
             response = await client.post(
@@ -222,7 +278,8 @@ class ImageGenerationService:
             "provider": "fal_ai",
             "fal_request_id": result.get("request_id"),
             "generation_time_seconds": round(elapsed, 2),
-            "generation_cost_usd": 0.03,  # Flux Pro at ~$0.03/image
+            # Flux Pro at ~$0.03/image; Nano Banana 3 at 1K about $0.04 on fal.
+            "generation_cost_usd": NANO_BANANA_3_COST_1K_USD if is_nb3 else 0.03,
             "prompt_text": prompt_text,
             "negative_prompt": negative_prompt,
         }

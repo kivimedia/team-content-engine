@@ -131,6 +131,14 @@ async def turned_down(
                 "said_at": row.created_at.isoformat() if row.created_at else None,
             }
         )
+    from tce.editorial import news_rules
+
+    if out and news_rules.owner_policy(ws):
+        from tce.editorial.lineup import week_start_for
+        from tce.editorial.topic_video_details import add_video_details
+
+        # Rejected ideas have no packet until he promotes them to topics.
+        add_video_details(ws, week_start_for(None).date().isoformat(), out, {r.id: r for r in rows}, {})
     return out
 
 

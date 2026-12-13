@@ -68,6 +68,20 @@ def _headline(it):
 
     def make(size):
         img = draw.styled(m['text'], m.get('color', 'white'), m.get('look', 'plain'), size)
+        if m.get('price_image'):
+            from PIL import Image, ImageOps
+
+            edge = min(152, max(48, round(size * 1.2)))
+            try:
+                with Image.open(m['price_image']) as photo:
+                    tile = ImageOps.contain(photo.convert('RGBA'), (edge, edge), Image.Resampling.LANCZOS)
+            except (OSError, ValueError):
+                return img
+            combined = Image.new('RGBA', (tile.width + 18 + img.width, max(img.height, tile.height)))
+            combined.alpha_composite(tile, (0, (combined.height - tile.height) // 2))
+            combined.alpha_composite(img.convert('RGBA'), (tile.width + 18, (combined.height - img.height) // 2))
+            combined.thumbnail((W - 112, H), Image.Resampling.LANCZOS)
+            img = combined
         return draw.with_check(img) if m.get('check') else img
     if it['layer'] == 'sky':
         it['img'] = make(m.get('size') or 240)

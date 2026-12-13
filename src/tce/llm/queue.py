@@ -76,6 +76,7 @@ GROUP_LIVE_SECONDS = 180
 INTERACTIVE_JOB_TYPES = frozenset(
     {
         "editorial_conversation",
+        "pitch_rewrite",
         "recording_packet",
         "recording_packet_voice",
         "recording_packet_hooks",

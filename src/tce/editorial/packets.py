@@ -37,6 +37,7 @@ from tce.editorial.spoken_hooks import CRITIC_RULE as SPOKEN_HOOKS_CRITIC_RULE
 from tce.editorial.spoken_hooks import prompt_rule as spoken_hooks_rule
 from tce.editorial.voice import HOOK_RULE, first_banned
 from tce.llm import LLMRequest, LLMUnavailable
+from tce.hooks import catalog as _hook_catalog
 from tce.hooks import hook_number, number_sources
 from tce.models.editorial import EvidenceSource, RecordingPacket, TopicCandidate
 from tce.models.llm_job import LLMJob
@@ -235,6 +236,107 @@ class PacketOutcome:
         }
 
 
+# Script length is independent of news shape (RecordingPacket.format), topic
+# provenance and the number of walking cues. A cue can span six spoken words.
+_FORMAT_BOUNDS = {"short": (35, 46), "medium": (70, 140)}
+_SPOKEN_WPM = 140
+_FORMAT_PREP = {
+    "short": (
+        "Have the mistake and the fix side by side.",
+        "Show one move the viewer can copy immediately.",
+        "Finish on the visible difference. Time the whole take, including the pause.",
+    ),
+    "medium": (
+        "Prepare one worked example with a starting point and a result.",
+        "Show two or three decisions and explain why each changes the result.",
+        "Test the rule against an exception. End with a check the viewer can reuse.",
+    ),
+}
+
+
+def _video_format(cand: TopicCandidate) -> str:
+    from tce.editorial.news_rules import owner_policy
+
+    if owner_policy(getattr(cand, "workspace_id", None)):
+        gates = getattr(cand, "gates", None)
+        value = gates.get("_video_format") if isinstance(gates, dict) else None
+        if value in ("short", "medium"):
+            return value
+    return "regular"
+
+
+async def _saved_format(session: AsyncSession, ws: uuid.UUID, cid: uuid.UUID) -> str:
+    """Read the assignment for cached openings and for newly generated alternatives."""
+    from tce.editorial.news_rules import owner_policy
+
+    if owner_policy(ws):
+        cand = await session.get(TopicCandidate, cid)
+        if cand is not None and cand.workspace_id == ws:
+            return _video_format(cand)
+    return "regular"
+
+
+def _format_prompt(kind: str) -> str:
+    if kind == "short":
+        return (
+            "SHORT VIDEO (15-20 seconds). Count the entire spoken script including the "
+            "chosen opening once. Write 35-46 words at 140 words per minute. Aim for "
+            "38-40 so the demonstration has room. Use five tiny walking cues for one "
+            "move and six to eight natural spoken phrases. Open on the concrete mistake "
+            "or surprising result in the first breath. Show one exact move someone can "
+            "copy, then land the punch with a visible before and after. No setup, list, "
+            "teaser, repeated conclusion or extra ask. Keep the action and payoff even "
+            "if that means cutting background. The lesson must work with audio alone."
+        )
+    if kind == "medium":
+        return (
+            "MEDIUM VIDEO (30-60 seconds). Count the entire spoken script including the "
+            "chosen opening once. Write 70-140 words at 140 words per minute. Aim for "
+            "100-115 to leave room to show the example. Compress one complete lesson. "
+            "Open on a specific problem. Teach a reusable decision rule through a worked "
+            "example. Show the starting point, two or three choices, why each matters "
+            "and what changes. Show where the rule breaks and close with a practical "
+            "check the viewer can use independently. Skip the outline and recap. "
+            "Use a clearly hypothetical example if necessary. Never claim an unverified result."
+        )
+    return ""
+
+
+def _timing(kind: str, phrases: list[str]) -> dict[str, Any]:
+    # script_phrases includes the chosen opening. The other options, posts and
+    # navigation cues are never read. Ignore punctuation sitting on its own.
+    words = sum(bool(re.search(r"\w", token)) for line in phrases for token in line.split())
+    bounds = _FORMAT_BOUNDS.get(kind)
+    fits = None
+    guidance = ""
+    if bounds:
+        low, high = bounds
+        guidance = f"Plan {low}-{high} spoken words, including the opening."
+        if words:
+            fits = low <= words <= high
+            if words > high:
+                delta = words - high
+                guidance = f"Cut at least {delta} word{'s' if delta != 1 else ''} from the setup. Keep the payoff."
+            elif words < low:
+                delta = low - words
+                guidance = f"Add at least {delta} word{'s' if delta != 1 else ''} showing how the fix works."
+            else:
+                guidance = "Time a full read with the demo at your normal pace."
+    return {
+        "format": kind,
+        "words": words or None,
+        "seconds": round(words * 60 / _SPOKEN_WPM, 1) if words else None,
+        "in_range": fits,
+        "guidance": guidance,
+        "prep": list(_FORMAT_PREP.get(kind, ())),
+    }
+
+
+def format_script_check(cand: TopicCandidate, packet: RecordingPacket | None) -> dict[str, Any]:
+    """Estimate the current words after every edit. This does not certify the actual take."""
+    return _timing(_video_format(cand), list(packet.script_phrases or []) if packet else [])
+
+
 def validate_packet_output(
     data: Any,
     *,
@@ -242,6 +344,7 @@ def validate_packet_output(
     news_terms: list[str] | None = None,
     forbid_asks: bool = False,
     require_linkedin: bool = True,
+    video_format: str = "regular",
 ) -> dict[str, Any]:
     """Return a cleaned packet dict or raise PacketValidationError with all problems.
 
@@ -269,6 +372,14 @@ def validate_packet_output(
         phrases = []
     elif len(phrases) < 6:
         errors.append("script_phrases must be a full script (at least 6 phrases)")
+    elif video_format in _FORMAT_BOUNDS:
+        timing = _timing(video_format, phrases)
+        if not timing["in_range"]:
+            low, high = _FORMAT_BOUNDS[video_format]
+            errors.append(
+                f"{video_format.capitalize()} script needs {low}-{high} spoken words. "
+                f"Got {timing['words'] or 0}. {timing['guidance']}"
+            )
 
     required = ("facebook_post", "linkedin_post", "interviewer_prompt")
     if not require_linkedin:
@@ -626,6 +737,8 @@ def build_packet_prompt(
         if not item["moment_id"]:
             item["moment_id"] = fallback
     parts = ["STRATEGY:\n" + (strategy_text or "(none)")]
+    if format_task := _format_prompt(_video_format(cand)):
+        parts.append(format_task)
     if verified_solution := solution_names.solution_label_for_candidate(cand):
         center = (cand.gates or {}).get("_solution_central") is True
         parts.append(
@@ -849,7 +962,9 @@ async def build_packet(
             if lane_ws:
                 clean = lane_packets.validate(data, lane, news_terms=news_terms)
             else:
-                clean = validate_packet_output(data, news_terms=news_terms, forbid_asks=True)
+                clean = validate_packet_output(
+                    data, news_terms=news_terms, forbid_asks=True, video_format=_video_format(cand)
+                )
         except PacketValidationError as exc:
             # Persist nothing; the job is reported as failed so it can be re-run.
             return PacketOutcome(
@@ -890,6 +1005,7 @@ async def build_packet(
                         {**data, "script_phrases": rewritten},
                         news_terms=news_terms,
                         forbid_asks=True,
+                        video_format=_video_format(cand),
                     )
                     clean = revised
                     slip_report["applied"] = [
@@ -1182,6 +1298,8 @@ def build_voice_pass_prompt(
         for o in (packet.hook_options or [])
     ]
     parts = ["HIS VOICE (the rules):\n" + (voice_spec or "(none)")]
+    if format_task := _format_prompt(_video_format(cand)):
+        parts.append("Keep any replacement opening within this script budget. " + format_task)
     if voice_block:
         parts.append(voice_block)
     parts.append("THE IDEA:\n" + json.dumps({"title": cand.title, "lesson": cand.lesson}, indent=1))
@@ -1282,6 +1400,8 @@ def build_more_hooks_prompt(
         for c in (cand.citations_private or [])
     ]
     sections = []
+    if format_task := _format_prompt(_video_format(cand)):
+        sections.append("Keep each new opening within this script budget. " + format_task)
     if visual_hook is not None:
         # T-25711: a visual hook from the hook library is picked for this video, so
         # the opening is written for it: the edit needs something from the first line.
@@ -1296,6 +1416,9 @@ def build_more_hooks_prompt(
                 indent=1,
             )
             + f'\nStart each rationale with "Fits {visual_hook.name}: " and say what in the line the edit uses.'
+            # T-28622: the words, never a gesture for him to work out.
+            + "\n" + _hook_catalog.SPOKEN_ONLY
+            + ("\n" + _hook_catalog.SPLIT_EXAMPLE if getattr(visual_hook, "id", "") == "split-screen" else "")
         )
     return "\n\n".join(
         [
@@ -1928,6 +2051,7 @@ async def _apply_voice_pass(
             },
             max_hooks=MAX_HOOK_OPTIONS,
             news_terms=await news_terms_for(session, ws, packet.candidate_id),
+            video_format=_video_format(cand),
         )
     except PacketValidationError as exc:
         return PacketOutcome(
@@ -2063,6 +2187,12 @@ async def choose_hook(
     options = hook_scripts.switch_options(
         options, original.selected_hook_id, original, hook_id, target
     )
+    # He chose this opening himself (T-27290): it is the one recommended to him
+    # on his next Record press for this video, not the first one written.
+    for option in options:
+        option.pop("chosen_by", None)
+        if str(option.get("id")) == str(hook_id):
+            option["chosen_by"] = "owner"
     phrases = list(target["script_phrases"])
     phrases[0] = str(selected.get("text") or "").strip()
     if selected.get("required_number"):
@@ -2082,6 +2212,7 @@ async def choose_hook(
             "beats": list(target["beats"]),
         },
         max_hooks=MAX_HOOK_OPTIONS,
+        video_format=await _saved_format(session, ws, original.candidate_id),
         # Switching to another opening must not smuggle a news headline back in.
         news_terms=await news_terms_for(session, ws, original.candidate_id),
         # A lane workspace's script (5-Oct) has no LinkedIn post.
@@ -2139,6 +2270,149 @@ async def choose_hook(
     return clone
 
 
+OWN_HOOK_MAX_CHARS = 280
+OWN_HOOK_QUESTION = "Whatever this line makes the viewer ask; the script answers it."
+OWN_HOOK_RATIONALE = (
+    "Ziv wrote this opening himself. Say it word for word and write the script to follow from it."
+)
+
+
+async def add_own_hook(
+    session: AsyncSession,
+    workspace_id: uuid.UUID | str,
+    packet_id: uuid.UUID | str,
+    text: str,
+) -> tuple[RecordingPacket, str]:
+    """Add an opening he wrote himself, as a new version; returns it and its id (T-27344).
+
+    His words on the 3-Dec call: show the recommended opening, let him change it
+    or define it. The suggested ones could only be picked; now his own line joins
+    the list (marked written_by "owner") and is chosen like any other, so its whole
+    script is written to follow from it before the opening changes. A line already
+    on the list is that opening, not a second copy. Same freezes as a pick: only
+    the current version, and never while a take set is in progress.
+    """
+    ws = coerce_uuid(workspace_id)
+    line = " ".join(str(text or "").split())
+    if not line:
+        raise PacketValidationError("write the opening line first")
+    if len(line) > OWN_HOOK_MAX_CHARS:
+        raise PacketValidationError(
+            f"an opening is one or two sentences; this one is {len(line)} characters, "
+            f"keep it under {OWN_HOOK_MAX_CHARS}"
+        )
+    original = (
+        await session.execute(
+            select(RecordingPacket).where(
+                RecordingPacket.workspace_id == ws,
+                RecordingPacket.id == coerce_uuid(packet_id),
+            )
+        )
+    ).scalar_one_or_none()
+    if original is None:
+        raise PacketValidationError("packet not found")
+    in_progress = (
+        await session.execute(
+            select(RecordingSession.packet_version).where(
+                RecordingSession.workspace_id == ws,
+                RecordingSession.candidate_id == original.candidate_id,
+                RecordingSession.status.in_(RECORDING_IN_PROGRESS_STATUSES),
+            )
+        )
+    ).first()
+    if in_progress is not None:
+        raise PacketValidationError(
+            f"a take set is in progress on packet version {in_progress[0]}; "
+            "finish that session before changing the opening"
+        )
+    if original.status == "superseded":
+        raise PacketValidationError(
+            f"this is script version {original.version} and the script has a newer version; "
+            "nothing was changed. Write the opening on the current version"
+        )
+    options = [dict(o) for o in (original.hook_options or []) if isinstance(o, dict)]
+    if not options or not list(original.script_phrases or []):
+        raise PacketValidationError("this script has no openings to add to")
+    same = next(
+        (o for o in options if str(o.get("text") or "").strip().casefold() == line.casefold()),
+        None,
+    )
+    if same is not None:
+        return original, str(same.get("id"))
+    if len(options) >= MAX_HOOK_OPTIONS:
+        # Room for his line: the last suggested opening nobody is using goes.
+        spare = next(
+            (
+                o
+                for o in reversed(options)
+                if str(o.get("id")) != str(original.selected_hook_id)
+                and o.get("chosen_by") != "owner"
+                and o.get("written_by") != "owner"
+            ),
+            None,
+        )
+        if spare is None:
+            raise PacketValidationError(
+                f"this script already has {MAX_HOOK_OPTIONS} openings of your own; "
+                "pick one of them"
+            )
+        options.remove(spare)
+    base = next(
+        (o for o in options if str(o.get("id")) == str(original.selected_hook_id)), options[0]
+    )
+    ids = {str(o.get("id")) for o in (original.hook_options or []) if isinstance(o, dict)}
+    index = len(ids) + 1
+    while f"h{index}" in ids:
+        index += 1
+    hook_id = f"h{index}"
+    options.append(
+        {
+            "id": hook_id,
+            "text": line,
+            "question": OWN_HOOK_QUESTION,
+            "payoff_phrase_id": str(base.get("payoff_phrase_id") or ""),
+            "moment_ids": list(base.get("moment_ids") or []),
+            "rationale": OWN_HOOK_RATIONALE,
+            "written_by": "owner",
+        }
+    )
+    maximum = (
+        await session.execute(
+            select(func.max(RecordingPacket.version)).where(
+                RecordingPacket.workspace_id == ws,
+                RecordingPacket.candidate_id == original.candidate_id,
+            )
+        )
+    ).scalar_one() or 0
+    now = datetime.now(UTC).replace(tzinfo=None)
+    clone = RecordingPacket(
+        workspace_id=ws,
+        candidate_id=original.candidate_id,
+        version=int(maximum) + 1,
+        bullets=list(original.bullets or []),
+        script_phrases=list(original.script_phrases or []),
+        facebook_post=original.facebook_post,
+        linkedin_post=original.linkedin_post,
+        interviewer_prompt=original.interviewer_prompt,
+        hook_options=options,
+        selected_hook_id=original.selected_hook_id,
+        beats=list(original.beats or []),
+        citations_private=list(original.citations_private or []),
+        prompt_version=original.prompt_version,
+        news_block=original.news_block,
+        format=original.format,
+        job_id=original.job_id,
+        created_at=now,
+        updated_at=now,
+    )
+    # The words being recorded did not change; the verdict is still its own.
+    await take_own_verdict(session, ws, clone)
+    session.add(clone)
+    original.status = "superseded"
+    await session.flush()
+    return clone, hook_id
+
+
 # ---------------------------------------------------------------------------
 # Each opening's whole script (T-24293)
 # ---------------------------------------------------------------------------
@@ -2147,7 +2421,10 @@ async def choose_hook(
 async def _hook_script_system(session: AsyncSession, ws: uuid.UUID, cand: TopicCandidate) -> str:
     """The rules the script was written under, then the rewrite task."""
     if _lane_profile_for(ws) is None:
-        return SYSTEM_PROMPT + "\n\n" + hook_scripts.REWRITE_TASK
+        rules = SYSTEM_PROMPT
+        if format_task := _format_prompt(_video_format(cand)):
+            rules += "\n\nApply to each opening separately. " + format_task
+        return rules + "\n\n" + hook_scripts.REWRITE_TASK
     from tce.editorial import lane_packets
     from tce.editorial.persona import load_persona
 
@@ -2325,6 +2602,7 @@ async def _apply_hook_scripts(
     written: dict[str, dict[str, Any]] = {}
     dropped: list[str] = []
     sources = None
+    video_format = await _saved_format(session, ws, current.candidate_id)
     for entry in hook_scripts.parse_scripts(payload):
         hook_id = str(entry.get("hook_id") or "")
         option = by_id.get(hook_id)
@@ -2363,6 +2641,7 @@ async def _apply_hook_scripts(
                 max_hooks=MAX_HOOK_OPTIONS,
                 news_terms=news_terms,
                 require_linkedin=not lane_ws,
+                video_format=video_format,
             )
             if lane_ws:
                 from tce.editorial import lane_packets
