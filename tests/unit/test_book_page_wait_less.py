@@ -46,7 +46,8 @@ READY_16 = {"phase": "ready", "phase_words": "Ready to listen", "readable": True
 def _summary(view):
     keys = ("n", "title", "part", "group", "version", "status", "status_words", "phased", "readable", "phase",
             "phase_words", "layout_status", "write_requested_at")
-    return {**{k: view[k] for k in keys}, "paragraphs": len(view["paragraphs"]), "minutes": 1 if view["readable"] else 0,
+    return {**{k: view[k] for k in keys}, "writing": view.get("writing", False),
+            "paragraphs": len(view["paragraphs"]), "minutes": 1 if view["readable"] else 0,
             "big_idea": view["layout"]["big_idea"], "layout_items": [], "layout_text": ""}
 
 

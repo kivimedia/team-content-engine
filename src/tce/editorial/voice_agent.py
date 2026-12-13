@@ -617,7 +617,24 @@ async def topic_detail(
         evidence = list(research.evidence or [])
     else:
         evidence = await gather_evidence(db, ws, candidate)
-    detail["decision_pack"] = decision_pack.build(detail, evidence)
+    from tce.editorial import news_rules, solution_names
+
+    focus = ""
+    solution = None
+    if news_rules.owner_policy(ws):
+        if candidate.news_item_id:
+            from tce.editorial.news_workflow import saved_news_fields
+
+            detail.update((await saved_news_fields(db, ws, [candidate])).get(candidate.id, {}))
+        focus = (candidate.gates or {}).get("_primary_source_kind") or ""
+        if candidate.freshness_role == "news":
+            focus = "news_item"
+        solution = solution_names.solution_label_for_candidate(candidate)
+        if not focus and solution:
+            focus = solution["evidence"]["source_kind"]
+    detail["decision_pack"] = decision_pack.build(
+        detail, evidence, focus=focus, solution=solution["name"] if solution else ""
+    )
     return detail
 
 
@@ -1864,10 +1881,12 @@ async def undo_decision(
     now = row.decision if row is not None else None
     taken = await _has_take(db, ws, candidate.id)
     if later or now != entry.after:
-        his = [c for c in later if c.decided_by != "voice"]
+        his = [c for c in later if c.decided_by not in ("voice", "tce")]
         newest = later[-1] if later else None
         words = _decision_words(now, taken=taken)
-        if his:
+        if newest is not None and newest.decided_by == "tce":
+            message = f'TCE returned a revised pitch for "{title}" to Needs review. The revision is still there.'
+        elif his:
             message = (
                 f'"{title}" was changed after that by Ziv himself (it is now '
                 f"{words}), so taking the call's decision back would undo "
@@ -2160,7 +2179,7 @@ async def activity(db: AsyncSession, ws: uuid.UUID, *, hours: int = 24) -> dict[
             "discuss": f'Marked "{title}" to think about.',
             "later": f'Saved "{title}" for later.',
             "away": f'Put "{title}" away.',
-            "improve": f'Marked "{title}" as needing more AI work and started fresh research on it.',
+            "improve": f'Marked "{title}" for a pitch rewrite.',
             None: f'Put "{title}" back with the ideas waiting for a decision.',
         }.get(d.after, f'Decided "{title}": {d.after}.')
         if d.after is None and d.candidate_id in taken:
@@ -2317,6 +2336,9 @@ async def gather_evidence(
     db: AsyncSession, ws: uuid.UUID, candidate: TopicCandidate, *, limit: int = 12
 ) -> list[dict[str, Any]]:
     """His own calls and commits behind the idea, most specific first."""
+    from tce.editorial.decision_pack import news_excerpt
+
+    pitch = f"{candidate.title or ''} {candidate.lesson or ''}"
     raw_ids = list(candidate.moment_ids or []) + [
         c.get("moment_id") for c in (candidate.citations_private or []) if isinstance(c, dict)
     ]
@@ -2342,24 +2364,43 @@ async def gather_evidence(
                     "source_kind": source.source_kind,
                     "title": source.title,
                     "occurred_at": source.occurred_at.isoformat() if source.occurred_at else None,
-                    "excerpt": _clip(moment.excerpt_private, 300),
+                    "excerpt": (
+                        news_excerpt(moment.excerpt_private, pitch, candidate.public_angle)
+                        if source.source_kind == "news_item"
+                        else _clip(moment.excerpt_private, 300)
+                    ),
                     "lesson": _clip(moment.lesson_summary, 200),
                 }
             )
-    if not found:
-        # The moments may have been pruned; the citations still say where it came from.
-        for c in candidate.citations_private or []:
-            if isinstance(c, dict):
-                found.append(
-                    {
-                        "moment_id": c.get("moment_id"),
-                        "source_kind": c.get("source_kind"),
-                        "title": c.get("title"),
-                        "occurred_at": None,
-                        "excerpt": _clip(c.get("span"), 300),
-                        "lesson": "",
-                    }
-                )
+    # A news moment can be pruned while a supporting call still exists. Its
+    # saved citation holds the headline, date and public announcement excerpt.
+    has_live_moments = bool(found)
+    found_ids = {entry["moment_id"] for entry in found}
+    for c in candidate.citations_private or []:
+        if not isinstance(c, dict) or str(c.get("moment_id")) in found_ids:
+            continue
+        excerpt = c.get("span")
+        if not excerpt and c.get("source_kind") == "news_item" and not c.get("sensitivity_flags"):
+            excerpt = c.get("excerpt_private")
+        # If we have a live moment, a bare citation label is not a second
+        # piece of evidence. Keep such labels as the legacy last resort when
+        # there are no live moments. A pruned, quoted announcement still adds
+        # its own evidence alongside a live call.
+        if has_live_moments and not str(excerpt or "").strip():
+            continue
+        if c.get("moment_id"):
+            found_ids.add(str(c["moment_id"]))
+        found.append({
+            "moment_id": c.get("moment_id"),
+            "source_kind": c.get("source_kind"),
+            "title": c.get("source_title") or c.get("title"),
+            "occurred_at": c.get("occurred_at"),
+            "excerpt": (
+                news_excerpt(excerpt, pitch, candidate.public_angle) if c.get("source_kind") == "news_item"
+                else _clip(excerpt, 300)
+            ),
+            "lesson": "",
+        })
     return found[:limit]
 
 
@@ -2464,6 +2505,10 @@ async def run_research(sm: Any, ws: uuid.UUID, research_id: uuid.UUID) -> None:
                     await db.commit()
         except Exception:
             logger.exception("voice.research_not_closed", research_id=str(research_id))
+
+    from tce.editorial import pitch_work
+
+    await pitch_work.research_finished(sm, ws, research_id)
 
 
 async def _run_research(sm: Any, ws: uuid.UUID, research_id: uuid.UUID) -> None:

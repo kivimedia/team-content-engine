@@ -71,6 +71,9 @@ async def test_needs_ai_work_files_the_idea_and_starts_research(
     assert await _titles(client, owner_ws, "best") == []
     assert await _titles(client, owner_ws, "discuss") == []
 
+    screen = (await client.get("/api/v1/editorial/topics?filter=best", headers=headers(owner_ws))).json()
+    assert screen["research_counts"] == {"running": 1, "ready": 0, "attention": 0}
+
     # Saying it again while that pass runs starts nothing new.
     again = await client.post(
         f"/api/v1/editorial/topics/{cid}/decide",
@@ -79,6 +82,26 @@ async def test_needs_ai_work_files_the_idea_and_starts_research(
     )
     assert again.status_code == 200
     assert again.json()["research_id"] is None
+    assert len(no_research_run) == 1
+
+    async with editorial_sessionmaker() as s:
+        job = await s.get(IdeaResearch, no_research_run[0])
+        job.state, job.web_status, job.finished_at = "done", "searched", job.created_at
+        job.detail = "private diagnostic"
+        job.evidence = [{"title": "A past build", "excerpt": "A demo", "internal": "private diagnostic"}]
+        job.web = [{"title": "A useful article", "url": "https://example.org/first"},
+                   {"title": "Unsafe", "url": "javascript:alert(1)"}]
+        await s.commit()
+    # Research alone is not a result. The recovery pass enqueues the missing writer.
+    from tce.editorial import pitch_work
+
+    await pitch_work.recover(editorial_sessionmaker, owner_ws)
+    for key in ("improve", "all", "best"):
+        screen = (await client.get(f"/api/v1/editorial/topics?filter={key}", headers=headers(owner_ws))).json()
+        assert screen["research_counts"] == {"running": 1, "ready": 0, "attention": 0}
+        if key == "improve":
+            assert screen["topics"][0]["research"] == {"status": "writing"}
+            assert "private diagnostic" not in str(screen)
     assert len(no_research_run) == 1
 
 
@@ -107,7 +130,11 @@ async def test_the_owner_tabs_are_the_four_choices_and_later_is_not_offered(
 ):
     body = (await client.get("/api/v1/editorial/topics?filter=best", headers=headers(owner_ws))).json()
     labels = {f["key"]: f["label"] for f in body["filters"]}
-    assert labels["improve"] == "Needs AI work"
+    assert labels["improve"] == "AI work"
+    assert labels["best"] == "Needs review"
+    assert "evergreen" not in labels
+    old = await client.get("/api/v1/editorial/topics?filter=evergreen", headers=headers(owner_ws))
+    assert old.json()["filter"] == "best"
     assert labels["discuss"] == "Needs my thinking"
     assert labels["away"] == "Bad"
     assert "later" not in labels
@@ -121,6 +148,7 @@ async def test_a_client_workspace_keeps_its_old_tabs(client, editorial_sessionma
     body = (await client.get("/api/v1/editorial/topics?filter=best", headers=headers(ws))).json()
     keys = [f["key"] for f in body["filters"]]
     assert "later" in keys and "improve" not in keys and "discuss" not in keys
+    assert "research_counts" not in body
 
 
 def test_the_page_offers_the_owner_four_buttons_and_hebrew_has_each():

@@ -311,8 +311,38 @@ def library_json(upload: RecordingUpload, title: str) -> dict[str, Any]:
     }
 
 
+def _assignment_names(ws: uuid.UUID, upload: RecordingUpload) -> dict[str, str | None]:
+    """Show names only. A resumed take must not launch a new opening or coaching step."""
+    from tce.hooks import catalog, edit_open, format_library, formats
+
+    # An explicit no-hook choice must survive later changes to the topic.
+    try:
+        saved = edit_open.frozen(upload)
+    except (OSError, ValueError):
+        saved = {}
+    cache = (getattr(upload, "edit_plan", None) or {}).get("creatorz") or {}
+    if isinstance(saved, dict):
+        hook = catalog.BY_ID.get(saved.get("hook_id"))
+    elif cache.get("studio_receipt"):
+        hook = catalog.BY_ID.get(cache["studio_receipt"].get("id"))
+    else:
+        # Older takes without snapshots follow the same assignments as the editor.
+        hook = edit_open.hook_on(ws, upload.candidate_id)
+    if cache.get("format_receipt"):
+        trend = formats.BY_ID.get(cache["format_receipt"].get("id"))
+    else:
+        match = format_library.format_on(ws, upload.candidate_id, upload.packet_id)
+        trend = match[0] if match else None
+    return {
+        "assigned_visual_hook_name": hook.name if hook else None,
+        "assigned_trend_name": trend.name if trend else None,
+    }
+
+
 async def waiting_list(db: AsyncSession, ws: uuid.UUID) -> list[dict[str, Any]]:
     """The studio's "To continue recording" tab: oldest sent first."""
+    from tce.editorial.recording_length import recording_length
+
     uploads = [
         u
         for u in (
@@ -334,6 +364,10 @@ async def waiting_list(db: AsyncSession, ws: uuid.UUID) -> list[dict[str, Any]]:
         cont = upload.continuation or {}
         session_id = cont.get("session_id")
         session = await db.get(RecordingSession, uuid.UUID(str(session_id))) if session_id else None
+        # 2-Dec (T-27126): the rest is already recorded and saved as its own video (a
+        # take built alone before that marked the first part done). Not offered again.
+        if session is not None and session.status == "uploaded" and session.canonical_upload_id:
+            continue
         active = session if session is not None and session.status not in ("uploaded", "failed") else None
         items.append(
             {
@@ -345,6 +379,8 @@ async def waiting_list(db: AsyncSession, ws: uuid.UUID) -> list[dict[str, Any]]:
                 "big_idea": candidate.lesson,
                 "bullets": packet.bullets or [],
                 "script_phrases": packet.script_phrases or [],
+                "video_length": recording_length(candidate, packet),
+                **_assignment_names(ws, upload),
                 # The opening was already chosen and said: the rest has no hook step.
                 "hook_options": [],
                 "selected_hook_id": packet.selected_hook_id,
@@ -356,12 +392,35 @@ async def waiting_list(db: AsyncSession, ws: uuid.UUID) -> list[dict[str, Any]]:
                 "continuity_note": cont.get("continuity_note") or "",
                 "full_retake": bool(cont.get("full_retake")),
                 "sent_at": cont.get("sent_at"),
-                "recorded_s": upload.duration_s,
+                "recorded_s": _recorded_length(upload.duration_s),
+                # 2-Dec (T-27128): Today says when the first part was filmed.
+                "first_recorded_at": _iso_utc(upload.created_at),
                 "active_session_id": str(active.id) if active else None,
                 "active_session_status": active.status if active else None,
             }
         )
     return items
+
+
+# A first part is a few minutes of one video. A browser recording can stamp its
+# sound track with hours (2-Dec: 14,234 s on a part whose picture runs 29 s), and
+# Today then said "the first 237:15". Past half an hour the length is not shown.
+_MAX_FIRST_PART_S = 30 * 60
+
+
+def _recorded_length(seconds):
+    if not seconds or seconds <= 0 or seconds > _MAX_FIRST_PART_S:
+        return None
+    return seconds
+
+
+def _iso_utc(value: datetime | None) -> str | None:
+    """A stored time as ISO with its zone, so the phone shows the right day."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value.isoformat()
 
 
 def jennifer_context(upload: RecordingUpload) -> str:
