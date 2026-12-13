@@ -421,7 +421,10 @@ def test_a_decision_leaves_at_once_quick_presses_go_in_order_and_undo_takes_it_b
     assert "Idea 6" not in page.evaluate(TITLES)
     page.wait_for_timeout(200)
     assert len(held.routes) == 1
-    page.screenshot(path=str(shots / "b8-topics-after-press-phone.png"), full_page=False)
+    # Chromium hides text carets by editing every input during a screenshot.
+    # That leaves style="" on the new idea inputs and changes the exact DOM
+    # comparison below. Capture both shots without modifying any controls.
+    page.screenshot(path=str(shots / "b8-topics-after-press-phone.png"), full_page=False, caret="initial")
 
     # The element he is on stays the same node through the re-read, and the page stays put.
     page.evaluate("() => { const b = [...document.querySelectorAll('#view article.card h3')]"
@@ -443,7 +446,7 @@ def test_a_decision_leaves_at_once_quick_presses_go_in_order_and_undo_takes_it_b
 
     toast = page.locator(".toast")
     assert "Undo" in toast.text_content()
-    page.screenshot(path=str(shots / "b8-undo-line-phone.png"), full_page=False)
+    page.screenshot(path=str(shots / "b8-undo-line-phone.png"), full_page=False, caret="initial")
     away = page.request.get(f"{server['base']}/api/v1/editorial/topics?filter=away").json()
     assert [t["title"] for t in away["topics"]] == ["Idea 6"]
 
@@ -708,6 +711,8 @@ def test_a_paid_step_and_posting_only_say_they_are_starting(server, browser, tmp
     assert card.get_by_role("button", name="Creatorz").get_attribute("aria-pressed") == "true"
 
     # New places: starting, never drawing, until TCE answers; its refusal in its words.
+    # The style refusal's toast goes first, or the wait below finds it on a slow runner (T-28185).
+    page.evaluate("() => document.querySelectorAll('.toast').forEach(t => t.remove())")
     backdrops = Hold(page, "**/api/v1/production/uploads/*/backdrop", "POST")
     card.get_by_role("button", name="New places").click()
     backdrops.wait(page)
@@ -903,7 +908,7 @@ def test_a_toast_takes_the_width_its_sentence_needs_and_stays_on_screen(server, 
         _card(page, "Idea 1").get_by_role("button", name="Needs AI work").click()
         page.locator(".toast .toast-undo").wait_for()
         t = _check_toast(page)
-        assert t["text"].startswith("Needs AI work: fresh research on it has started.")
+        assert t["text"].startswith("TCE will rewrite this pitch and return it to Needs review.")
         page.screenshot(path=str(shots / f"toast-undo-en-{width}.png"), full_page=False)
         page.context.close()
 

@@ -95,6 +95,23 @@
     "Walking studio": "אולפן הליכה",
     "Loading your scripts": "טוען את התסריטים שלך",
     "This recording sitting": "ההקלטה של עכשיו",
+    "Short": "קצר",
+    "Medium": "בינוני",
+    "Regular": "רגיל",
+    "10–20 sec": "10–20 שניות",
+    "30–60 sec": "30–60 שניות",
+    "2–3 min": "2–3 דקות",
+    "Script estimate": "זמן קריאה משוער",
+    "Suggested": "מוצע",
+    "Hook idea": "רעיון לפתיח",
+    "Spoken hook": "פתיח מדובר",
+    "Opening line": "משפט פתיחה",
+    "No hook yet": "עדיין אין פתיח",
+    "Super short": "קצר במיוחד",
+    "1m video": "סרטון של דקה",
+    "Regular length": "אורך רגיל",
+    "Trend": "טרנד",
+    "No hook assigned": "לא נבחר פתיח ויזואלי",
     "Ready to record": "מוכן להקלטה",
     // 1-Dec (QC call): the number from the script, his to change, and the hook swap menu.
     "Your number": "המספר שלך",
@@ -106,6 +123,17 @@
     "Swap it for another hook": "להחליף לפתיח אחר",
     "Are you sure you want the number hook on this one? Maybe one of these":
       "בטוח שמתאים כאן פתיח של מספר? אולי אחד מאלה",
+    // T-28433: the visual hook TCE recommends when a video has none.
+    "Recommended visual hook": "פתיח ויזואלי מומלץ",
+    "Or one of these": "או אחד מאלה",
+    "No visual hook on this video": "בלי פתיח ויזואלי בסרטון הזה",
+    "Decide later": "להחליט אחר כך",
+    "See the recommended hook": "לראות את הפתיח המומלץ",
+    "Offer me one": "להציע לי אחד",
+    "Visual hook": "פתיח ויזואלי",
+    "Visual hook, recommended": "פתיח ויזואלי, מומלץ",
+    "See it and others": "לראות אותו ועוד",
+    "No visual hook": "בלי פתיח ויזואלי",
     "Use this hook": "להשתמש בפתיח הזה",
     "Switching": "מחליף",
     "It fits any opening.": "מתאים לכל פתיחה.",
@@ -235,6 +263,17 @@
       "קליפ אחד לא הגיע ולא נשמר. שאר הטייק נשלח לעריכה.",
     "Nothing was recorded, so there was nothing to send for editing.": "לא הוקלט כלום, אז לא היה מה לשלוח לעריכה.",
     "Your take is saved and on its way to editing.": "הטייק נשמר ובדרך לעריכה.",
+    // 10-Dec-2026 (T-28457): the take's progress, and whether TCE has to stay open
+    "Sending your take from this phone.": "שולחים את הטייק מהטלפון.",
+    "Keep TCE open on this phone until it says saved.": "השאירו את TCE פתוח בטלפון עד שכתוב שהטייק נשמר.",
+    "You can leave TCE: this phone keeps sending when it can. It is fastest with TCE open.":
+      "אפשר לצאת מ-TCE: הטלפון ממשיך לשלוח כשהוא יכול. הכי מהיר כש-TCE פתוח.",
+    "Your video is on the server.": "הסרטון שלך נמצא בשרת.",
+    "Recorded. Its video is still on its way from your phone.": "הוקלט. הסרטון עדיין בדרך מהטלפון שלך.",
+    "Recorded": "הוקלט",
+    "Its video is still on its way from your phone. Opening TCE on that phone sends it.":
+      "הסרטון עדיין בדרך מהטלפון שלך. פתיחת TCE בטלפון הזה שולחת אותו.",
+    "No answer from the server": "אין תשובה מהשרת",
     "Open the Library": "לפתוח את הספרייה",
     "Being put together for editing": "מחברים לעריכה",
     "Handing the clips to TCE.": "מעבירים את הקליפים ל-TCE.",
@@ -426,11 +465,40 @@
     "Open it": "לפתוח",
     "Record first": "קודם להקליט",
     "Start a new take set": "הקלטה חדשה",
+    "Where it came from": "מקור הרעיון",
+    "Where ideas came from": "מקורות הרעיונות",
+    "Other views": "תצוגות נוספות",
+    "Other topic views": "תצוגות נוספות של הנושאים",
+    "All ideas": "כל הרעיונות",
+    "From my calls": "מהשיחות שלי",
+    "From my builds": "מהפיתוחים שלי",
+    "From the news": "מהחדשות",
+    "Copywriting ideas": "רעיונות לכתיבה שיווקית",
+    "Needs review": "מחכה לבדיקה",
+    "AI work": "עבודת AI",
+    "TCE rewrites the pitch and any existing script, then returns the idea to Needs review.":
+      "TCE משכתב את ההצעה ואת התסריט, אם יש כזה, ומחזיר את הרעיון ל״מחכה לבדיקה״.",
+    "Rewriting the script": "משכתב את התסריט",
+    "Script rewrite stopped": "שכתוב התסריט נעצר",
+    "Retry script rewrite": "לנסות לשכתב שוב את התסריט",
+    "Script updated": "התסריט עודכן",
+    "TCE will return the updated pitch and script to Needs review.":
+      "TCE יחזיר את ההצעה ואת התסריט המעודכנים ל״מחכה לבדיקה״.",
+    "Improved by AI": "שופר בעזרת AI",
+    "Previous pitch": "ההצעה הקודמת",
+    "Checking sources": "בודק מקורות",
+    "Rewriting the pitch": "משכתב את ההצעה",
+    "Rewrite stopped": "השכתוב נעצר",
+    "No rewrite saved": "לא נשמר שכתוב",
+    "Retry rewrite": "לנסות לשכתב שוב",
+    "TCE will rewrite this pitch and return it to Needs review.":
+      "TCE ישכתב את ההצעה ויחזיר אותה ל״מחכה לבדיקה״.",
     "Best matches": "הכי מתאימים",
     "Calls": "שיחות",
     "Code": "קוד",
     "AI news": "חדשות AI",
     "Evergreen": "תמיד רלוונטי",
+    "About software": "על תוכנה",
     "Later": "אחר כך",
     "Put away": "בצד",
     "Change how many a week": "לשנות כמה בשבוע",
@@ -467,6 +535,28 @@
     "Your post rules": "הכללים לפוסטים שלך",
     "Save the rules": "לשמור את הכללים",
     "Notifications": "התראות",
+    "Change the visual": "שינוי הפתיחה החזותית",
+    "Your opening": "הפתיחה שלך",
+    "The whole script follows the opening you choose.": "כל התסריט מותאם לפתיחה שתבחרו.",
+    "Open my script": "לפתיחת התסריט שלי",
+    "Play preview": "הצגת דוגמה",
+    "Pause preview": "השהיית הדוגמה",
+    "Replay preview": "צפייה חוזרת",
+    "Why this opening": "למה הפתיחה הזאת",
+    "Example of the first 3 seconds": "דוגמה לשלוש השניות הראשונות",
+    "Practice example": "דוגמה לתרגול",
+    "This example is unavailable. You can still read your script.": "הדוגמה לא זמינה. עדיין אפשר לקרוא את התסריט.",
+    "Read with this visual": "קריאה עם הפתיחה החזותית",
+    "Other openings or write my own": "פתיחות אחרות או כתיבת פתיחה משלי",
+    "The opening changed elsewhere. Refresh to see the current one.": "הפתיחה השתנתה במקום אחר. רעננו כדי לראות את הפתיחה העדכנית.",
+    "This script or visual changed. Reload before recording.": "התסריט או הפתיחה החזותית השתנו. רעננו לפני ההקלטה.",
+    "Preparing the visual for these words\u2026": "מכינים את הפתיחה החזותית למילים האלה…",
+    "Move to another video": "העברה לסרטון אחר",
+    "Choose a video": "בחירת סרטון",
+    "Remove from this video": "הסרה מהסרטון הזה",
+    "TCE can prepare this visual from the script or approved material.": "אפשר להכין את הפתיחה החזותית הזאת מהתסריט או מחומר שכבר אושר.",
+    "Read the opening as written. TCE will prepare the visual.": "קראו את הפתיחה כפי שנכתבה. המערכת תכין את הפתיחה החזותית.",
+    "Using the words in your approved script.": "משתמשים במילים שבתסריט שאושר.",
     "Keep this opening": "להשאיר את הפתיחה הזאת",
     "Decide what is worth your time. Nothing here asks the engine for anything.": "מחליטים מה שווה את הזמן שלך. שום דבר כאן לא מפעיל את המנוע.",
     "Nothing here": "אין כאן כלום",
@@ -532,8 +622,6 @@
     "Bad: ditch it": "לא טוב: לוותר",
     "Bad": "לא טוב",
     "Good: in this week's list.": "טוב: ברשימה של השבוע.",
-    "Needs AI work: fresh research on it has started. It is under Needs AI work.":
-      "צריך עוד עבודת AI: התחיל עליו מחקר חדש. הוא תחת צריך עוד עבודת AI.",
     "Needs your thinking. It is under Needs my thinking.": "מחכה שתחשוב עליו. הוא תחת צריך שאחשוב עליו.",
     "Saved for later before the four choices. It waits under Needs my thinking.":
       "נשמר לאחר כך לפני ארבע הבחירות. הוא מחכה תחת צריך שאחשוב עליו.",
@@ -674,6 +762,7 @@
     "The cut would change what you said. It needs your eyes.": "החיתוך היה משנה את מה שאמרת. צריך שתסתכל.",
     "Edited and ready.": "ערוך ומוכן.",
     "Something went wrong. The original recording is safe.": "משהו השתבש. ההקלטה המקורית שמורה.",
+    "Something went wrong, and the original recording is not where TCE keeps it. Nothing more is done to it until it is found.": "משהו השתבש, וההקלטה המקורית לא נמצאת במקום ש-TCE שומר אותה. לא נעשה בה דבר נוסף עד שהיא תימצא.",
     "Archived without an edit. Nothing is done to it until you tap Edit this now.":
       "בארכיון בלי עריכה. שום דבר לא ייעשה איתו עד שתלחץ 'לערוך עכשיו'.",
     "Edit this now": "לערוך עכשיו",
@@ -868,7 +957,14 @@
     "The editor finished without a written reply.": "העורך סיים בלי תשובה כתובה.",
     "The editor's answer has not come back here yet. It will be in the editor's chat in KM BOT.":
       "התשובה של העורך עוד לא הגיעה לכאן. היא תופיע בצ'אט של העורך ב-KM BOT.",
-    "The editor could not answer that.": "העורך לא הצליח לענות על זה."
+    "The editor could not answer that.": "העורך לא הצליח לענות על זה.",
+
+    // 8-Dec-2026 (T-14573): left in English on his rules page and the opening step
+    // (test_matan_every_screen_hebrew listed them; Malki's screens showed them too).
+    "Rules from your notes": "כללים מההערות שלך",
+    "Or write your own opening": "או לכתוב פתיחה משלך",
+    "Use my opening": "להשתמש בפתיחה שלי",
+    "The first line you will say on camera": "המשפט הראשון שאומרים מול המצלמה"
   };
 
   // The weekday letters an Israeli reads in a date ("ביום ה' 8.10"), Sunday first.
@@ -928,7 +1024,9 @@
 
   // Topic filter names as the page writes them inside a count ("3 ideas best matches").
   var FILTER_NAMES = {
+    "needs review": "מחכה לבדיקה", "ai work": "עבודת AI",
     "best matches": "הכי מתאימים", "calls": "שיחות", "code": "קוד", "ai news": "חדשות AI",
+    "about software": "על תוכנה",
     "evergreen": "תמיד רלוונטי", "later": "אחר כך", "put away": "בצד",
     "needs ai work": "צריך עוד עבודת AI", "needs my thinking": "צריך שאחשוב עליו", "bad": "לא טוב"
   };
@@ -994,6 +1092,10 @@
     [/^Worth saying until (.+)$/, "רלוונטי עד $1"],
     [/^From your note: ([\s\S]*)$/, "מההערה שלך: $1"],
     [/^From the video: ([\s\S]*)$/, "מהסרטון: $1"],
+    // Topic counts must precede the general source description below.
+    [/^(All ideas|Needs review|From my calls|From my builds|From the news|AI work|Needs my thinking|Bad|Copywriting ideas|About software) · (\d+)$/, function (_, label, n) {
+      return EXACT[label] + " · " + n;
+    }],
     [/^From (.+), (.+) and (\d+) more$/, "מתוך $1, $2 ועוד $3"],
     // 23-Oct: one or two sources (every clip and story card once his lane ideas
     // reached Topics showed "From David Blaine - ..." in English).
@@ -1089,8 +1191,11 @@
     [/^Week of (\S+)$/, "השבוע של $1"],
     [/^(\d+) recordings?$/, "$1 הקלטות"],
     [/^(\d+) videos? a week$/, "$1 סרטונים בשבוע"],
-    [/^(\d+) ideas? (best matches|calls|code|ai news|evergreen|later|put away)$/i, function (_, n, f) {
-      return n + " רעיונות · " + FILTER_NAMES[f.toLowerCase()];
+    [/^(\d+) improved$/, function (_, n) { return n + (n === "1" ? " שופר" : " שופרו"); }],
+    [/^(\d+) in progress$/, "$1 בתהליך"],
+    [/^(\d+) needs? attention$/, function (_, n) { return n + (n === "1" ? " דורש טיפול" : " דורשים טיפול"); }],
+    [/^(\d+) ideas? (best matches|needs review|ai work|calls|code|ai news|evergreen|about software|later|put away)$/i, function (_, n, f) {
+      return n + (n === "1" ? " רעיון · " : " רעיונות · ") + FILTER_NAMES[f.toLowerCase()];
     }],
     [/^(\d+) of (\d+) videos? planned\.(?: (\d+) other\.)?$/, function (_, a, b, o) {
       return a + " מתוך " + b + " סרטונים מתוכננים." + (o ? " " + o + " אחר." : "");
@@ -1126,7 +1231,16 @@
     [/^"([^"]*)" is being put together into its video now\. You can leave this page\.$/,
       "מחברים עכשיו את \"$1\" לסרטון. אפשר לצאת מהעמוד."],
     // 23-Nov-2026 (wait-less F11): a typed Book comment KM BOT did not take (book.js)
-    [/^Comment not sent: ([\s\S]*)\. Your draft is saved\.$/, "ההערה לא נשלחה: $1. הטיוטה שלך שמורה."]
+    [/^Comment not sent: ([\s\S]*)\. Your draft is saved\.$/, "ההערה לא נשלחה: $1. הטיוטה שלך שמורה."],
+    // 10-Dec-2026 (T-28457): a take leaving the phone, counted (recording-resume.js)
+    [/^Sending your take from this phone: (\d+) of (\d+) pieces sent\.$/,
+      "שולחים את הטייק מהטלפון: $1 מתוך $2 חלקים נשלחו."],
+    [/^Sending your take from this phone: (\d+) of (\d+) pieces sent, under a minute left\.$/,
+      "שולחים את הטייק מהטלפון: $1 מתוך $2 חלקים נשלחו, נשארה פחות מדקה."],
+    [/^Sending your take from this phone: (\d+) of (\d+) pieces sent, about 1 minute left\.$/,
+      "שולחים את הטייק מהטלפון: $1 מתוך $2 חלקים נשלחו, נשארה בערך דקה."],
+    [/^Sending your take from this phone: (\d+) of (\d+) pieces sent, about (\d+) minutes left\.$/,
+      "שולחים את הטייק מהטלפון: $1 מתוך $2 חלקים נשלחו, נשארו בערך $3 דקות."]
   ];
 
   function translate(text) {

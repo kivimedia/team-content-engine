@@ -617,7 +617,35 @@ async def topic_detail(
         evidence = list(research.evidence or [])
     else:
         evidence = await gather_evidence(db, ws, candidate)
-    detail["decision_pack"] = decision_pack.build(detail, evidence)
+    from tce.editorial import news_rules, solution_names
+
+    focus = ""
+    solution = None
+    if news_rules.owner_policy(ws):
+        from tce.editorial import status
+        from tce.editorial.lineup import week_start_for
+        from tce.editorial.topic_video_details import add_video_details
+
+        request = (await status.packet_requests(db, ws, [candidate.id])).get(candidate.id)
+        detail["script_request"] = status.rewrite_request(request) if packet else request
+        detail["on_the_way"] = candidate.id in await inbox_service.taken_candidate_ids(db, ws, [candidate.id])
+        add_video_details(
+            ws, week_start_for(None).date().isoformat(), [detail],
+            {candidate.id: candidate}, {candidate.id: packet},
+        )
+        if candidate.news_item_id:
+            from tce.editorial.news_workflow import saved_news_fields
+
+            detail.update((await saved_news_fields(db, ws, [candidate])).get(candidate.id, {}))
+        focus = (candidate.gates or {}).get("_primary_source_kind") or ""
+        if candidate.freshness_role == "news":
+            focus = "news_item"
+        solution = solution_names.solution_label_for_candidate(candidate)
+        if not focus and solution:
+            focus = solution["evidence"]["source_kind"]
+    detail["decision_pack"] = decision_pack.build(
+        detail, evidence, focus=focus, solution=solution["name"] if solution else ""
+    )
     return detail
 
 
@@ -1166,6 +1194,16 @@ async def undo_change_set(
     if target_type == "lineup":
         await _check_week_is_back(db, ws, target_id, inverse[0].after)
     said = f'Undone: "{original.summary}".'
+    if target_type == "packet" and any(o.op == "restore_version" for o in inverse):
+        from tce.editorial import video_formats
+
+        topic = await inbox_service.get_candidate(db, ws, packet.candidate_id)
+        if (topic.gates or {}).get("_length_versions"):
+            prior = next((o.before for o in ops if o.op == "restore_version"), None)
+            if prior and "video_format" in prior:
+                restored = await current_packet(db, ws, packet.candidate_id)
+                video_formats.assign(topic, prior["video_format"])
+                video_formats.remember_version(topic, restored, prior["video_format"])
     if _is_rewrite(original):
         title = (await inbox_service.get_candidate(db, ws, packet.candidate_id)).title
         said = (
@@ -1242,7 +1280,10 @@ async def _record_script_before(
     """
     for op in await change_service.load_operations(db, ws, change_set_id):
         if op.op == "restore_version":
-            op.before = {"value": _script_values(packet)}
+            from tce.editorial import video_formats
+
+            topic = await inbox_service.get_candidate(db, ws, packet.candidate_id)
+            op.before = {"value": _script_values(packet), "video_format": video_formats.assignment(topic)}
     await db.flush()
 
 
@@ -1326,6 +1367,13 @@ async def restore_script_version(
         )
         await _record_script_before(db, ws, change_set.id, current)
         result = await change_service.apply(db, ws, change_set.id, decided_by=actor)
+        if (candidate.gates or {}).get("_length_versions"):
+            from tce.editorial import video_formats
+
+            restored = await current_packet(db, ws, candidate.id)
+            length = video_formats.version_length(candidate, wanted)
+            video_formats.assign(candidate, length)
+            video_formats.remember_version(candidate, restored, length)
     except change_service.ChangeError as error:
         raise VoiceError(error.code, error.message, status=error.status) from error
     return {
@@ -1379,6 +1427,9 @@ async def record_rewrite(
     """
     actor = check_actor(by)
     now = _now()
+    from tce.editorial import video_formats
+
+    previous_length = {"video_format": video_formats.version_length(candidate, replaced)}
     change_set = EditorialChangeSet(
         id=rewrite_id,
         workspace_id=ws,
@@ -1407,7 +1458,7 @@ async def record_rewrite(
             seq=1,
             op="restore_version",
             field=None,
-            before={"value": _script_values(replaced)},
+            before={"value": _script_values(replaced), **previous_length},
             after={"value": _script_values(packet)},
             rationale="The new script replaced this one.",
             state="applied",
@@ -1864,10 +1915,12 @@ async def undo_decision(
     now = row.decision if row is not None else None
     taken = await _has_take(db, ws, candidate.id)
     if later or now != entry.after:
-        his = [c for c in later if c.decided_by != "voice"]
+        his = [c for c in later if c.decided_by not in ("voice", "tce")]
         newest = later[-1] if later else None
         words = _decision_words(now, taken=taken)
-        if his:
+        if newest is not None and newest.decided_by == "tce":
+            message = f'TCE returned a revised pitch for "{title}" to Needs review. The revision is still there.'
+        elif his:
             message = (
                 f'"{title}" was changed after that by Ziv himself (it is now '
                 f"{words}), so taking the call's decision back would undo "
@@ -2160,7 +2213,7 @@ async def activity(db: AsyncSession, ws: uuid.UUID, *, hours: int = 24) -> dict[
             "discuss": f'Marked "{title}" to think about.',
             "later": f'Saved "{title}" for later.',
             "away": f'Put "{title}" away.',
-            "improve": f'Marked "{title}" as needing more AI work and started fresh research on it.',
+            "improve": f'Marked "{title}" for a pitch rewrite.',
             None: f'Put "{title}" back with the ideas waiting for a decision.',
         }.get(d.after, f'Decided "{title}": {d.after}.')
         if d.after is None and d.candidate_id in taken:
@@ -2317,6 +2370,9 @@ async def gather_evidence(
     db: AsyncSession, ws: uuid.UUID, candidate: TopicCandidate, *, limit: int = 12
 ) -> list[dict[str, Any]]:
     """His own calls and commits behind the idea, most specific first."""
+    from tce.editorial.decision_pack import news_excerpt
+
+    pitch = f"{candidate.title or ''} {candidate.lesson or ''}"
     raw_ids = list(candidate.moment_ids or []) + [
         c.get("moment_id") for c in (candidate.citations_private or []) if isinstance(c, dict)
     ]
@@ -2342,24 +2398,43 @@ async def gather_evidence(
                     "source_kind": source.source_kind,
                     "title": source.title,
                     "occurred_at": source.occurred_at.isoformat() if source.occurred_at else None,
-                    "excerpt": _clip(moment.excerpt_private, 300),
+                    "excerpt": (
+                        news_excerpt(moment.excerpt_private, pitch, candidate.public_angle)
+                        if source.source_kind == "news_item"
+                        else _clip(moment.excerpt_private, 300)
+                    ),
                     "lesson": _clip(moment.lesson_summary, 200),
                 }
             )
-    if not found:
-        # The moments may have been pruned; the citations still say where it came from.
-        for c in candidate.citations_private or []:
-            if isinstance(c, dict):
-                found.append(
-                    {
-                        "moment_id": c.get("moment_id"),
-                        "source_kind": c.get("source_kind"),
-                        "title": c.get("title"),
-                        "occurred_at": None,
-                        "excerpt": _clip(c.get("span"), 300),
-                        "lesson": "",
-                    }
-                )
+    # A news moment can be pruned while a supporting call still exists. Its
+    # saved citation holds the headline, date and public announcement excerpt.
+    has_live_moments = bool(found)
+    found_ids = {entry["moment_id"] for entry in found}
+    for c in candidate.citations_private or []:
+        if not isinstance(c, dict) or str(c.get("moment_id")) in found_ids:
+            continue
+        excerpt = c.get("span")
+        if not excerpt and c.get("source_kind") == "news_item" and not c.get("sensitivity_flags"):
+            excerpt = c.get("excerpt_private")
+        # If we have a live moment, a bare citation label is not a second
+        # piece of evidence. Keep such labels as the legacy last resort when
+        # there are no live moments. A pruned, quoted announcement still adds
+        # its own evidence alongside a live call.
+        if has_live_moments and not str(excerpt or "").strip():
+            continue
+        if c.get("moment_id"):
+            found_ids.add(str(c["moment_id"]))
+        found.append({
+            "moment_id": c.get("moment_id"),
+            "source_kind": c.get("source_kind"),
+            "title": c.get("source_title") or c.get("title"),
+            "occurred_at": c.get("occurred_at"),
+            "excerpt": (
+                news_excerpt(excerpt, pitch, candidate.public_angle) if c.get("source_kind") == "news_item"
+                else _clip(excerpt, 300)
+            ),
+            "lesson": "",
+        })
     return found[:limit]
 
 
@@ -2464,6 +2539,10 @@ async def run_research(sm: Any, ws: uuid.UUID, research_id: uuid.UUID) -> None:
                     await db.commit()
         except Exception:
             logger.exception("voice.research_not_closed", research_id=str(research_id))
+
+    from tce.editorial import pitch_work
+
+    await pitch_work.research_finished(sm, ws, research_id)
 
 
 async def _run_research(sm: Any, ws: uuid.UUID, research_id: uuid.UUID) -> None:

@@ -157,6 +157,9 @@ main { width: min(100%, 860px); margin: 0 auto; }
 .card .big-idea { margin: 8px 0 0; color: var(--body); line-height: 1.45; }
 .card .why { margin: 10px 0 0; color: var(--moss); font-weight: 700; line-height: 1.4; font-size: .92rem; }
 .card .source { display: block; margin-top: 8px; color: var(--helper); font-size: .84rem; }
+.style-card ul { margin: 6px 0 0; padding-inline-start: 1.2em; color: var(--body); line-height: 1.45; }
+.style-card li + li { margin-top: 4px; }
+.style-examples + h2, .style-examples { margin-top: 18px; }
 .solution-line, .title-suggestion {
   margin: 8px 0 0; color: var(--ink); font-size: .9rem; line-height: 1.4;
   overflow-wrap: anywhere;
@@ -733,6 +736,18 @@ input,textarea,select { font-size:max(16px,1rem); }
 .creator-empty { margin: 0 0 14px; color: var(--body); }
 .creator-resume { margin: -4px 0 12px; color: var(--helper); }
 .batch-finish { color: #8c1725; font-weight: 700; }
+.batch-new { color: #1f4aa8; font-weight: 700; }
+/* 2-Dec (T-27128): "Record this now" and what kind of job it is. */
+.record-now { margin: 22px 0 10px; color: #ac2935; font-weight: 800; font-size: 1.05rem;
+  text-transform: uppercase; letter-spacing: .04em; }
+.task-type { margin: 0 0 14px; padding: 10px 14px; border-radius: 10px; border-inline-start: 5px solid;
+  display: flex; flex-direction: column; gap: 3px; color: var(--ink); line-height: 1.35; }
+.task-type b { font-size: 1.08rem; }
+.task-type span { color: var(--body); }
+.task-finish { background: #fdeef0; border-color: #ac2935; }
+.task-new { background: #edf2fd; border-color: #2455cf; }
+.record-after { margin: -4px 0 14px; color: var(--helper); }
+.recording-length { display: block; margin: 3px 0 8px; color: var(--body); font-size: .86rem; font-weight: 600; }
 .batch-picker { margin-top: 8px; }
 .batch-picker summary { cursor: pointer; padding: 12px 0; color: var(--lake); font-weight: 700; }
 .batch-picker fieldset { margin: 4px 0 14px; border: 1px solid var(--line); border-radius: 8px; }
@@ -948,3 +963,86 @@ input,textarea,select { font-size:max(16px,1rem); }
 
 .send-back-note { display: grid; gap: .35rem; margin-block: .75rem; }
 .send-back-note textarea { width: 100%; box-sizing: border-box; font: inherit; }
+
+/* 8-Dec (T-28067): the Hootsuite card on Settings: his profiles, one per line. */
+.hs-profiles { margin: .25rem 0 .75rem; padding-left: 1.1rem; display: grid; gap: .3rem; color: var(--ink, #13231b); }
+.hs-profiles li { overflow-wrap: anywhere; }
+
+/* Weekly formats use the same controls as the recording list. */
+.format-panel { background: var(--white); border: 2px solid var(--ink); padding: clamp(12px, 2.4vw, 22px); border-radius: 12px; margin: 18px 0; overflow-wrap: anywhere; }
+.format-panel h2 { margin: 0 0 14px; }
+.format-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px; margin-bottom: 16px; }
+.format-grid strong, .format-panel small { display: block; }
+.format-panel small, .format-note small { color: var(--helper); font-size: .92rem; line-height: 1.45; }
+.format-grid strong span { color: var(--lake); white-space: nowrap; }
+.format-grid progress { width: 100%; height: 10px; accent-color: var(--lake); }
+.format-list { max-height: min(52dvh,550px); overflow-y: auto; padding: 0 8px 6px; }
+.format-pick, .format-result, .format-footer { border-top: 1px solid var(--line); padding: 12px 0; }
+.format-pick label { display: flex; min-height: 46px; align-items: center; cursor: pointer; gap: 12px; }
+.format-pick input { flex: 0 0 22px; width: 22px; height: 22px; accent-color: var(--lake); }
+.format-pick select { width: 100%; min-height: 46px; padding: 6px; border: 1px solid var(--helper); background: var(--paper); border-radius: 6px; margin-bottom: 8px; }
+.format-pick p, .format-result p { margin: 6px 0 12px; }
+.chip[data-filter="improve"], .chip[data-filter="best"] {
+  flex-wrap: wrap; max-width: 100%; padding-block: 6px; gap: 4px 9px; white-space: normal;
+}
+.chip[data-filter] span + span { font-size: .8rem; }
+.research-ready { color: #215838; background: #e0f3e7; padding: 4px 8px; border-radius: 12px; }
+.pitch-badge { display: inline-block; margin-bottom: 8px; font-size: .84rem; font-weight: 800; }
+.pitch-original { margin: 4px 0; color: var(--body); overflow-wrap: anywhere; }
+.pitch-original p { margin: 4px 0 12px; }
+.topic-research {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  margin: 12px 0; padding: 12px 14px; background: var(--paper); border-radius: 10px; overflow-wrap: anywhere;
+}
+.topic-research.needs-attention { color: #5a4110; background: var(--amber-bg); }
+.pitch-original summary, .video-facts summary { padding: 10px 0; cursor: pointer; font-weight: 800; color: var(--lake); }
+.video-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; margin: 8px 0; font-size: .86rem; overflow-wrap: anywhere; }
+.video-facts > * { min-width: 0; max-width: 100%; }
+.video-facts .video-length, .video-detail { padding: 5px 9px; border-radius: 7px; background: #eaf0ff; color: #153e9d; }
+.video-detail { background: #e0f3e7; color: #215838; }
+.video-detail strong + span::before { content: "\00b7  "; }
+.video-unset { color: var(--helper); font-weight: 600; }
+.video-facts details[open] { flex-basis: 100%; }
+.idea-tools { display: flex; flex-wrap: wrap; gap: 0 18px; margin: 0 0 14px; }
+.length-editor, .idea-tools details {
+  min-width: 0; scroll-margin-top: 84px;
+  scroll-margin-bottom: calc(var(--nav-h) + 84px + env(safe-area-inset-bottom, 0px));
+}
+.idea-tools details[open] { flex-basis: 100%; }
+.idea-tools summary { cursor: pointer; color: var(--lake); font-weight: 750; padding: 12px 0; min-height: 46px; }
+.idea-tools form { background: white; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+.idea-tools label, .idea-tools form { display: grid; gap: 8px; min-width: 0; font-weight: 650; }
+.idea-tools fieldset { min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: 9px; }
+.idea-tools .idea-check { display: flex; align-items: center; min-height: 46px; cursor: pointer; }
+.idea-check input { width: 20px; height: 20px; flex-shrink: 0; }
+#ideaStatus:not(:empty) { display: grid; gap: 8px; padding: 10px 0; flex-basis: 100%; color: var(--body); }
+#ideaStatus button { white-space: normal; overflow-wrap: anywhere; }
+.length-filters .chip { display: inline-flex; flex-direction: column; justify-content: center; align-items: center; gap: 2px; }
+.length-filters .chip small { font-size: .78rem; font-weight: 600; }
+.video-facts .length-editor summary { display: list-item; padding: 11px; width: fit-content; min-height: 46px; }
+.length-editor summary:hover, .length-editor[open] summary { box-shadow: inset 0 0 0 1px var(--lake); }
+.video-estimate { color: var(--body); font-weight: 650; }
+.length-options { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; padding: 12px 0; }
+.length-options label { display: grid; gap: 4px; font-weight: 650; min-width: 0; }
+.length-options select, .idea-tools select, .idea-tools textarea, .idea-tools input[type=text] {
+  color: var(--ink); background: white; font: inherit; font-size: 16px; padding: 10px; border: 1px solid #8997ad;
+  border-radius: 9px; min-width: 0; max-width: 100%; min-height: 46px;
+}
+.length-options .btn { max-width: 100%; white-space: normal; }
+@media (max-width: 460px) {
+  .length-filters .chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+  .length-filters .chip { min-width: 0; padding: 6px 2px; border-radius: 12px; font-size: .84rem; white-space: normal; }
+  .length-filters .chip small { font-size: .72rem; }
+  .length-options > * { width: 100%; }
+}
+.video-facts details p { margin: 0; color: var(--ink); font-size: 1rem; }
+.format-note { padding: 8px 0; color: var(--body); }
+.format-note summary { cursor: pointer; padding: 12px 0; color: var(--lake); }
+.format-note li { margin: 5px 0; }
+#formatCount { color: var(--ink); font-weight: 600; margin-bottom: 8px; }
+@media (max-width: 560px) {
+  .format-grid { grid-template-columns: auto; gap: 10px; }
+  .format-grid > div { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; align-items: center; }
+  .format-grid small:last-child { text-align: end; }
+  .format-panel .btn-row > button { flex: 1 0 auto; max-width: 100%; }
+}

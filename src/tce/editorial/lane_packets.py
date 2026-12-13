@@ -360,11 +360,15 @@ def build_prompt(cand: Any, lane: str, post_rules: str = "") -> str:
 
 # A narrated event in any lane: unambiguous first-person past tense openers. Narrower
 # than lane_profile._INVENTED_MEMORY so "what I would change" (magic_clip) stays legal.
+# 8-Dec: a woman's Hebrew ("אני זוכרת") and the French openers.
 _INVENTED_EVENT = re.compile(
     r"(?:\b(?:I once|I remember|happened to me|last (?:week|month|year) I|"
     r"at (?:a|one) (?:wedding|event|show) I)\b|"
-    r"(?<![֐-׿])(?:קרה לי|זכור לי|אני זוכר|פעם אחת|באחת ההופעות|בהופעה אחת|"
-    r"בחתונה אחת|באירוע אחד|הופעתי)(?![֐-׿]))",
+    r"(?<![֐-׿])(?:קרה לי|זכור לי|אני זוכרת|אני זוכר|פעם אחת|באחת ההופעות|בהופעה אחת|"
+    r"בחתונה אחת|באירוע אחד|הופעתי)(?![֐-׿])|"
+    r"\b(?:je me souviens|je m['’]en souviens|je me rappelle|je m['’]en rappelle|"
+    r"(?:ça|cela|il|elle) m['’]est arrivée?|(?:un jour|une fois),? j['’](?:ai|étais)|"
+    r"(?:la semaine dernière|le mois dernier|l['’]année dernière|l['’]an dernier),? j['’])(?!\w))",
     re.IGNORECASE,
 )
 # Hebrew words take one-letter prefixes (ה, ב, ל, ו, כ, ש, מ): "המחיר", "בתקציב".
@@ -389,11 +393,11 @@ def _he_words(*words: str) -> re.Pattern[str]:
 
 
 _EVENT_HE = _he_words(
-    "קרה לי", "זכור לי", "אני זוכר", "פעם אחת", "באחת ההופעות", "בהופעה אחת",
+    "קרה לי", "זכור לי", "אני זוכרת", "אני זוכר", "פעם אחת", "באחת ההופעות", "בהופעה אחת",
     "בחתונה אחת", "באירוע אחד", "הופעתי",
 )
 _MEMORY_HE = _he_words(
-    "הופעתי", "הייתי", "קרה לי", "זכור לי", "אני זוכר", "פעם אחת", "באחת ההופעות",
+    "הופעתי", "הייתי", "קרה לי", "זכור לי", "אני זוכרת", "אני זוכר", "פעם אחת", "באחת ההופעות",
     "בהופעה אחת", "בחתונה אחת", "באירוע אחד", "ראיתי", "אמרתי", "עשיתי", "ניחשתי",
     "גיליתי", "פגשתי",
 )

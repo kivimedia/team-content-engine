@@ -28,6 +28,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import select
 
 from tce.editorial import library
 from tce.editorial.common import ORIGIN_TECHNICAL_VALIDATION
@@ -316,3 +317,191 @@ def test_the_page_says_watched_after_five_seconds_of_play_not_a_seek():
     assert after_seek == 0
     assert after_play == 1
     assert calls == ["/production/recordings/u1/watched", "/production/recordings/u2/watched"]
+
+
+# ------------------------------------------------------------ a schedule whose time has passed
+
+
+async def test_a_scheduled_post_past_its_time_is_published(editorial_sessionmaker):
+    """3-Dec: "Swap the networking event..." went out on Instagram on 2-Dec, yet the card
+    still said Scheduled and the video sat under Pending publishing. kmboards posts a
+    schedule at its time and says nothing back, so once the time is past it went out.
+    A future one, one inside the grace, and LinkedIn (asked for real) are left alone."""
+    now = datetime.now(UTC).replace(tzinfo=None)
+    takes = {
+        "Went out yesterday": ("instagram", now - timedelta(days=1)),
+        "Goes out tomorrow": ("facebook", now + timedelta(days=1)),
+        "Just now": ("youtube", now - timedelta(minutes=5)),
+        "LinkedIn queue": ("linkedin", now - timedelta(days=1)),
+    }
+    async with editorial_sessionmaker() as db:
+        for title, (platform, at) in takes.items():
+            cand = _candidate(WS, title)
+            up = _upload(WS, cand, "edited", edited=True, watched=True)
+            db.add_all([cand, up])
+            await db.flush()
+            db.add(VideoPublication(workspace_id=WS, upload_id=up.id, candidate_id=cand.id,
+                                    platform=platform, status="scheduled", scheduled_for=at,
+                                    detail="Scheduled for later", copy={}))
+        await db.commit()
+        result = await library.list_library(db, WS, filter_key="all")
+
+    stage = {i["title"]: i["stage"] for i in result["items"]}
+    assert stage == {
+        "Went out yesterday": "published",
+        "Goes out tomorrow": "pending_publishing",
+        "Just now": "pending_publishing",
+        "LinkedIn queue": "pending_publishing",
+    }
+    assert result["counts"]["published"] == 1
+    out = next(i for i in result["items"] if i["title"] == "Went out yesterday")
+    post, = out["publishing"]
+    assert post["status"] == "posted" and post["detail"] is None
+    assert post["posted_at"] == post["scheduled_for"]
+
+    async with editorial_sessionmaker() as db:
+        published = await library.list_library(db, WS, filter_key="published")
+    assert [i["title"] for i in published["items"]] == ["Went out yesterday"]
+
+
+async def test_a_video_whose_linkedin_still_waits_is_published_once_the_others_are_due(editorial_sessionmaker):
+    """3-Dec, the live shape: every stuck video had all four posts scheduled at one time,
+    LinkedIn included. Instagram, Facebook and YouTube count as out once the time is past;
+    the LinkedIn row is left for kmboards to answer, and the video still reads Published."""
+    at = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=2)
+    async with editorial_sessionmaker() as db:
+        cand = _candidate(WS, "All four at one time")
+        up = _upload(WS, cand, "edited", edited=True, watched=True)
+        db.add_all([cand, up])
+        await db.flush()
+        for platform in ("instagram", "facebook", "youtube", "linkedin"):
+            db.add(VideoPublication(workspace_id=WS, upload_id=up.id, candidate_id=cand.id,
+                                    platform=platform, status="scheduled", scheduled_for=at,
+                                    detail="Scheduled for later", copy={}))
+        await db.commit()
+        result = await library.list_library(db, WS, filter_key="all")
+
+    item, = result["items"]
+    assert item["stage"] == "published"
+    status = {p["platform"]: p["status"] for p in item["publishing"]}
+    assert status == {"instagram": "posted", "facebook": "posted", "youtube": "posted", "linkedin": "scheduled"}
+
+
+async def test_a_due_post_is_asked_and_a_failed_one_never_reads_published(editorial_sessionmaker):
+    """3-Dec (T-27266): the 30-minute guess called every due post Posted, so a post the
+    network refused would still read Published. Each one the skill can be asked about is
+    asked: Posted with its link, Failed with why, or left Scheduled with "not confirmed
+    yet". Only a post it cannot answer for (or kept no row id for) is still guessed."""
+    at = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=2)
+    answers = {
+        "row-ig": {"state": "failed", "post_id": None, "url": None, "reason": "The caption was too long."},
+        "row-fb": {"state": "posted", "post_id": "98", "url": "https://www.facebook.com/reel/98", "reason": None},
+        "row-yt": {"state": "waiting", "post_id": None, "url": None, "reason": None},
+        "row-silent": None,
+    }
+    asked = []
+
+    async def check(platform, row_id):
+        asked.append((platform, row_id))
+        return answers[row_id]
+
+    takes = {
+        "Refused on Instagram": ("instagram", "row-ig"),
+        "Out on Facebook": ("facebook", "row-fb"),
+        "YouTube not public yet": ("youtube", "row-yt"),
+        "Skill would not answer": ("instagram", "row-silent"),
+        "No row id kept": ("youtube", None),
+    }
+    async with editorial_sessionmaker() as db:
+        for title, (platform, row_id) in takes.items():
+            cand = _candidate(WS, title)
+            up = _upload(WS, cand, "edited", edited=True, watched=True)
+            db.add_all([cand, up])
+            await db.flush()
+            db.add(VideoPublication(workspace_id=WS, upload_id=up.id, candidate_id=cand.id,
+                                    platform=platform, status="scheduled", scheduled_for=at,
+                                    external_id=row_id, detail="Scheduled for later", copy={}))
+        await db.commit()
+        changed = await library.settle_due_schedules(db, WS, check=check)
+        # Asked again at once: the one still waiting is not asked twice inside ASK_EVERY.
+        again = await library.settle_due_schedules(db, WS, check=check)
+
+    assert changed == 4 and again == 0
+    assert sorted(asked) == sorted([("instagram", "row-ig"), ("facebook", "row-fb"),
+                                    ("youtube", "row-yt"), ("instagram", "row-silent")])
+    async with editorial_sessionmaker() as db:
+        result = await library.list_library(db, WS, filter_key="all")
+    by_title = {i["title"]: i for i in result["items"]}
+    post = {t: by_title[t]["publishing"][0] for t in takes}
+    assert post["Refused on Instagram"]["status"] == "failed"
+    assert post["Refused on Instagram"]["detail"] == "Did not go out on Instagram Reel: The caption was too long."
+    assert by_title["Refused on Instagram"]["stage"] != "published"
+    assert post["Out on Facebook"]["status"] == "posted"
+    assert by_title["Out on Facebook"]["stage"] == "published"
+    assert post["YouTube not public yet"]["status"] == "scheduled"
+    assert post["YouTube not public yet"]["detail"].startswith(
+        "Not confirmed yet: YouTube Short has not shown it as posted, 1")
+    assert by_title["YouTube not public yet"]["stage"] == "pending_publishing"
+    assert post["Skill would not answer"]["status"] == "posted"
+    assert post["No row id kept"]["status"] == "posted"
+
+
+async def test_a_post_the_old_guess_called_published_is_asked_once(editorial_sessionmaker, monkeypatch):
+    """3-Dec (T-27266, second pass): before the asking went live the 30-minute guess had
+    already called 12 Facebook and 12 YouTube posts Published with nothing behind it. A
+    Posted row only the guess made (no link, posted at exactly its time, a row id kept,
+    from the last two weeks) is asked once: refused shows Failed with why, not out yet goes
+    back to Scheduled with "not confirmed yet", out keeps Posted and gains its link. A post
+    with a link, one posted straight away, and one older than the window are not asked."""
+    monkeypatch.setattr(library, "_rechecked", set(), raising=False)
+    monkeypatch.setattr(library, "_last_asked", {})
+    now = datetime.now(UTC).replace(tzinfo=None)
+    at = now - timedelta(hours=10)
+    answers = {
+        "row-fb": {"state": "failed", "post_id": None, "url": None, "reason": "Facebook could not process the video"},
+        "row-yt": {"state": "waiting", "post_id": None, "url": None, "reason": None},
+        "row-ig": {"state": "posted", "post_id": "17", "url": "https://www.instagram.com/reel/17", "reason": None},
+        "row-silent": None,
+    }
+    asked = []
+
+    async def check(platform, row_id):
+        asked.append((platform, row_id))
+        return answers[row_id]
+
+    # title: (platform, row id, scheduled_for, posted_at, url)
+    takes = {
+        "Guessed, refused on Facebook": ("facebook", "row-fb", at, at, None),
+        "Guessed, YouTube not public": ("youtube", "row-yt", at, at, None),
+        "Guessed, out on Instagram": ("instagram", "row-ig", at, at, None),
+        "Guessed, skill silent": ("facebook", "row-silent", at, at, None),
+        "Confirmed with a link": ("facebook", "row-linked", at, at, "https://www.facebook.com/5"),
+        "Posted straight away": ("facebook", "row-direct", None, at, None),
+        "Guessed weeks ago": ("youtube", "row-old", now - timedelta(days=20), now - timedelta(days=20), None),
+    }
+    async with editorial_sessionmaker() as db:
+        for title, (platform, row_id, sched, posted, url) in takes.items():
+            cand = _candidate(WS, title)
+            up = _upload(WS, cand, "edited", edited=True, watched=True)
+            db.add_all([cand, up])
+            await db.flush()
+            db.add(VideoPublication(workspace_id=WS, upload_id=up.id, candidate_id=cand.id,
+                                    platform=platform, status="posted", scheduled_for=sched,
+                                    posted_at=posted, url=url, external_id=row_id, copy={}))
+        await db.commit()
+        changed = await library.settle_due_schedules(db, WS, check=check)
+        again = await library.settle_due_schedules(db, WS, check=check)
+
+    assert sorted(asked) == sorted([("facebook", "row-fb"), ("youtube", "row-yt"),
+                                    ("instagram", "row-ig"), ("facebook", "row-silent")])
+    assert changed == 2 and again == 0
+    async with editorial_sessionmaker() as db:
+        rows = {p.external_id: p for p in (await db.execute(select(VideoPublication))).scalars()}
+    assert rows["row-fb"].status == "failed"
+    assert rows["row-fb"].detail == "Did not go out on Facebook Page: Facebook could not process the video"
+    assert rows["row-yt"].status == "scheduled" and rows["row-yt"].posted_at is None
+    assert rows["row-yt"].detail.startswith("Not confirmed yet: YouTube Short has not shown it as posted, 6")
+    assert rows["row-ig"].status == "posted" and rows["row-ig"].url == "https://www.instagram.com/reel/17"
+    assert rows["row-silent"].status == "posted"
+    for kept in ("row-linked", "row-direct", "row-old"):
+        assert rows[kept].status == "posted"

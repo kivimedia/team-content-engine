@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import struct
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -15,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tce.models.editorial import RecordingPacket, RecordingUpload, TopicCandidate
 from tce.models.recording_session import RecordingChunk, RecordingClip, RecordingSession
-from tce.production.media import ffmpeg_path, probe_media
+from tce.production.media import StepUnavailableError, ffmpeg_path, probe_media
 
 MAX_CHUNK_BYTES = 32 * 1024 * 1024
 ALLOWED_EXTENSIONS = {"webm", "mp4", "mov", "m4a"}
@@ -248,13 +249,21 @@ async def store_chunk(
             )
         )
     ).scalar_one_or_none()
+    directory = root / str(workspace_id) / str(clip.session_id) / str(clip.id)
+    path = directory / f"{sequence:06d}.part"
     if existing is not None:
         if existing.sha256 == digest and existing.size_bytes == len(data):
+            # 11-Dec-2026 (T-28628): a piece whose file is gone is written back when the
+            # phone sends it again, so a clip refused for that piece can still close.
+            stored = Path(existing.storage_path)
+            if not stored.is_file():
+                stored.parent.mkdir(parents=True, exist_ok=True)
+                temp = stored.with_suffix(".part.tmp")
+                temp.write_bytes(data)
+                temp.replace(stored)
             return existing
         raise RecordingSessionError("chunk sequence already has different bytes")
-    directory = root / str(workspace_id) / str(clip.session_id) / str(clip.id)
     directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"{sequence:06d}.part"
     temp = path.with_suffix(".part.tmp")
     temp.write_bytes(data)
     temp.replace(path)
@@ -271,6 +280,92 @@ async def store_chunk(
     clip.chunk_count = max(int(clip.chunk_count or 0), sequence + 1)
     await db.flush()
     return chunk
+
+
+def _mp4_piece(path: Path) -> tuple[bool, list[int]] | None:
+    """Whether one stored MP4 piece opens a recording (its header), and the numbers of the
+    fragments it holds. None when the piece is not whole MP4 boxes: it is then joined as is.
+
+    Reads box headers and the small fragment headers only, never the video itself."""
+    total = path.stat().st_size
+    header = False
+    numbers: list[int] = []
+    with path.open("rb") as fh:
+        at = 0
+        while at < total:
+            head = fh.read(8)
+            if len(head) < 8:
+                return None
+            size, kind = struct.unpack(">I4s", head)
+            if size < 8 or at + size > total:
+                return None
+            if kind == b"ftyp":
+                header = True
+            elif kind == b"moof":
+                body = fh.read(size - 8)
+                number = None
+                inner = 0
+                while inner + 8 <= len(body):
+                    inner_size, inner_kind = struct.unpack(">I4s", body[inner : inner + 8])
+                    if inner_size < 8:
+                        break
+                    if inner_kind == b"mfhd" and inner + 16 <= len(body):
+                        number = struct.unpack(">I", body[inner + 12 : inner + 16])[0]
+                        break
+                    inner += inner_size
+                if number is None:
+                    return None
+                numbers.append(number)
+            at += size
+            fh.seek(at)
+    return header, numbers
+
+
+def _one_recording(paths: list[Path]) -> dict[str, Any] | None:
+    """The pieces of ONE recording, when a clip's pieces came from two recorders at once.
+
+    10-Dec (T-28457): his 9-Dec walk was recorded by two recorders at the same time, both
+    writing into one clip and counting pieces together: even pieces were one recording,
+    odd pieces the other, so the joined file could not be read and the phone was told
+    "no" every seven seconds. Each recorder numbers its own fragments 1, 2, 3, so every
+    piece is followed to the recording whose last fragment comes just before its first.
+    Kept: the recording with its own header and the most pieces. The other one's pieces
+    stay on disk. None (join every piece, as always) for a normal clip, or whenever a
+    piece cannot be placed with certainty."""
+    shapes = [shape for shape in (_mp4_piece(path) for path in paths) if shape is not None]
+    if len(shapes) != len(paths):
+        return None
+    recordings: list[dict[str, Any]] = []
+    for index, (header, numbers) in enumerate(shapes):
+        if numbers and numbers != list(range(numbers[0], numbers[0] + len(numbers))):
+            return None
+        if header:
+            if numbers and numbers[0] != 1:
+                return None
+            recordings.append({"header": True, "pieces": [index], "last": numbers[-1] if numbers else 0})
+            continue
+        if not numbers:
+            return None
+        homes = [rec for rec in recordings if rec["last"] + 1 == numbers[0]]
+        if len(homes) > 1:
+            return None
+        if not homes:
+            recordings.append({"header": False, "pieces": [index], "last": numbers[-1]})
+            continue
+        homes[0]["pieces"].append(index)
+        homes[0]["last"] = numbers[-1]
+    if len(recordings) < 2:
+        return None
+    whole = [rec for rec in recordings if rec["header"]]
+    if not whole:
+        return None
+    kept = max(whole, key=lambda rec: (len(rec["pieces"]), rec["last"]))
+    return {
+        "pieces": kept["pieces"],
+        "recordings": len(recordings),
+        "kept_pieces": len(kept["pieces"]),
+        "set_aside_pieces": len(paths) - len(kept["pieces"]),
+    }
 
 
 async def finalize_clip(
@@ -310,10 +405,28 @@ async def finalize_clip(
         raise RecordingSessionError("clip has missing chunk sequences")
     directory = root / str(workspace_id) / str(clip.session_id) / str(clip.id)
     assembled = directory / f"clip.{clip.file_extension}"
+    paths = [Path(chunk.storage_path) for chunk in chunks]
+    # 11-Dec-2026 (T-28628): two clips had every piece listed but the first piece's file
+    # was not on the server. Reading it crashed (500), which the phone takes as passing
+    # and asked again 320 times that day. A missing piece is a lasting refusal (422),
+    # which stops the phone and tells him once; the piece is named so the log says which.
+    gone = [index for index, path in enumerate(paths) if not path.is_file()]
+    if gone:
+        numbers = [str(index + 1) for index in gone]
+        which = numbers[0] if len(numbers) == 1 else ", ".join(numbers[:-1]) + " and " + numbers[-1]
+        named = f"piece {which} of {len(paths)} of this clip is" if len(gone) == 1 else (
+            f"pieces {which} of {len(paths)} of this clip are"
+        )
+        raise RecordingSessionError(f"{named} not on the server, so this clip cannot be put together")
+    two =_one_recording(paths) if clip.file_extension == "mp4" else None
+    keep = set(two["pieces"]) if two else set(range(len(paths)))
     with assembled.open("wb") as target:
-        for chunk in chunks:
-            target.write(Path(chunk.storage_path).read_bytes())
+        for index, path in enumerate(paths):
+            if index in keep:
+                target.write(path.read_bytes())
     proof = await prober(assembled)
+    if two:
+        proof = {**proof, "two_recorders": {k: v for k, v in two.items() if k != "pieces"}}
     if not proof.get("has_audio"):
         raise RecordingSessionError("assembled clip has no audible track")
     if clip.mime_type.startswith("video/") and not proof.get("has_video"):
@@ -401,10 +514,30 @@ async def assemble_clips(paths: list[Path], output: Path) -> dict[str, Any]:
 
 
 def _shape(proof: dict[str, Any]) -> tuple[Any, ...]:
-    """What has to match for two files to be joined by copying: codecs and picture size."""
+    """What has to match for two files to be joined by copying: codecs, picture size and
+    the picture's time base. 3-Dec (T-27298): a first part in 1/16000 copied before a
+    phone take in 1/30000 stretched the take 1.875 times, 154 s of picture to 289 s."""
     video = next((x for x in proof.get("streams") or [] if x.get("type") == "video"), {})
     audio = next((x for x in proof.get("streams") or [] if x.get("type") == "audio"), {})
-    return (video.get("codec"), video.get("width"), video.get("height"), audio.get("codec"))
+    return (
+        video.get("codec"), video.get("width"), video.get("height"), audio.get("codec"),
+        video.get("time_base"),
+    )
+
+
+# 3-Dec (T-27298): a first part built on 22-Nov had 29.4 s of picture and sound whose
+# timestamps ran to 14,235 s. Joined as it was, the video read 7.5 hours, the new take
+# sat at 3:57:14 and its transcript failed. Sound that runs past the picture by more
+# than this is cut where the picture ends, and the seam is put there too.
+SOUND_PAST_PICTURE_S = 2.0
+
+
+def _picture_end(proof: dict[str, Any]) -> float | None:
+    """Where the picture ends, when the sound runs on past it; else None."""
+    video, audio = proof.get("video_duration_s"), proof.get("audio_duration_s")
+    if video and audio and audio - video > SOUND_PAST_PICTURE_S:
+        return float(video)
+    return None
 
 
 async def assemble_continuation(paths: list[Path], output: Path) -> dict[str, Any]:
@@ -414,22 +547,44 @@ async def assemble_continuation(paths: list[Path], output: Path) -> dict[str, An
     usual join copies them. Recorded on another device (another browser's format, or a
     camera of another picture size), every part is first made the same: H.264 and AAC
     at the first part's picture size, scaled and padded, never stretched. Then the
-    usual join copies them.
+    usual join copies them. A part whose sound runs past its picture is first cut
+    where the picture ends.
     """
     exe = ffmpeg_path()
     if not exe:
         raise RecordingSessionError("ffmpeg is not installed")
     output.parent.mkdir(parents=True, exist_ok=True)
-    shapes = [_shape(await probe_media(path)) for path in paths]
-    if all(shape == shapes[0] for shape in shapes):
-        return await assemble_clips(paths, output)
-    width, height = shapes[0][1], shapes[0][2]
-    if not width or not height:
-        raise RecordingSessionError("the first part of this video has no picture size")
-    w, h = int(width) // 2 * 2, int(height) // 2 * 2
+    proofs = [await probe_media(path) for path in paths]
+    shapes = [_shape(proof) for proof in proofs]
     made: list[Path] = []
     try:
-        for index, path in enumerate(paths):
+        parts: list[Path] = []
+        for index, (path, proof) in enumerate(zip(paths, proofs, strict=True)):
+            end = _picture_end(proof)
+            if end is None:
+                parts.append(path)
+                continue
+            cut = output.with_name(f"{output.stem}.cut{index}{path.suffix or '.mp4'}")
+            proc = await asyncio.create_subprocess_exec(
+                exe, "-y", "-v", "error", "-i", str(path), "-map", "0:v:0", "-map", "0:a:0",
+                "-t", f"{end:.3f}", "-c", "copy", str(cut),
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+            )
+            await proc.communicate()
+            made.append(cut)
+            if proc.returncode != 0:
+                raise RecordingSessionError(
+                    f"part {index + 1} of this video could not be cut where its picture ends"
+                )
+            parts.append(cut)
+        if all(shape == shapes[0] for shape in shapes):
+            return await assemble_clips(parts, output)
+        width, height = shapes[0][1], shapes[0][2]
+        if not width or not height:
+            raise RecordingSessionError("the first part of this video has no picture size")
+        w, h = int(width) // 2 * 2, int(height) // 2 * 2
+        fitted: list[Path] = []
+        for index, path in enumerate(parts):
             fixed = output.with_name(f"{output.stem}.fit{index}.mp4")
             proc = await asyncio.create_subprocess_exec(
                 exe, "-y", "-v", "error", "-i", str(path), "-map", "0:v:0", "-map", "0:a:0",
@@ -446,7 +601,8 @@ async def assemble_continuation(paths: list[Path], output: Path) -> dict[str, An
                     f"part {index + 1} of this video could not be made ready to join"
                 )
             made.append(fixed)
-        return await assemble_clips(made, output)
+            fitted.append(fixed)
+        return await assemble_clips(fitted, output)
     finally:
         for path in made:
             path.unlink(missing_ok=True)
@@ -464,6 +620,22 @@ async def _audio_decodes(exe: str, path: Path) -> bool:
 # A build left "finalizing" this long ago was cut off (a restart mid-build), so a
 # new Finish may take it over. An 8 min 43 s take builds in about a minute.
 FINALIZE_STALE = timedelta(minutes=20)
+
+
+# A take set's video can be built again while nobody is editing it. 3-Dec (T-27298):
+# that includes one that failed after it was built (it read 7.5 hours and its
+# transcript failed), so Finish with the same clips builds it again.
+REBUILDABLE = ("uploaded", "failed")
+
+
+def _built_already(
+    recording: RecordingSession, upload: RecordingUpload, selected_clip_ids: list[uuid.UUID]
+) -> bool:
+    """Finish with the clips this video was built from hands it back, unless it failed."""
+    same = not selected_clip_ids or {str(v) for v in selected_clip_ids} == set(
+        recording.selected_clip_ids or []
+    )
+    return same and not (selected_clip_ids and upload.status == "failed")
 
 
 async def claim_finalize(
@@ -506,12 +678,9 @@ async def claim_finalize(
                 )
             )
         ).scalar_one()
-        same = not selected_clip_ids or {str(v) for v in selected_clip_ids} == set(
-            recording.selected_clip_ids or []
-        )
-        if same:
+        if _built_already(recording, upload, selected_clip_ids):
             return recording, upload, None
-        if upload.status != "uploaded":
+        if upload.status not in REBUILDABLE:
             raise RecordingSessionError(
                 "this take set's video is already being edited, so it cannot be rebuilt"
             )
@@ -583,12 +752,9 @@ async def finalize_session(
         # is a rebuild: on 24-Sep Finish landed while the 338 s walk clip was still
         # sending its last pieces, the video was built from the 3 s clip alone, and
         # the second Finish handed that 2.9 s video back because this was locked.
-        same = not selected_clip_ids or {str(v) for v in selected_clip_ids} == set(
-            recording.selected_clip_ids or []
-        )
-        if same:
+        if _built_already(recording, upload, selected_clip_ids):
             return recording, upload
-        if upload.status != "uploaded":
+        if upload.status not in REBUILDABLE:
             raise RecordingSessionError(
                 "this take set's video is already being edited, so it cannot be rebuilt"
             )
@@ -634,8 +800,9 @@ async def finalize_session(
             )
     # 1-Dec (T-26866): a first part whose file is gone from the server (a disk
     # cleanup on 9 Nov) failed every join, so the new take never reached the
-    # Library. The new take is built on its own and says why; the first part's row
-    # is left as it was.
+    # Library. The new take is built on its own and says why. 2-Dec (T-27126): the
+    # new take replaces the first part, as a full retake does, so the first part
+    # leaves the "To continue recording" tab instead of being offered again.
     missing_first: RecordingUpload | None = None
     retaken = first if first is not None and (first.continuation or {}).get("full_retake") else None
     if retaken is not None:
@@ -653,6 +820,19 @@ async def finalize_session(
     else:
         proof = await assembler(paths, output)
     digest = hashlib.sha256(output.read_bytes()).hexdigest()
+    # Built again into the very same bytes (T-27298): the video was fine and failed at
+    # a later step, so that same row goes back to be edited; the copy is not kept.
+    if previous is not None and previous.sha256 == digest:
+        output.unlink(missing_ok=True)
+        previous.status = "uploaded"
+        previous.status_detail = (
+            f"built again from the same clips at {utcnow():%Y-%m-%d %H:%M} UTC: "
+            "the same video, sent to be edited again"
+        )
+        recording.status = "uploaded"
+        recording.finished_at = utcnow()
+        await db.flush()
+        return recording, previous
     from tce.hooks import edit_open
     snapshot = (recording.device_meta or {}).get("studio_opening")
     edit_open.capture(output, snapshot or edit_open.binding(recording.workspace_id, recording.candidate_id, recording.packet_id))
@@ -683,6 +863,15 @@ async def finalize_session(
         )
     db.add(upload)
     await db.flush()
+    if missing_first is not None:
+        missing_first.status = "superseded"
+        missing_first.status_detail = (
+            f"Its file was gone from the server, so the rest was built on its own as {upload.id}; "
+            "kept for history"
+        )
+        missing_first.continuation = {
+            **(missing_first.continuation or {}), "state": "joined", "joined_upload_id": str(upload.id),
+        }
     if retaken is not None:
         retaken.status = "superseded"
         retaken.status_detail = f"Full retake {upload.id} replaced this recording; original retained."
@@ -692,12 +881,15 @@ async def finalize_session(
     offset = 0.0
     timeline: list[dict[str, Any]] = []
     if first is not None:
-        seam = float(first.duration_s or 0)
+        try:
+            first_proof = await probe_media(Path(first.storage_path))
+        except (OSError, ValueError, StepUnavailableError):
+            first_proof = {}
+        # The join cut a first part whose sound outran its picture where the picture
+        # ends, so the rest starts there (T-27298), not at the container's length.
+        seam = _picture_end(first_proof) or float(first.duration_s or 0)
         if not seam:
-            try:
-                seam = float((await probe_media(Path(first.storage_path))).get("duration_s") or 0)
-            except (OSError, ValueError):
-                seam = 0.0
+            seam = float(first_proof.get("duration_s") or 0)
         timeline.append(
             {
                 "part": "first_recording",

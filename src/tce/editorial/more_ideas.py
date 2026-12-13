@@ -42,8 +42,21 @@ def _reserve(row: TopicCandidate) -> bool:
     return bool(gates.get("_reserve")) and bool(row.citations_private)
 
 
-async def available(session: AsyncSession, ws: uuid.UUID) -> list[TopicCandidate]:
+def _reserve_length(row: TopicCandidate) -> str:
+    from tce.editorial.video_formats import assignment, preference
+
+    return assignment(row) or preference(row)[0]
+
+
+async def available(
+    session: AsyncSession, ws: uuid.UUID, *, video_formats: list[str] | None = None,
+) -> list[TopicCandidate]:
     """Reserve ideas not already on the list, best first."""
+    if video_formats:
+        from tce.editorial.video_formats import normalize_formats, require_owner
+
+        require_owner(ws)
+        video_formats = normalize_formats(video_formats)
     rows = (
         (
             await session.execute(
@@ -81,6 +94,8 @@ async def available(session: AsyncSession, ws: uuid.UUID) -> list[TopicCandidate
     ):
         # Deduped against the list AND against the ones picked just now, or asking
         # twice in a row hands him the same near-miss twice.
+        if video_formats and _reserve_length(row) not in video_formats:
+            continue
         if find_duplicate(row, seen) is not None:
             continue
         seen.append(row)
@@ -89,15 +104,20 @@ async def available(session: AsyncSession, ws: uuid.UUID) -> list[TopicCandidate
 
 
 async def offer_more(
-    session: AsyncSession, ws: uuid.UUID, limit: int = DEFAULT_LIMIT
+    session: AsyncSession, ws: uuid.UUID, limit: int = DEFAULT_LIMIT,
+    *, video_formats: list[str] | None = None,
 ) -> dict[str, Any]:
     """Move the best reserve ideas onto the list. Returns what he got and why."""
     limit = max(1, min(int(limit), MAX_LIMIT))
-    ready = await available(session, ws)
+    ready = await available(session, ws, video_formats=video_formats)
     picked = ready[:limit]
     now = datetime.now(UTC).replace(tzinfo=None)
     for row in picked:
         was = (row.gates or {}).get("_rejection", {}).get("reason") or ""
+        if video_formats:
+            from tce.editorial.video_formats import FORMAT_KEY
+
+            row.gates = {**row.gates, FORMAT_KEY: _reserve_length(row)}
         row.status = "proposed"
         row.origin = ORIGIN_SELECTOR_RESERVE
         row.updated_at = now
@@ -116,10 +136,14 @@ async def offer_more(
                 "title": r.title,
                 "lesson": r.lesson,
                 "week_start": r.week_start.date().isoformat(),
+                **({"video_format": _reserve_length(r)} if video_formats else {}),
             }
             for r in picked
         ],
-        "detail": _detail(len(picked), len(ready)),
+        "detail": (
+            "No reserve ideas match these lengths. Try finding new ideas or choose another length."
+            if video_formats and not picked else _detail(len(picked), len(ready))
+        ),
     }
 
 

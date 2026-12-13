@@ -21,6 +21,8 @@ persisted as `status=rejected, origin=selector_rejected` rows for later sampling
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 import asyncio
 import hashlib
 import json
@@ -34,7 +36,7 @@ from sqlalchemy import or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tce import llm as _llm
-from tce.editorial import lane_profile, lineup, news_rules, solution_names
+from tce.editorial import filmed_repeats, lane_profile, lineup, news_rules, solution_names
 from tce.editorial.common import (
     ORIGIN_AGENT_TALK,
     ORIGIN_OWNER_OVERRIDE,
@@ -75,6 +77,7 @@ SHARD_SIZE = 40
 # Keep provider pressure bounded while still processing every shard.
 MAX_IN_FLIGHT_SHARDS = 3
 RESERVE_POOL_LIMIT = 30
+OWNER_HISTORICAL_BUILD_SLOTS = 8
 EXCERPT_CHARS = 600
 
 EXCLUDED_FETCH_STATUSES = ("excluded", "failed", "unavailable")
@@ -112,28 +115,23 @@ _OUTCOME_LANGUAGE = re.compile(
     re.IGNORECASE,
 )
 
-SYSTEM_PROMPT = """\
-You are the editorial selector for Ziv Raviv's coaching content. You act like an editor \
+_SYSTEM_TEMPLATE = """\
+You are the editorial selector for {editorial_scope}. You act like an editor \
 who was in the room: you pick the few ideas from real evidence (his calls and his team's \
 work) that are worth him saying on camera this week.
 
-Apply the strategy you are given. In short: audience is coaches first, event-industry \
-small business owners second. The offer is Super Coaching (coaching plus AI integration \
-inside the client's business). No call to action: an idea never asks the viewer for \
+{audience_brief} No call to action: an idea never asks the viewer for \
 anything (no strategy session, no booking, no comment, DM or follow asks). His post rules, \
 given with the strategy, win over any call to action the strategy mentions. Never \
 prices, never a giveaway.
 
 Every candidate must pass ALL four gates, each with a one-sentence reason:
-- small_service_business: applies to a small owner-led service business
-- coach_or_event_owner_relevance: a coach or event-business owner would use it in \
-day-to-day work
+{audience_gates}
 - concrete_supported_substance: the cited moments actually support the lesson as stated
 - connects_to_ziv_work: it grows out of Ziv's coaching or his team's delivery
 
 Rules:
-- One lesson per candidate. The idea is the decision or lesson, not the product release.
-- Keep coaching lessons that do not mention AI. Do not turn ideas into AI news commentary.
+{pitch_rules}
 - Cite only moment ids from the pool. Never invent ids.
 - Claims discipline: built, tested, deployed, used and measured are different. Never state \
 an outcome (saved, grew, increased, percentages, more clients) unless a cited moment has \
@@ -162,6 +160,51 @@ a verification_note naming what must be checked before recording.
 reader do something with it), support_strength (how directly the evidence supports it).
 
 Return only JSON matching the schema."""
+
+
+SYSTEM_PROMPT = _SYSTEM_TEMPLATE.format(
+    editorial_scope="Ziv Raviv's coaching content",
+    audience_brief=(
+        "Apply the strategy you are given. In short: audience is coaches first, event-industry "
+        "small business owners second. The offer is Super Coaching (coaching plus AI integration "
+        "inside the client's business)."
+    ),
+    audience_gates=(
+        "- small_service_business: applies to a small owner-led service business\n"
+        "- coach_or_event_owner_relevance: a coach or event-business owner would use it in "
+        "day-to-day work"
+    ),
+    pitch_rules=(
+        "- One lesson per candidate. The idea is the decision or lesson, not the product release.\n"
+        "- Keep coaching lessons that do not mention AI. Do not turn ideas into AI news commentary."
+    ),
+)
+OWNER_SYSTEM_PROMPT = _SYSTEM_TEMPLATE.format(
+    editorial_scope="Ziv Raviv's recording week",
+    audience_brief=(
+        "Ziv records coaching, software he has built, AI news, and copy decisions. His "
+        "audiences include coaches, event owners, AI builders and small-business operators. "
+        "His own businesses and software are sources of demonstrable examples."
+    ),
+    audience_gates=(
+        "- small_service_business: a small business can apply the idea, including through "
+        "the person building or running its software.\n"
+        "- coach_or_event_owner_relevance: name a concrete decision or job for one of Ziv's "
+        "audiences. Use audience builders_operators for AI builders or small-business operators "
+        "when the practical workflow matters to them."
+    ),
+    pitch_rules=(
+        "- For a build, try an on-screen demonstration first. What triggers the software, what "
+        "does it do, and what can the viewer see? Lead the title and lesson with the actual "
+        "capability. A product demonstration can be the whole video. Use a verified public "
+        "name when supplied and central. Reject routine changes without a useful, supported "
+        "demonstration.\n"
+        "- For a sourced AI release, identify what changed and a test the viewer could run. "
+        "For copy, use an evidenced wording decision, its reader and the promise it makes. "
+        "Keep useful coaching ideas. Apply the same citation and claim gates to every idea."
+    ),
+)
+OWNER_AUDIENCE = "builders_operators"
 
 _GATE_SCHEMA = {
     "type": "object",
@@ -220,6 +263,40 @@ OUTPUT_SCHEMA: dict[str, Any] = {
     },
     "required": ["candidates", "rejections"],
 }
+OWNER_OUTPUT_SCHEMA = deepcopy(OUTPUT_SCHEMA)
+_owner_candidate_fields = OWNER_OUTPUT_SCHEMA["properties"]["candidates"]["items"]["properties"]
+_owner_candidate_fields["audience"]["enum"].append(OWNER_AUDIENCE)
+_owner_candidate_fields["copywriting_lesson"] = {
+    "type": "boolean",
+    "description": "True when the cited evidence supports a decision about what to write for a reader, offer or message.",
+}
+_owner_candidate_fields["software_demo"] = {
+    "type": "boolean",
+    "description": "True only for a GitHub-backed software capability that is the subject of the video. "
+                   "Describe the input, software behavior and visible proof in public_angle. "
+                   "A writing or coaching lesson found in a repository is false.",
+}
+OWNER_OUTPUT_SCHEMA["properties"]["candidates"]["items"]["required"].extend(["copywriting_lesson", "software_demo"])
+SOFTWARE_HUNT = "REQUESTED SUBJECT: filmable software built by the team."
+
+_LENGTH_BRIEFS = {
+    "short": "10-20 seconds. Show one small action and its visible payoff in a single shot. Skip the backstory.",
+    "medium": "30-60 seconds. Teach one decision through a concrete worked example and show how to check it.",
+    "regular": "2-3 minutes. Use a supported story or walkthrough with context, a turning point and a takeaway.",
+}
+
+
+def _length_brief(lengths: list[str]) -> str:
+    return (
+        "\nFind only ideas that fit one of the requested lengths below. Set video_format on every "
+        "candidate. Pick the best fit for each lesson and vary the lengths when the evidence supports it. "
+        "Write the actual action, example or story in the lesson and the shot to film in public_angle. "
+        "Reject evidence that cannot support a complete idea at a requested length. "
+        "Never repeat a lesson or invent a result to fill a slot.\n"
+        + "\n".join(f"{kind}: {_LENGTH_BRIEFS[kind]}" for kind in lengths)
+    )
+
+
 
 
 @dataclass
@@ -330,6 +407,28 @@ def _pick_reserve(reserve: list[PoolMoment], limit: int) -> list[PoolMoment]:
                 picked.append(q[depth])
         depth += 1
     return picked
+
+
+def _owner_weekly_reserve(reserve: list[PoolMoment], week: datetime) -> list[PoolMoment]:
+    """Rotate a few historical projects into the existing reserve each week."""
+    projects: dict[str, list[PoolMoment]] = {}
+    for pm in reserve:
+        if pm.source.source_kind == "github_commit_group":
+            repo = (pm.source.meta or {}).get("repo")
+            if repo:
+                projects.setdefault(repo.casefold(), []).append(pm)
+
+    keys = sorted(projects)
+    picked = []
+    week_number = week.toordinal() // 7
+    for i in range(min(OWNER_HISTORICAL_BUILD_SLOTS, len(keys), RESERVE_POOL_LIMIT)):
+        repo = keys[(week_number * OWNER_HISTORICAL_BUILD_SLOTS + i) % len(keys)]
+        moments = sorted(projects[repo], key=_pm_sort_key)
+        picked.append(moments[week_number % len(moments)])
+
+    chosen = {pm.id for pm in picked}
+    rest = [pm for pm in reserve if pm.id not in chosen]
+    return picked + _pick_reserve(rest, RESERVE_POOL_LIMIT - len(picked))
 
 
 def lane_reserve_used_since(label_start: datetime, profile: lane_profile.LaneProfile) -> datetime:
@@ -484,7 +583,12 @@ async def collect_pool(
         for pm in news_moments:
             pm.editorial_notes = notes.get(_coerce_news_id(pm.moment.news_ref), [])
     week.sort(key=_pm_sort_key)
-    picked = [] if source_ids else _pick_reserve(reserve, RESERVE_POOL_LIMIT)
+    if source_ids:
+        picked = []
+    elif profile is None and news_rules.owner_policy(workspace_id):
+        picked = _owner_weekly_reserve(reserve, label_start)
+    else:
+        picked = _pick_reserve(reserve, RESERVE_POOL_LIMIT)
     picked = picked + lane_seeds
     return PoolPlan(
         moments=week + picked,
@@ -663,6 +767,14 @@ def _verified_solution_for_pool_moment(pm: PoolMoment) -> str | None:
     return None
 
 
+def _spoken_length(pm: PoolMoment) -> str | None:
+    """A saved idea can be recovered by the weekly selector after a restart."""
+    if pm.source.source_kind != "spoken_idea" or not news_rules.owner_policy(pm.source.workspace_id):
+        return None
+    value = (pm.source.meta or {}).get("video_format")
+    return value if isinstance(value, str) and value in _LENGTH_BRIEFS else None
+
+
 def _pool_prompt_item(pm: PoolMoment) -> dict[str, Any]:
     m, s = pm.moment, pm.source
     out = {
@@ -679,6 +791,8 @@ def _pool_prompt_item(pm: PoolMoment) -> dict[str, Any]:
         "sensitivity_flags": list(m.sensitivity_flags or []),
         "excerpt_private": (m.excerpt_private or "")[:EXCERPT_CHARS],
     }
+    if length := _spoken_length(pm):
+        out["creator_video_length"] = f"{length}. {_LENGTH_BRIEFS[length]}"
     if pm.editorial_notes:
         out["editor_suggestions_not_evidence"] = pm.editorial_notes
     if verified_name := _verified_solution_for_pool_moment(pm):
@@ -698,6 +812,8 @@ def build_selection_prompt(
     total_moments: int | None = None,
     context: list[PoolMoment] | None = None,
     profile: lane_profile.LaneProfile | None = None,
+    video_formats: list[str] | None = None,
+    scoped: bool = False,
 ) -> str:
     import json
 
@@ -709,6 +825,16 @@ def build_selection_prompt(
         "the whole week."
     )
     lanes_block = [profile.lanes_prompt(max_candidates)] if profile is not None else []
+    if profile is None and pool and news_rules.owner_policy(getattr(pool[0].source, "workspace_id", None)):
+        if max_candidates > MAX_CANDIDATES_CAP:
+            target_line = f"The recording plan calls for up to {max_candidates} distinct ideas across the whole week."
+        lanes_block.append(
+            "For Ziv's build pitches, name the job someone can now do and the proof he can show "
+            "on screen. Use a verified public product name when supplied. For a copy lesson, "
+            "use a real wording decision from the evidence and explain the promise it makes to "
+            "the reader. For news, identify the named feature and propose a concrete test. "
+            "Separate observed results from a demo he could try. Prefer distinct examples."
+        )
     context_block: list[str] = []
     if context:
         # Only the news shard has context. These are the call, commit and
@@ -785,7 +911,10 @@ def build_selection_prompt(
                     "owner-level angle. The anchor rule and the claims rules above still "
                     "apply in full."
                 )
-    # The first three lines are durable headers parsed by tce.editorial.common.
+    # Durable header. A resumed run must preserve its length and source restrictions.
+    if video_formats:
+        target_line = ("Find up to " + str(max_candidates) + " distinct ideas at the requested lengths.\n"
+                       + "VIDEO LENGTHS: " + ",".join(video_formats) + (" (scoped)" if scoped else ""))
     return "\n\n".join(
         [
             f"WEEK STARTING: {week_start.date().isoformat()}\n"
@@ -841,7 +970,7 @@ def _reject(
         "lesson": str(raw.get("lesson") or ""),
         "public_angle": str(raw.get("public_angle") or ""),
         "audience": raw.get("audience")
-        if raw.get("audience") in ("coaches", "event_owners", "both")
+        if raw.get("audience") in ("coaches", "event_owners", "both", OWNER_AUDIENCE)
         else "both",
         "gates": raw.get("gates") if isinstance(raw.get("gates"), dict) else {},
         # Present only on candidates that already passed every gate. They are what
@@ -871,12 +1000,6 @@ RESERVE_CODES = frozenset(
 # them next to five call ideas. In the owner's workspace a week keeps up to this many
 # build ideas that talk about software or AI, when such finalists passed.
 OWNER_BUILD_SLOTS = 2
-_AI_WORDS = re.compile(
-    r"\b(ai|automation|automations|automate|automated|chatbot|claude|chatgpt|gemini|llm)\b",
-    re.IGNORECASE,
-)
-
-
 def _build_led(cand: dict[str, Any]) -> bool:
     """Began in a build: commits are its evidence, or a commit is its saved starter."""
     kinds = {
@@ -893,12 +1016,10 @@ def _build_led(cand: dict[str, Any]) -> bool:
 def _build_topic(cand: dict[str, Any]) -> bool:
     """A build idea that is about software or AI in its own words (18-Oct: a lesson
     merely mined from a commit is a coaching idea, not a code one)."""
-    from tce.editorial.lineup import _CODE_WORDS
-
     if not _build_led(cand):
         return False
     words = " ".join(str(cand.get(k) or "") for k in ("title", "lesson", "public_angle"))
-    return bool(_CODE_WORDS.search(words) or _AI_WORDS.search(words))
+    return lineup.software_subject(cand.get("gates") or {}, words)
 
 
 def keep_build_lane(
@@ -1106,6 +1227,7 @@ def enforce_candidates(
     pool: list[PoolMoment],
     workspace_moment_ids: set[str],
     profile: lane_profile.LaneProfile | None = None,
+    *, software_only: bool = False, video_formats: list[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Apply code-side gates. Returns (accepted, rejected); accepted are unranked.
 
@@ -1113,6 +1235,8 @@ def enforce_candidates(
     evidence is cited, one lane per idea, no invented memory, no method)."""
     gate_names = profile.gate_names if profile is not None else REJECTION_GATES
     audiences = profile.audiences if profile is not None else ("coaches", "event_owners", "both")
+    if profile is None and pool and news_rules.owner_policy(pool[0].source.workspace_id):
+        audiences = (*audiences, OWNER_AUDIENCE)
     by_id = {pm.id: pm for pm in pool}
     accepted: list[dict[str, Any]] = []
     rejected: list[dict[str, Any]] = []
@@ -1322,6 +1446,8 @@ def enforce_candidates(
                 "rank_score": round(rank_score, 4),
                 "citations_private": [_citation(pm) for pm in cited],
             }
+        if cited and news_rules.owner_policy(cited[0].source.workspace_id) and isinstance(raw.get("copywriting_lesson"), bool):
+            out["gates"]["_copywriting_lesson"] = raw["copywriting_lesson"]
         if cited and news_rules.owner_policy(cited[0].source.workspace_id) and primary_kind:
             out["gates"]["_primary_source_kind"] = primary_kind
             if primary_id:
@@ -1333,6 +1459,36 @@ def enforce_candidates(
                 }
                 if len(names) == 1 and None not in names:
                     out["gates"]["_solution_central"] = True
+        if cited and news_rules.owner_policy(cited[0].source.workspace_id):
+            if isinstance(raw.get("software_demo"), bool) or software_only:
+                demonstrated = [
+                    cite for pm, cite in zip(cited, out["citations_private"], strict=True)
+                    if pm.source.source_kind == "github_commit_group"
+                    and lineup.shows_software_behavior(pm.moment.lesson_summary or "")
+                ]
+                out["gates"]["_software_demo"] = bool(
+                    raw.get("software_demo") is not False and primary_kind == "github_commit_group"
+                    and lineup.shows_software_behavior(public_text)
+                    and lineup.has_pinned_build_proof(demonstrated)
+                )
+            if software_only and not out["gates"]["_software_demo"]:
+                rejected.append(_reject(raw, ids, "concrete_supported_substance", "not_software_demo",
+                                        "The requested video needs a demonstrable software capability "
+                                        "with a pinned code citation."))
+                continue
+            chosen = next((_spoken_length(pm) for pm in cited if pm.id == primary_id or len(cited) == 1), None)
+            if chosen or video_formats:
+                from tce.editorial.video_formats import FORMAT_KEY
+
+                length = raw.get("video_format") if video_formats else chosen
+                if length is None and video_formats and len(video_formats) == 1:
+                    # A single choice is already explicit in the creator's request.
+                    length = video_formats[0]
+                if (video_formats and length not in video_formats) or (chosen and length != chosen):
+                    rejected.append(_reject(raw, ids, "unspecified", "wrong_video_length",
+                                            "The idea did not fit a requested video length."))
+                    continue
+                out["gates"][FORMAT_KEY] = length
         if lane_key is not None:
             out["lane"] = lane_key
         accepted.append(out)
@@ -1496,7 +1652,13 @@ Return only JSON matching the schema."""
 RANK_LANES_PROMPT_VERSION = "editorial_rank.v1.lanes"
 
 
-def rank_system_for(profile: Any = None) -> str:
+def rank_system_for(profile: Any = None, *, owner: bool = False) -> str:
+    if profile is None and owner:
+        return RANK_SYSTEM_PROMPT.replace("coaching content", "recording week", 1) + (
+            "\nFor Ziv's AI builders and small-business operators, compare the workflow the "
+            "viewer would see. Different demonstrations can teach the same broad lesson. "
+            "Keep distinct, evidence-backed jobs; collapse repeats of the same demonstration."
+        )
     if profile is None:
         return RANK_SYSTEM_PROMPT
     from tce.editorial.persona import swap
@@ -1837,7 +1999,7 @@ async def _global_rank(
                     ),
                 }
             ],
-            system=rank_system_for(lane_profile.profile_for(ws)),
+            system=rank_system_for(lane_profile.profile_for(ws), owner=news_rules.owner_policy(ws)),
             output_schema=RANK_OUTPUT_SCHEMA,
             # Every finalist remains explicit; reduction rounds can be added if measured
             # prompt size approaches the provider context window.
@@ -1927,6 +2089,104 @@ async def _global_rank(
         )
         result.detail = f"{result.detail} {extra}" if result.detail else extra
     return True, final, rejected
+
+
+async def _filmed_check(
+    session: AsyncSession,
+    ws: uuid.UUID,
+    run_id: uuid.UUID,
+    final: list[dict[str, Any]],
+    result: SelectionResult,
+    coverage: dict[str, Any],
+    activity: Any,
+) -> tuple[bool, list[dict[str, Any]], list[dict[str, Any]]]:
+    """Hold back every idea that would make a video he already filmed again
+    (T-27672). Returns (ok, kept, rejected); not ok means the result and coverage
+    already say why and nothing may be saved, exactly like the ranking."""
+    row: dict[str, Any] = {"stage": "filmed", "status": "skipped", "job_id": None}
+    coverage["filmed"] = row
+    if not final:
+        row["detail"] = "no ideas to check"
+        return True, final, []
+    filmed = await filmed_repeats.filmed_videos(session, ws)
+    row["filmed"] = len(filmed)
+    if not filmed:
+        row["detail"] = "nothing filmed yet"
+        return True, final, []
+
+    req = filmed_repeats.build_request(ws, run_id, filmed, final)
+    activity(f"Checking {len(final)} idea(s) against {len(filmed)} filmed video(s)")
+    try:
+        llm = await _llm.complete(req, requeue_failed=True)
+    except LLMUnavailable as exc:
+        if exc.job_id:
+            result.job_ids.append(exc.job_id)
+        row.update(
+            job_id=str(exc.job_id) if exc.job_id else None,
+            status=exc.status,
+            detail=exc.detail,
+            retry_at=exc.retry_at.isoformat() if exc.retry_at else None,
+        )
+        result.retry_at = exc.retry_at or result.retry_at
+        result.status = exc.status
+        result.detail = (
+            f"the filmed-video check {exc.status}: {exc.detail}. Nothing was saved and "
+            "earlier candidates are untouched; retrying resumes the same check."
+        )
+        return False, [], []
+
+    result.job_ids.append(llm.job_id)
+    row["job_id"] = str(llm.job_id)
+    data = llm.structured if isinstance(llm.structured, dict) else None
+    if data is None:
+        try:
+            data = json.loads(llm.text)
+        except (TypeError, ValueError):
+            data = None
+    if not filmed_repeats.valid_output(data):
+        row.update(status="invalid_output", detail="the filmed-video check returned no verdicts")
+        result.status = "failed"
+        result.detail = (
+            "the filmed-video check returned no usable answer; nothing was saved and "
+            "earlier candidates are untouched. Start a new selection to check again."
+        )
+        return False, [], []
+
+    verdicts = filmed_repeats.read_verdicts(data, filmed, len(final))
+    kept: list[dict[str, Any]] = []
+    rejected: list[dict[str, Any]] = []
+    for i, cand in enumerate(final, start=1):
+        video = verdicts.repeats.get(filmed_repeats.idea_key(i))
+        if video is None:
+            kept.append(cand)
+            continue
+        dup = _reject(
+            cand,
+            cand["moment_ids"],
+            "unspecified",
+            "duplicate_filmed",
+            filmed_repeats.reason_for(video),
+        )
+        dup["job_id"] = cand.get("job_id")
+        dup["filmed_id"] = str(video.id)
+        rejected.append(dup)
+    row.update(
+        status="succeeded",
+        checked=len(final),
+        repeats=len(rejected),
+        repeated=[
+            {"title": r["title"], "filmed_id": r["filmed_id"], "reason": r["reason"]}
+            for r in rejected
+        ],
+        unknown_keys=verdicts.unknown_keys,
+        unanswered=verdicts.unanswered,
+    )
+    if rejected:
+        activity(
+            f"{len(rejected)} of {len(final)} ideas would repeat a video already filmed; "
+            f"proposing {len(kept)}"
+        )
+    return True, kept, rejected
 
 
 # ---------------------------------------------------------------------------
@@ -2062,6 +2322,8 @@ async def select_candidates(
     source_ids: list[uuid.UUID] | None = None,
     adds_only: bool = False,
     week_news_counts: bool = False,
+    software_only: bool = False,
+    video_formats: list[str] | None = None,
 ) -> SelectionResult:
     """Run (or resume) one selection for a week.
 
@@ -2084,13 +2346,50 @@ async def select_candidates(
     # path below is then exactly what it was.
     profile = lane_profile.profile_for(ws)
     cap = profile.max_candidates if profile is not None else MAX_CANDIDATES_CAP
+    if profile is None and not source_ids and news_rules.owner_policy(ws):
+        cap = lineup.week_limit(ws)
     max_candidates = max(0, min(int(max_candidates), cap))
-    system_prompt = profile.system_prompt if profile is not None else SYSTEM_PROMPT
+    owner_editorial = profile is None and news_rules.owner_policy(ws)
+    software_only = software_only and owner_editorial
+    from tce.editorial.video_formats import FORMAT_KEY, assignment, normalize_formats
+
+    lengths = normalize_formats(video_formats) if video_formats else []
+    if lengths and not owner_editorial:
+        raise ValueError("Length selection is unavailable here.")
+    # A targeted search adds to the list. A short search cannot withdraw
+    # every medium or regular topic the owner already considered for this week.
+    if lengths:
+        adds_only = True
+    system_prompt = OWNER_SYSTEM_PROMPT if owner_editorial else SYSTEM_PROMPT
+    if lengths:
+        system_prompt += _length_brief(lengths)
+    elif owner_editorial and max_candidates > 15:
+        system_prompt += (
+            "\nLook for distinct, filmable lessons at three lengths. For a full week aim for "
+            "30 single actions with a visible payoff in 10-20 seconds, 10 worked examples "
+            "that teach a decision and a check in 30-60 seconds, and 10 regular stories "
+            "of 2-3 minutes that need context. Write the actual action and payoff into lesson. Never pad "
+            "the list, repeat a takeaway or weaken the evidence rules to reach the goal."
+        )
+    if software_only:
+        system_prompt += (
+            "\n" + SOFTWARE_HUNT + " Return only true software_demo candidates. Explain the trigger, "
+            "what the software does and what the viewer will see in plain words. Prefer distinct "
+            "working features with a demonstrated or measured source and pinned code reference. "
+            "A copy or coaching lesson sourced from a commit does not fill a requested code slot."
+        )
+    if profile is not None:
+        system_prompt = profile.system_prompt
     output_schema = (
         lane_profile.output_schema_for(OUTPUT_SCHEMA, profile)
         if profile is not None
-        else OUTPUT_SCHEMA
+        else (OWNER_OUTPUT_SCHEMA if owner_editorial else OUTPUT_SCHEMA)
     )
+    if lengths:
+        output_schema = deepcopy(output_schema)
+        item = output_schema["properties"]["candidates"]["items"]
+        item["properties"]["video_format"] = {"type": "string", "enum": lengths}
+        item["required"].append("video_format")
     gate_names = profile.gate_names if profile is not None else REJECTION_GATES
     run_id = selection_run_id or uuid.uuid4()
 
@@ -2127,7 +2426,9 @@ async def select_candidates(
                 "included": plan.reserve_included,
                 "omitted": plan.reserve_eligible - plan.reserve_included,
                 "policy": f"evergreen reserve: at most {RESERVE_POOL_LIMIT} unused earlier "
-                "moments, newest first, round robin across sources",
+                "moments, newest first, round robin across sources"
+                + (f", with up to {OWNER_HISTORICAL_BUILD_SLOTS} historical projects rotated weekly"
+                   if not source_ids and profile is None and news_rules.owner_policy(ws) else ""),
             },
             "shards": [],
             "considered": 0,
@@ -2157,7 +2458,17 @@ async def select_candidates(
                     session, ws, resumed_context, include_standing=False
                 ):
                     pool_by_id.setdefault(pm.id, pm)
+            if owner_editorial and SOFTWARE_HUNT in (specs[0].request.system or ""):
+                software_only = True
             stored_max = parse_selection_header(specs[0].request.messages[0]["content"])
+            stored_lengths = (stored_max or {}).get("video_formats", [])
+            if (lengths and set(lengths) != set(stored_lengths)) or (stored_lengths and not owner_editorial):
+                result.status = "failed"
+                result.detail = "These lengths differ from the original selection. Start a fresh selection."
+                return result
+            if stored_lengths:
+                lengths = stored_lengths
+                adds_only = True
             if stored_max and stored_max["max_candidates"] is not None:
                 max_candidates = result.max_candidates = stored_max["max_candidates"]
             in_run = {i for s in specs for i in s.moment_ids}
@@ -2205,6 +2516,8 @@ async def select_candidates(
                     total_moments=len(plan.moments),
                     context=contexts.get(i),
                     profile=profile,
+                    video_formats=lengths,
+                    scoped=bool(source_ids),
                 )
                 specs.append(
                     ShardSpec(
@@ -2349,7 +2662,8 @@ async def select_candidates(
                     if i in pool_by_id
                 ]
                 raw_candidates = data.get("candidates") or []
-                acc, rej = enforce_candidates(raw_candidates, shard_pool, ws_ids, profile=profile)
+                acc, rej = enforce_candidates(raw_candidates, shard_pool, ws_ids, profile=profile,
+                                              software_only=software_only, video_formats=lengths)
                 accounted = {
                     str(i)
                     for c in raw_candidates
@@ -2460,10 +2774,15 @@ async def select_candidates(
             .scalars()
             .all()
         )
+        # Refreshing a week must not discard a length the creator already chose.
+        protected = {
+            row.id: row for row in existing
+            if owner_editorial and row.status == "proposed" and assignment(row)
+        }
         kept_sets = {
             frozenset(str(i) for i in row.moment_ids)
             for row in existing
-            if row.status in USED_STATUSES and row.moment_ids
+            if (row.status in USED_STATUSES or row.id in protected) and row.moment_ids
         }
 
         # Ideas from OTHER weeks that are still on his list. Same-week repeats are
@@ -2491,6 +2810,8 @@ async def select_candidates(
             .all()
         )
 
+        if protected and not adds_only:
+            on_the_list = [*protected.values(), *on_the_list]
         deduped = []
         for cand in accepted:
             if frozenset(cand["moment_ids"]) in kept_sets:
@@ -2621,6 +2942,16 @@ async def select_candidates(
             )
         final = kept
 
+        # The word check cannot see a rewording (T-27672: the 18 Oct lead video came
+        # back on 30 Nov in new words). One model question against everything he
+        # has filmed, before anything is saved.
+        filmed_ok, final, filmed_rejected = await _filmed_check(
+            session, ws, run_id, final, result, coverage, activity
+        )
+        if not filmed_ok:
+            return result
+        rejected.extend(filmed_rejected)
+
         # Third lane: the floor, the margin and the ceiling, applied to the week's
         # set as a whole because they are about the week, not about one idea. With
         # no news in the set this is a no-op and `final` is returned untouched.
@@ -2666,7 +2997,7 @@ async def select_candidates(
         # it may only replace rows drawn from its own moments, never the rest of
         # the week he has not looked at yet.
         for row in existing:
-            if not _supersedable(row, scoped_ids, adds_only):
+            if row.id in protected or not _supersedable(row, scoped_ids, adds_only):
                 continue
             # He added it past the gates himself; a new run does not get to undo that.
             if row.origin == ORIGIN_OWNER_OVERRIDE:
@@ -2776,6 +3107,12 @@ async def select_candidates(
             if reserve and news_rules.is_news_led(rej.get("citations_private") or []):
                 reserve = False
             gates["_reserve"] = reserve
+            # Preserve the creator's length if a rejected idea is added anyway.
+            # Ignore private metadata supplied in a raw model rejection.
+            if len(lengths) == 1:
+                gates[FORMAT_KEY] = lengths[0]
+            elif not reserve or gates.get(FORMAT_KEY) not in lengths:
+                gates.pop(FORMAT_KEY, None)
             session.add(
                 TopicCandidate(
                     workspace_id=ws,

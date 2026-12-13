@@ -487,7 +487,7 @@ IDEA = {
     "pillar": "Coaching", "topic": "How to price a package", "existing_topic": True,
     "why": "Three ways to price fits three steps.",
     "idea": "Three ways to price a coaching package, from an hourly rate to a monthly plan.",
-    "steps": [{"step": s.id, "line": f"Line for {s.label}"} for s in GBB.steps],
+    "steps": [{"step": s.id, "line": f"Film {s.label}", "say": f"Line for {s.label}"} for s in GBB.steps],
     "confirm": ["That you moved clients to a monthly plan this year"],
 }
 

@@ -118,6 +118,8 @@ def system_for(persona: Any = None) -> str:
     )
     if persona.language == "he":
         intro += f"\nAnswer {name} in Hebrew, the way an Israeli talks to a friend."
+    elif persona.language == "fr":
+        intro += f"\nAnswer {name} in French, the way a French speaker talks to a friend."
     return swap(SYSTEM, ((_OWNER_INTRO, intro),))
 
 
@@ -281,6 +283,26 @@ async def _next_seq(db: AsyncSession, ws: uuid.UUID, thread_id: uuid.UUID) -> in
 # ---------------------------------------------------------------------------
 
 
+_LENGTH_GUIDE = (
+    "Short or super short is one move and payoff in 10-20 seconds. "
+    "Medium or one minute is a worked example and check in 30-60 seconds. "
+    "Regular is a complete story with context in 2-3 minutes. "
+    "These are video lengths, independent of the source, trend or opening. "
+    "Short or medium excludes regular. A suggestion is not a saved choice. "
+    "The owner can filter or save a length on Topics and This week, or resize an existing "
+    "script with Rewrite script for this length. Never claim a change from a discussion."
+)
+
+
+def _length_note(item):
+    if not item.get("video_length"):
+        return ""
+    status = "suggested" if item.get("video_length_suggested") else (
+        "chosen" if item.get("video_format") else "default"
+    )
+    return f", {item['video_length']} ({status})"
+
+
 async def build_context(
     db: AsyncSession, ws: uuid.UUID, thread: EditorialThread
 ) -> tuple[str, str | None, uuid.UUID | None, int | None]:
@@ -290,13 +312,18 @@ async def build_context(
     room thread has none, which is why the room can talk about the week but can
     only ever hand him back a suggestion in prose.
     """
+    from tce.editorial import news_rules
+
     if thread.context_type == "topic":
-        return await _topic_context(db, ws, thread.context_id)
-    if thread.context_type == "packet":
-        return await _packet_context(db, ws, thread.context_id)
-    if thread.context_type == "week":
-        return await _week_context(db, ws), None, None, None
-    return await _room_context(db, ws), None, None, None
+        content, target, key, version = await _topic_context(db, ws, thread.context_id)
+    elif thread.context_type == "packet":
+        content, target, key, version = await _packet_context(db, ws, thread.context_id)
+    else:
+        builder = _week_context if thread.context_type == "week" else _room_context
+        content, target, key, version = await builder(db, ws), None, None, None
+    if news_rules.owner_policy(ws):
+        content += "\n\n" + _LENGTH_GUIDE
+    return content, target, key, version
 
 
 async def _topic_context(
@@ -319,6 +346,14 @@ async def _topic_context(
         "Its brief, block by block. These are the only fields you may propose "
         "changes to, by their exact key:",
     ]
+    from tce.editorial import news_rules
+
+    if news_rules.owner_policy(ws):
+        from tce.editorial.topic_video_details import length_details
+        from tce.editorial.voice_agent import current_packet
+
+        details = length_details(candidate, await current_packet(db, ws, candidate.id))
+        lines.insert(2, "Video length " + _length_note(details).removeprefix(", "))
     stored = brief.brief or {}
     for field in BRIEF_FIELDS:
         value = (stored.get(field) or "").strip()
@@ -344,6 +379,15 @@ async def _packet_context(
         "Talking points (field key `bullets`, one line each; to change line 3 use "
         "the key `bullets.2`, counting from zero):",
     ]
+    from tce.editorial import news_rules, packets
+
+    if news_rules.owner_policy(ws):
+        candidate = await db.get(TopicCandidate, packet.candidate_id)
+        if candidate and candidate.workspace_id == ws:
+            timing = packets.format_script_check(candidate, packet)
+            lines.insert(1, f"Estimated read time {timing['seconds']} seconds.")
+            if kind := packets._script_length(candidate):
+                lines.insert(2, packets._format_prompt(kind))
     for index, bullet in enumerate(packet.bullets or []):
         lines.append(f"  [{index}] {bullet}")
     lines.append("")
@@ -376,13 +420,16 @@ async def _week_context(db: AsyncSession, ws: uuid.UUID) -> str:
         return " - filmed already" if item.get("filmed") else ""
 
     lines = ["This is his recording list for the week.", ""]
+    if "format_targets" in payload:
+        lines.append(f"Weekly targets: {payload['format_targets']}.")
     for item in payload["primary"]:
-        lines.append(f"{item['rank']}. {item['title']} ({item['lane_label']}){done(item)}")
+        length = _length_note(item)
+        lines.append(f"{item['rank']}. {item['title']} ({item['lane_label']}{length}){done(item)}")
     if payload["reserve"]:
         lines.append("")
         lines.append("In reserve:")
         for item in payload["reserve"]:
-            lines.append(f"- {item['title']} ({item['lane_label']}){done(item)}")
+            lines.append(f"- {item['title']} ({item['lane_label']}{_length_note(item)}){done(item)}")
     lines.append("")
     if any(item.get("filmed") for item in payload["primary"] + payload["reserve"]):
         lines.append(
@@ -403,7 +450,7 @@ async def _room_context(db: AsyncSession, ws: uuid.UUID) -> str:
     # status "proposed" it named topics already chosen for this week, and a topic
     # he had a take of once it came back from Put away, as still waiting.
     waiting = await inbox_service.list_topics(db, ws, filter_key="best", limit=15)
-    titles = [t["title"] for t in waiting["topics"]]
+    titles = [t["title"] + _length_note(t) for t in waiting["topics"]]
     lines = [week, "", "Ideas still waiting for a decision:"]
     lines += [f"- {t}" for t in titles] or ["- (none)"]
     lines.append("")

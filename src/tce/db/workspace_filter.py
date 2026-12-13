@@ -37,6 +37,11 @@ GLOBAL_TABLES = frozenset({
     "prompt_versions",
     "audit_logs",
     "notifications",
+    # 8-Dec (T-28067): one Hootsuite connection serves a whole person-switch group, so a
+    # row made in Leor's workspace is read from Faye's. tce.production.hootsuite filters
+    # these explicitly by the group's workspaces on every read.
+    "hootsuite_apps",
+    "hootsuite_connections",
 })
 
 
@@ -125,7 +130,9 @@ def owner_workspace_ids() -> set[uuid.UUID]:
     )
 
 
-SUPPORTED_LANGUAGES = frozenset({"en", "he"})
+# 8-Dec: French (a French client workspace, IH4U), handled like Hebrew: recognised,
+# edited, captioned and written in its own language.
+SUPPORTED_LANGUAGES = frozenset({"en", "he", "fr"})
 
 
 def workspace_languages() -> dict[uuid.UUID, str]:
@@ -156,6 +163,38 @@ def workspace_language(workspace_id: uuid.UUID | str | None = None) -> str:
     except ValueError:
         return "en"
     return workspace_languages().get(ws, "en")
+
+
+# 9-Dec: a speaker's own names ("Malki" was heard as "Maliki"). The worker cuts at the
+# same length, so the model's prompt stays small.
+ASR_HINT_MAX_CHARS = 200
+
+
+def workspace_asr_hints(workspace_id: uuid.UUID | str | None) -> str:
+    """The words TCE_ASR_HINT_WORDS lists for this workspace ("" when none), cut at a
+    whole word so they fit ASR_HINT_MAX_CHARS. Bad entries are skipped."""
+    from tce.settings import settings
+
+    if workspace_id is None:
+        return ""
+    try:
+        ws = workspace_id if isinstance(workspace_id, uuid.UUID) else uuid.UUID(str(workspace_id))
+    except ValueError:
+        return ""
+    for part in (getattr(settings, "asr_hint_words", "") or "").split(";"):
+        ws_text, _, words = part.strip().partition(":")
+        try:
+            if uuid.UUID(ws_text.strip()) != ws:
+                continue
+        except ValueError:
+            continue
+        kept: list[str] = []
+        for word in words.split():
+            if len(" ".join([*kept, word])) > ASR_HINT_MAX_CHARS:
+                break
+            kept.append(word)
+        return " ".join(kept)
+    return ""
 
 
 def workspace_scope_clause(model: Any, workspace_id: uuid.UUID | None = None) -> Any:
