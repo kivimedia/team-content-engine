@@ -520,7 +520,7 @@ class EditorRecord:
             else:
                 entry["layout_status"] = "proposed"
                 for key in ("layout_approved_at", "layout_approved_by", "layout_approved_version",
-                            "layout_approved_draft_version", "write_requested_at", "write_requested_by"):
+                            "layout_approved_draft_version", "write_requested_at", "write_requested_by", "write_discussion"):
                     entry.pop(key, None)
             history.append({"layout": "approved" if approve else "reopened", "at": at, "by": by,
                             "layout_version": int((layout or {}).get("version") or 0), "draft_version": int(current.get("version") or 0)})
@@ -537,7 +537,7 @@ class EditorRecord:
 
         return self._change(n, work)
 
-    def request_write(self, n: int, *, by: str) -> dict[str, Any]:
+    def request_write(self, n: int, *, by: str, discussion: str = "") -> dict[str, Any]:
         current = next((c for c in self.chapters() if c["n"] == n), None)
         if current is None:
             raise KeyError(n)
@@ -551,6 +551,7 @@ class EditorRecord:
                 return {"write_requested_at": entry["write_requested_at"], "already": True}
             entry["write_requested_at"] = at
             entry["write_requested_by"] = by
+            entry["write_discussion"] = discussion[:4000]
             return {"write_requested_at": at, "already": False}
 
         return self._change(n, work)
@@ -698,11 +699,40 @@ class BookStore:
             return state["episodes"]
 
 
-def summary(store: BookStore) -> list[dict[str, Any]]:
+_EDITOR_RUNS = Path("/opt/kmbot-activity/book-editor/live")
+
+
+def _writing_versions(record: EditorRecord) -> set[tuple[int, int]]:
+    """KM Bot's live per-run markers, narrowed to writes of this book's version files."""
+    result: set[tuple[int, int]] = set()
+    now = time.time()
+    try:
+        runs = list(_EDITOR_RUNS.iterdir())
+    except OSError:
+        return result
+    for run in runs:
+        try:
+            stat = run.stat()
+            if not 0 <= now - stat.st_mtime < 30 or not 0 < stat.st_size < 8192 or run.is_symlink() or not run.is_file():
+                continue
+            row = json.loads(run.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(row, dict) or row.get("agent") != "book-editor" or row.get("tool") not in ("Write", "Edit"):
+            continue
+        path = Path(str(row.get("detail") or ""))
+        match = _VERSION_FILE.fullmatch(path.name)
+        if match and path.parent in (record.dir, Path(record.dir.name), Path(".")):
+            result.add((int(match[1]), int(match[2])))
+    return result
+
+
+def summary(store: BookStore, chapters: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """The chapter list as the page draws it."""
     state = store.state()
+    writing = _writing_versions(store.record) if store.record is not None else set()
     out = []
-    for c in store.chapters():
+    for c in (chapters if chapters is not None else store.chapters()):
         if store.record is not None:
             entry = {"status": c["status"], "at": c.get("status_at")}
         else:
@@ -715,9 +745,17 @@ def summary(store: BookStore) -> list[dict[str, Any]]:
             "readable": readable,
             "phase": c.get("phase", ""),
             "phase_words": c.get("phase_words", ""),
+            "recap": c.get("recap", "") if readable else "",
+            "next_question": c.get("next_question", "") if readable else "",
+            "layout": c.get("layout"),
+            "outline": c.get("outline", ""),
+            "layout_approved_at": c.get("layout_approved_at"),
+            "layout_notes": c.get("layout_notes", []),
             "big_idea": (c.get("layout") or {}).get("big_idea", ""),
             "layout_status": c.get("layout_status", ""),
             "write_requested_at": c.get("write_requested_at"),
+            "writing": (c.get("phase") in ("approved_unwritten", "ready")
+                        and any(n == c["n"] and version > c.get("version", 0) for n, version in writing)),
             "n": c["n"], "title": c["title"], "part": c.get("part", ""),
             "paragraphs": len(c["paragraphs"]) if readable else 0, "words": words,
             "minutes": max(1, round(words / 150)) if words else 0,

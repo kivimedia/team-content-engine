@@ -209,6 +209,54 @@ def _dynamic_beats(fmt: Format, shots: list[dict[str, Any]]) -> tuple[list[dict[
     return beats, missing
 
 
+def price_cards(moments, shots, pictures):
+    """Only pair correctly timed labels with one uniquely named item on this upload."""
+    from tce.hooks import formats
+
+    speech = " ".join(str(s.get("text") or "") for s in shots)
+    speech = " ".join(speech.split())
+    beats, _ = _dynamic_beats(formats.BY_ID["what-it-costs"], shots)
+    amounts = list(_COST.finditer(speech))
+    linked = []
+    if len(amounts) == len(beats):
+        previous = 0
+        for match, beat in zip(amounts, beats, strict=True):
+            clause = re.split(r"[?!.,;:\n]", speech[previous:match.start()])[-1]
+            previous = match.end()
+            if beat["text"].startswith("TOTAL "):
+                continue
+            names = re.findall(r"\w+", clause.casefold())[-8:]
+            terms = " " + " ".join(names) + " "
+            ids = []
+            for pic in pictures:
+                item = " ".join(re.findall(r"\w+", str(pic.get("note") or "").casefold()))
+                if pic.get("id") and len(item) >= 3 and f" {item} " in terms:
+                    ids.append(pic["id"])
+            if len(ids) == 1:
+                linked.append((beat, ids[0]))
+    result = []
+    for original in moments:
+        row = {k: v for k, v in original.items() if k not in ("price_image", "price_picture")}
+        for beat, picture in linked:
+            if row.get("at") == beat["at"] and _is_beat(row, beat["text"]):
+                row["price_picture"] = picture
+        result.append(row)
+    return result
+
+
+def _total_conflicts(labels):
+    from decimal import Decimal
+
+    if len(labels) < 3 or not labels[-1].startswith("TOTAL "):
+        return False
+    amounts = [re.fullmatch(r"([$€£₪])\s?(\d+(?:,\d{3})*(?:\.\d{1,2})?)", label)
+               for label in [*labels[:-1], labels[-1].removeprefix("TOTAL ")]]
+    if not all(amounts) or len({m[1] for m in amounts}) != 1:
+        return False
+    values = [Decimal(m[2].replace(",", "")) for m in amounts]
+    return sum(values[:-1]) != values[-1]
+
+
 def ensure_beats(
     moments: list[dict[str, Any]], shots: list[dict[str, Any]], fmt: Format | None, *, keep_first: bool = False
 ) -> tuple[list[dict[str, Any]], str, list[str]]:
@@ -292,6 +340,8 @@ def receipt(fmt: Format, shots: list[dict[str, Any]], moments: list[dict[str, An
     if fmt.id in _DYNAMIC:
         beats, missing = _dynamic_beats(fmt, shots)
         expected = [m["text"] for m in beats]
+        if fmt.id == "what-it-costs" and _total_conflicts(expected):
+            missing.append("a total that matches the stated prices")
     else:
         expected, missing = [b.word.upper() for b in fmt.beats], []
     # The approved source cutaway prints "Source: <credit>" in its own band.

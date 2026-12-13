@@ -700,3 +700,41 @@ async def test_posting_waits_while_the_video_is_being_edited_again(client, edito
         headers=AUTH, json={"platforms": ["linkedin"]},
     )
     assert res.status_code == 409 and "being edited again" in res.json()["detail"]
+
+
+@pytest.mark.parametrize("result", ["synced", "conflict", "missing"])
+async def test_reexport_reuses_earlier_verified_doc(client, editorial_sessionmaker, monkeypatch, result):
+    from tce.editorial import doc_sync
+    from tce.models.editorial import ExportIntent
+
+    cand = _candidate()
+    first, packet = _packet(cand), _packet(cand)
+    first.status, packet.status, packet.version = "superseded", "ready", 2
+    first.google_doc_id = "doc-link"
+    first.google_doc_url = "https://docs.google.com/document/d/doc-link/edit"
+    first.google_doc_access = {"verified": True}
+    intent = ExportIntent(workspace_id=WS, packet_id=first.id, packet_version=1,
+                          marker=f"TCE-{first.id}-v1", document_id=first.google_doc_id,
+                          document_url=first.google_doc_url, status="verified",
+                          access_readback=first.google_doc_access)
+    await _seed(editorial_sessionmaker, cand, first, packet, intent)
+    monkeypatch.setattr(settings, "editor_default_workspace_id", str(WS))
+    monkeypatch.setattr(settings, "production_google_export", "gws")
+    fake = FakeGoogle()
+    monkeypatch.setattr(prod, "google_client", lambda: fake)
+
+    async def reuse(db, ws, cid):
+        assert cid == cand.id and ws == WS
+        if result == "synced":
+            latest = await db.get(RecordingPacket, packet.id)
+            latest.google_doc_id, latest.google_doc_url = first.google_doc_id, first.google_doc_url
+            latest.google_doc_access = {"verified": True}
+            await db.commit()
+        return {"status": result, "packet_id": str(packet.id), "doc_id": first.google_doc_id}
+
+    monkeypatch.setattr(doc_sync, "sync_candidate", reuse)
+    r = await client.post(f"/api/v1/production/packets/{packet.id}/export", headers=AUTH)
+    assert r.status_code == (200 if result == "synced" else 409)
+    if result == "synced":
+        assert r.json()["google_doc_id"] == first.google_doc_id
+    assert not getattr(fake, "written", None)

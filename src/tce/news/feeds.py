@@ -57,6 +57,13 @@ BLOCKED_HOSTS = frozenset(
 
 FAILURES_BEFORE_ALARM = 3
 
+CODEX_STABLE_FEED = "https://api.github.com/repos/openai/codex/releases/latest"
+VSCODE_STABLE_FEED = "https://code.visualstudio.com/feed.xml"
+OWNER_BUILDER_FEEDS = [
+    ("Codex CLI stable releases", CODEX_STABLE_FEED, "json", "1b", "openai"),
+    ("VS Code stable releases", VSCODE_STABLE_FEED, "atom", "1b", "microsoft"),
+]
+
 _NS = {
     "atom": "http://www.w3.org/2005/Atom",
     "content": "http://purl.org/rss/1.0/modules/content/",
@@ -321,6 +328,34 @@ def parse_anthropic_html(body: str, source_url: str) -> list[ParsedItem]:
 
 
 def parse_feed(kind: str, body: str, *, source_url: str = "") -> list[ParsedItem]:
+    # The latest-release API returns a single object. Its 'url' is a JSON
+    # resource. The announcement a viewer can read lives at 'html_url'.
+    if source_url == CODEX_STABLE_FEED:
+        release = json.loads(body)
+        if not isinstance(release, dict) or not release.get("html_url"):
+            raise ValueError("invalid Codex release")
+        if release.get("prerelease") or release.get("draft"):
+            return []
+        # The full notes also list unrelated fixes and every merged PR. Keep
+        # the reader-facing feature summary for matching and the full primary
+        # URL for verification once the story qualifies.
+        notes = release.get("body") or ""
+        features = re.search(r"^## New Features\s*$\n(.*?)(?=^## |\Z)", notes, re.M | re.S)
+        summary = features.group(1) if features else notes
+        return [ParsedItem(
+            external_id=str(release.get("id") or release["html_url"]),
+            title=f"Codex CLI {release.get('name') or release.get('tag_name')}",
+            url=release["html_url"],
+            summary=strip_markup(summary[:6000]) or None,
+            published_at=_parse_date(release.get("published_at")),
+        )]
+    if source_url == VSCODE_STABLE_FEED:
+        releases = [
+            item for item in parse_atom_or_rss(body)
+            if re.fullmatch(r"Visual Studio Code \d+\.\d+(?:\.\d+)?", item.title)
+            and item.published_at
+        ]
+        return sorted(releases, key=lambda item: item.published_at, reverse=True)[:1]
     if kind == "json":
         return parse_json_feed(body)
     if kind == "html":
@@ -328,6 +363,30 @@ def parse_feed(kind: str, body: str, *, source_url: str = "") -> list[ParsedItem
             raise ValueError("no HTML announcement parser configured for this source")
         return parse_anthropic_html(body, source_url)
     return parse_atom_or_rss(body)
+
+
+async def ensure_owner_builder_feeds(session: Any, workspace_id: uuid.UUID) -> None:
+    """Register the two stable release feeds, preserving every existing row."""
+    from sqlalchemy.dialects.postgresql import insert as postgres_insert
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    from tce.editorial.news_rules import owner_policy
+
+    if not owner_policy(workspace_id):
+        return
+    urls = [url for _, url, *_ in OWNER_BUILDER_FEEDS]
+    existing = set((await session.scalars(select(NewsFeed.url).where(
+        NewsFeed.workspace_id == workspace_id, NewsFeed.url.in_(urls),
+    ))).all())
+    missing = [
+        dict(id=uuid.uuid4(), workspace_id=workspace_id, name=name, url=url,
+             kind=kind, tier=tier, vendor=vendor, enabled=True)
+        for name, url, kind, tier, vendor in OWNER_BUILDER_FEEDS if url not in existing
+    ]
+    if missing:
+        insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else postgres_insert
+        await session.execute(insert(NewsFeed).values(missing).on_conflict_do_nothing(
+            index_elements=[NewsFeed.workspace_id, NewsFeed.url],
+        ))
 
 
 async def fetch_feed(
