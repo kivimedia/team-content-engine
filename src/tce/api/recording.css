@@ -63,8 +63,9 @@ main { width: min(100%, 980px); margin: 0 auto; }
 .record-facts .record-trend { background: #eee7fb; color: #563384; }
 .record-facts .record-unassigned { background: #eff1f4; color: #455264; font-weight: 600; }
 /* T-28929: the label that picks a hook reads as a tap target, 44px tall on a phone. */
-.record-facts .record-pick { display: inline-flex; align-items: center; min-height: 44px; border: 2px solid var(--lake); background: var(--white); color: var(--ink); font-weight: 750; cursor: pointer; }
+.record-facts .record-pick { display: inline-flex; align-items: center; gap: 0.3em; min-height: 44px; border: 2px solid var(--lake); background: var(--white); color: var(--ink); font-weight: 750; cursor: pointer; }
 .record-facts .record-pick bdi { color: var(--lake); font-weight: 900; text-decoration: underline; }
+.record-facts.record-pick-row { margin-top: 12px; }
 .hook-pick-head { justify-self: stretch; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 #hookPickSheet .visual-hook-swap-item .visual-hook-ready { min-height: 48px; padding: 0 16px; }
 #hookPickClip { height: min(32dvh, 280px); }

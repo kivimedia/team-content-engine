@@ -1267,9 +1267,15 @@ function rebindIdeas(ideas, next) {
     if (facts.estimate > 0) chip("estimate", "Script estimate", [facts.estimate + " sec"]);
     if (facts.trends.length) chip("trend", "Trend", facts.trends);
     if (facts.hooks.length) chip("hook", "Visual hook", facts.hooks);
+    let pickRow = null;
     if (facts.status === "No hook assigned" && hookPickerAllowed(idea)) {
       // T-28929: this label picks a hook; the rest of the card still opens the recording.
+      // It sits on its own row at the bottom edge of the card, so a tap on the middle
+      // of the card still opens the video.
       const tag = chip("unassigned", facts.status, ["Pick one"]);
+      pickRow = document.createElement("div");
+      pickRow.className = "record-facts record-pick-row";
+      pickRow.appendChild(tag);
       tag.classList.add("record-pick");
       tag.setAttribute("role", "button");
       tag.tabIndex = 0;
@@ -1287,6 +1293,7 @@ function rebindIdeas(ideas, next) {
     const title = host.querySelector("strong");
     if (title) title.after(row);
     else host.appendChild(row);
+    if (pickRow) host.appendChild(pickRow);
   }
 
   function renderContinueQueue() {
