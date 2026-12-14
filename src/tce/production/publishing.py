@@ -259,9 +259,11 @@ LIMITS = {
 _HASHTAG = re.compile(r"(?<![\w#])#[\w֐-׿]+")
 
 
+# 14-Dec, James on the new-client test: "TCE posts only to the owner's own accounts" made
+# a client ask "am I the owner? does it post for me?". Said like the Hebrew line already is.
 CLIENT_POSTING_DETAIL = (
-    "TCE posts only to the owner's own accounts. Copy this post and publish it from your own "
-    "Instagram, Facebook page, YouTube and TikTok."
+    "TCE does not post for you. Download the finished video, copy the post for each platform, "
+    "and post it from your own Instagram, Facebook page, YouTube and TikTok."
 )
 CLIENT_POSTING_DETAIL_HE = (
     "TCE לא מפרסם בשבילך. מורידים את הסרטון המוכן, מעתיקים את הפוסט של כל פלטפורמה, "
