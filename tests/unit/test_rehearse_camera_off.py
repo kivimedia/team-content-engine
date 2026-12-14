@@ -126,13 +126,24 @@ def test_record_studio_rehearsal_walks_the_script_with_the_camera_off(studio, wi
                 " return t === b || b.contains(t); }"
             )
             assert hit
+            # With the Aa panel open, a tap on the button only puts the panel away
+            # (test_recording_calmer_controls taps the top of the words to close it).
+            page.click("#readerSettingsButton")
+            assert page.locator("#readerSettings").is_visible()
+            page.click("#reader", position={"x": 40, "y": 40})
+            assert page.locator("#readerSettings").is_hidden()
+            assert page.locator("#rehearseSheet").is_hidden()
             button.click()
             sheet = page.locator("#rehearseSheet")
             assert sheet.is_visible()
             # Honest either way: "off" only when no camera track is live, else "nothing is recorded".
             kicker = page.locator("#rehearseKicker").inner_text().upper()
-            live = page.evaluate("[...document.querySelectorAll('video')].some(v => v.srcObject && v.srcObject.getVideoTracks().some(t => t.readyState === 'live'))")
-            assert kicker.endswith("NOTHING IS RECORDED" if live else "CAMERA AND MICROPHONE OFF"), (kicker, live)
+            live = page.evaluate(
+                "[...document.querySelectorAll('video')].some(v => v.srcObject && v.srcObject.getVideoTracks().some(t => t.readyState === 'live'))"
+            )
+            assert kicker.endswith(
+                "NOTHING IS RECORDED" if live else "CAMERA AND MICROPHONE OFF"
+            ), (kicker, live)
             assert sheet.evaluate(
                 "s => { const r = s.getBoundingClientRect();"
                 " return r.top <= 0 && r.height >= innerHeight - 1; }"

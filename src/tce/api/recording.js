@@ -1493,7 +1493,15 @@ function rebindIdeas(ideas, next) {
       rehearse.className = "visual-hook-how reader-rehearse";
       rehearse.setAttribute("aria-haspopup", "dialog");
       rehearse.textContent = "Rehearse first";
-      rehearse.addEventListener("click", () => openRehearsal());
+      // The Aa panel closes on any pointerdown outside it; a tap meant to put it
+      // away only does that, as a tap anywhere else on the words would.
+      rehearse.addEventListener("pointerdown", () => {
+        rehearse.dataset.closing = document.getElementById("readerSettings")?.hidden === false ? "1" : "";
+      });
+      rehearse.addEventListener("click", () => {
+        if (rehearse.dataset.closing) { rehearse.dataset.closing = ""; return; }
+        openRehearsal();
+      });
       reader.appendChild(rehearse);
     }
     // The opening is the first thing he says, so in Points it is the first line,
