@@ -570,6 +570,8 @@
     "Everything is decided. The next weekly run collects new evidence.": "הכול הוחלט. הסבב השבועי הבא יביא רעיונות חדשים.",
     "The order here is the order you record in.": "הסדר כאן הוא סדר ההקלטה.",
     "What still needs you: recorded, being edited, or waiting to go out.": "מה שעוד מחכה לך: הוקלט, בעריכה, או מחכה לצאת.",
+    "Jennifer is your AI video editor. She edits each recording for you; watch it here and tell her what to change.":
+      "ג'ניפר היא עורכת הווידאו שלך, מבוססת AI. היא עורכת כל הקלטה בשבילך; כאן צופים בה ואומרים לה מה לשנות.",
     ": what she learned from your notes, and applies to every next video.": ": מה שהיא למדה מההערות שלך, ומיישמת בכל סרטון הבא.",
     "Nothing waiting on you": "שום דבר לא מחכה לך",
     "Everything you recorded has gone out. Published videos are under Published.": "כל מה שהקלטת כבר יצא. סרטונים שפורסמו נמצאים תחת פורסם.",
