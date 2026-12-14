@@ -4094,8 +4094,7 @@ async def _second_listen(upload_id: uuid.UUID, ws: uuid.UUID) -> None:
     for n, win in enumerate(wins, 1):
         await _note(
             upload_id, ws, "proofreading",
-            f"Listening again to stretch {n} of {len(wins)} the first pass may have misheard "
-            f"({win.why[0]})",
+            relisten.note_misheard(n, len(wins)),
         )
         if failures >= 3:
             heard.append(None)  # the worker is not answering: leave the rest as heard
@@ -4111,8 +4110,7 @@ async def _second_listen(upload_id: uuid.UUID, ws: uuid.UUID) -> None:
                     for k, (a, b) in enumerate(relisten.utterance_clips(words, win), 1):
                         await _note(
                             upload_id, ws, "proofreading",
-                            f"Stretch {n} is not all English: hearing its line {k} of {len(win.utts)} "
-                            "on its own for which language it is",
+                            relisten.note_language(n, k, len(win.utts)),
                         )
                         try:
                             part = await media.transcribe_clip(src, a, b, ws_url=url)
@@ -4141,7 +4139,7 @@ async def _second_listen(upload_id: uuid.UUID, ws: uuid.UUID) -> None:
         pairs = []
         for n, win in enumerate(restarts, 1):
             await _note(upload_id, ws, "proofreading",
-                        f"Listening to both takes around {qc.clock(win.split_s)} ({n} of {len(restarts)})")
+                        relisten.note_restart(win.split_s, n, len(restarts)))
             pair = []
             for a, b in ((win.start, win.split_s), (win.split_s, win.end)):
                 result = None

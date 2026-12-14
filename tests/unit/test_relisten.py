@@ -149,7 +149,7 @@ def test_a_false_start_heard_before_a_word_is_cut_at_the_pause_not_the_stop():
     # from the later silence too, so that is where it goes.
     assert [(c[1], c[2]) for c in cuts] == [((555.88, 555.95), "but")]
     assert [x[:2] for x in asked] == [(555.40, 556.25), (555.92, 556.25)]
-    assert 'the start of "Bring" at 9:15.50' in asked[0][2]
+    assert 'started "Bring" twice, at 9:15' in asked[0][2]
     out, report = relisten.split_leading_sounds(BRING, cuts)
     assert [x["text"] for x in out] == ["it.", "[sound]", "Bring", "people"]
     assert out[1]["end_s"] == 555.88 and out[2]["start_s"] == 555.95
