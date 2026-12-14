@@ -754,6 +754,12 @@
     "Archived without an edit. Nothing is done to it until you tap Edit this now.":
       "Archivé sans montage. Rien n'est fait tant que vous ne touchez pas Monter maintenant.",
     "Edit this now": "Monter maintenant",
+    "The edit stopped when the server restarted. The original recording is safe. Tap Edit this now to try again.":
+      "Le montage s'est arrêté au redémarrage du serveur. L'enregistrement original est intact. Touchez Monter maintenant pour réessayer.",
+    "The change stopped when the server restarted. Your last edit is kept. Ask Jennifer for the change again.":
+      "La modification s'est arrêtée au redémarrage du serveur. Votre dernier montage est conservé. Redemandez la modification à Jennifer.",
+    "The edit stopped when the server restarted. The original recording is safe.":
+      "Le montage s'est arrêté au redémarrage du serveur. L'enregistrement original est intact.",
     "Watch the edit": "Voir le montage",
     "Watch it": "La regarder",
     "Watch the original": "Voir l'original",

@@ -1162,6 +1162,13 @@ async def _compute_plan(
         plan["backdrop_delivery"] = previous["backdrop_delivery"]
     if "studio_revisions" in previous:
         plan["studio_revisions"] = previous["studio_revisions"]
+    # 14-Dec ("Listen harder before you offer your way": Creatorz chosen, Pill made, and the
+    # card lit Creatorz so a tap on it did nothing): the style the edit on the card was made
+    # in, and why Creatorz was not, describe that file, which a new plan does not change.
+    # Only the next render rewrites them.
+    for key in ("rendered_style", "style_failure"):
+        if key in previous:
+            plan[key] = previous[key]
     row.edit_plan = plan
     mc = plan["meaning_check"]
     drops = [d for d in plan["dropped"] if d["reason"] != "pause"]
