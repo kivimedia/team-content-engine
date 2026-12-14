@@ -5018,7 +5018,7 @@
     try {
       await api("/editorial/packets/" + state.workshop.packet_id + "/more-hooks",
                 { method: "POST" });
-      toast("Asked. New openings are written on your PC worker; it takes a few minutes.");
+      toast("Asked. New openings are being written; it takes a few minutes.");
     } catch (error) {
       toast(error.message, true);
     }

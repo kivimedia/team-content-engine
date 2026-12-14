@@ -651,7 +651,7 @@ async def test_a_topic_never_asked_for_still_offers_the_script(sm):
     assert item["script_request"] is None
     assert data["next_action"]["key"] == "prepare_scripts"
     assert room["script_request"] is None
-    assert "PC worker" in room["script_note"]
+    assert "being written" in room["script_note"] and "PC worker" not in room["script_note"]
 
 
 # ---------------------------------------------------------------------------

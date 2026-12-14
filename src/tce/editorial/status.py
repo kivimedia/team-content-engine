@@ -333,7 +333,7 @@ REDRIVE_LOOKBACK_DAYS = 8
 # tick. Something that raises every time is a bug, not a lock: after this many
 # tries the tick leaves it and the button comes back.
 RESUME_FAULT_LIMIT = 3
-WRITING_WORDS = "Asked for. It is written on your PC worker and saves itself when it is done."
+WRITING_WORDS = "Asked for. It is being written and saves itself when it is done."
 SAVING_WORDS = "Written. It is saved within five minutes, without a new model call."
 ASK_AGAIN_WORDS = "Ask for it again: it is saved without a new model call."
 FILMED_WORDS = (
@@ -370,7 +370,7 @@ def packet_wait_words(outcome_status: str, retry_at: datetime | None) -> tuple[s
     """
     if outcome_status == "waiting_capacity":
         return "Waiting for your Claude limit to reset", capacity_words(retry_at)
-    return "Waiting for the PC worker", WRITING_WORDS
+    return "Waiting to be written", WRITING_WORDS
 
 
 async def capacity_park(session: Any, *, now: datetime | None = None) -> datetime | None:
@@ -884,7 +884,7 @@ async def unsaved_packet_requests(
         action = view["action"]
         request = view["request"] or {}
         reason = view.get("reason") or {
-            "queued": "queued for the PC worker",
+            "queued": "waiting to be written",
             "leased": "being written",
             "waiting_capacity": "waiting for capacity",
         }.get(job.status, "")

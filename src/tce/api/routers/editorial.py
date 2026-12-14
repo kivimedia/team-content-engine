@@ -705,7 +705,7 @@ async def start_packet(
         "said": (
             "Asked. " + job_status.capacity_words(park)
             if park is not None
-            else "Asked. The script is written on your PC worker; it takes a few minutes."
+            else "Asked. Your script is being written; it takes a few minutes."
         ),
     }
 

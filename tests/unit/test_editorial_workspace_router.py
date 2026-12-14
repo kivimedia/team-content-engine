@@ -268,7 +268,7 @@ async def test_the_room_shows_why_this_is_yours_before_any_script_exists(
     blocks = {b["field"]: b for b in body["brief"]["blocks"]}
     assert blocks["why_this_is_yours"]["written"] is True
     assert body["script"] is None
-    assert "PC worker" in body["script_note"]
+    assert "being written" in body["script_note"] and "PC worker" not in body["script_note"]
     # Blocks he has not written are invitations, not blank answers.
     assert blocks["takeaway"]["written"] is False
 

@@ -594,7 +594,7 @@
     "Prepare this week's scripts": "להכין את התסריטים של השבוע",
     "Your script is on the way": "התסריט שלך בדרך",
     "Your scripts are on the way": "התסריטים שלך בדרך",
-    "Each one is written on your PC worker.": "כל תסריט נכתב אוטומטית.",
+    "Each one is written for you.": "כל תסריט נכתב אוטומטית.",
     "Changes by voice": "שינויים בקול",
     "What the voice agent changed in the last 24 hours, newest first. Undo takes one back and keeps both versions in the history.":
       "מה שהסוכן הקולי שינה ב-24 השעות האחרונות, מהחדש לישן. ביטול מחזיר שינוי אחד ושומר את שתי הגרסאות בהיסטוריה.",
@@ -670,8 +670,8 @@
     "Thinking about this.": "חושב על זה.",
     "That turn did not finish.": "התשובה לא הסתיימה.",
     "Review the change": "לבדוק את השינוי",
-    "Asked. The script is written on your PC worker; it takes a few minutes.": "ביקשת. התסריט נכתב עכשיו; זה לוקח כמה דקות.",
-    "The script is written on your PC worker and takes a few minutes.": "התסריט נכתב אוטומטית וזה לוקח כמה דקות.",
+    "Asked. Your script is being written; it takes a few minutes.": "ביקשת. התסריט נכתב עכשיו; זה לוקח כמה דקות.",
+    "Your script is being written and takes a few minutes.": "התסריט נכתב אוטומטית וזה לוקח כמה דקות.",
     "Restored. It is saved as a new version, so nothing was lost.": "שוחזר. זה נשמר כגרסה חדשה, אז שום דבר לא אבד.",
 
     // This week
@@ -690,14 +690,14 @@
     "Script asked for": "התבקש תסריט",
     "Script waiting for your Claude limit": "התסריט מחכה שהמנוי יתחדש",
     "Waiting for your Claude limit to reset": "מחכה שהמנוי יתחדש",
-    "Waiting for the PC worker": "מחכה למחשב שכותב",
+    "Waiting to be written": "מחכה שייכתב",
     "New script kept aside": "התסריט החדש נשמר בצד",
     "New script on its way": "תסריט חדש בדרך",
     "Script not saved": "התסריט לא נשמר",
     "Script written, saving it": "התסריט נכתב, שומר אותו",
     "Script request lost": "הבקשה לתסריט אבדה",
     "Script request stopped": "הבקשה לתסריט נעצרה",
-    "Asked for. It is written on your PC worker and saves itself when it is done.": "התבקש. התסריט נכתב אוטומטית ונשמר לבד כשהוא מוכן.",
+    "Asked for. It is being written and saves itself when it is done.": "התבקש. התסריט נכתב אוטומטית ונשמר לבד כשהוא מוכן.",
     "Written. It is saved within five minutes, without a new model call.": "נכתב. הוא יישמר תוך חמש דקות.",
     "Ask for it again: it is saved without a new model call.": "אפשר לבקש שוב: הוא יישמר בלי לכתוב מחדש.",
     "You filmed this topic after asking for a new script, so the new one is kept aside and the script you filmed stays.":
@@ -718,7 +718,7 @@
     "Not written.": "לא נכתב.",
     "Nothing here yet": "עוד אין כאן כלום",
     "This part of the script has not been written.": "החלק הזה של התסריט עוד לא נכתב.",
-    "Asked. New openings are written on your PC worker; it takes a few minutes.": "ביקשת. פתיחות חדשות נכתבות עכשיו; זה לוקח כמה דקות.",
+    "Asked. New openings are being written; it takes a few minutes.": "ביקשת. פתיחות חדשות נכתבות עכשיו; זה לוקח כמה דקות.",
 
     // Settings and notifications
     "Notifications are not available on this device.": "התראות לא זמינות במכשיר הזה.",
@@ -936,7 +936,7 @@
     "The opening cannot be changed for this take set.": "אי אפשר להחליף את הפתיחה בהקלטה הזאת.",
     "Working": "עובד",
     "More openings are ready.": "פתיחות נוספות מוכנות.",
-    "Asked. The engine writes them on your PC worker; this can take a few minutes if it is busy.":
+    "Asked. They are being written now; this can take a few minutes.":
       "ביקשת. המנוע כותב אותן עכשיו; זה יכול לקחת כמה דקות.",
     "This browser cannot record camera video with audio.": "הדפדפן הזה לא יכול להקליט וידאו עם קול.",
     "The recording has no active microphone track.": "אין בהקלטה מיקרופון פעיל.",
@@ -1089,7 +1089,7 @@
     // Today's next step (today.py)
     [/^(\d+) changes? are waiting for your yes or no\.$/, "$1 שינויים מחכים לכן או לא שלך."],
     [/^(\d+) ideas are waiting for a decision\.$/, "$1 רעיונות מחכים להחלטה."],
-    [/^(\d+) of your (\d+) topics still needs a script\. (?:(\d+) more (?:is|are) on the way and (?:saves itself|save themselves)\. )?Each one is written on your PC worker\.$/,
+    [/^(\d+) of your (\d+) topics still needs a script\. (?:(\d+) more (?:is|are) on the way and (?:saves itself|save themselves)\. )?Each one is written for you\.$/,
       function (_, a, b, c) {
         return a + " מתוך " + b + " הנושאים שלך עוד צריכים תסריט. "
           + (c ? c + " נוספים בדרך ונשמרים לבד. " : "") + "כל תסריט נכתב אוטומטית.";
@@ -1099,7 +1099,7 @@
         return (n ? n + " תסריטים מחכים" : "התסריט שלך מחכה") + " שהמנוי יתחדש, " + heWhen(when)
           + ". " + (n ? "הם ייכתבו אז וישמרו לבד" : "הוא ייכתב אז וישמר לבד") + "; אין צורך לבקש שוב.";
       }],
-    [/^(?:Your script is|(\d+) scripts are) being written on your PC worker and (?:saves itself|save themselves); nothing to do until then\.$/,
+    [/^(?:Your script is|(\d+) scripts are) being written and (?:saves itself|save themselves); nothing to do until then\.$/,
       function (_, n) {
         return (n ? n + " תסריטים נכתבים עכשיו ונשמרים לבד" : "התסריט שלך נכתב עכשיו ונשמר לבד") + "; אין מה לעשות עד אז.";
       }],
