@@ -461,19 +461,24 @@ def check_loudness(measured: dict[str, float | None] | None, duration_s: float) 
     if lufs is None:
         problems.append(_problem("silent", "there is no sound in this video"))
     else:
+        # Said as he would hear it (Ziv, 14 Dec): no meter units on the card, the
+        # numbers stay in the data.
         if abs(lufs - LOUDNESS_LUFS) > LOUDNESS_TOLERANCE_LU:
             problems.append(
                 _problem(
                     "loudness",
-                    f"the loudness is {lufs:.1f} LUFS where {LOUDNESS_LUFS:g} is the target, "
-                    "and the render could not correct it",
+                    "your voice came out too quiet and she could not turn it up enough"
+                    if lufs < LOUDNESS_LUFS
+                    else "the sound came out too loud and she could not bring it down enough",
+                    lufs=round(lufs, 1),
                 )
             )
         if peak is not None and peak > LOUDNESS_PEAK_DB + PEAK_TOLERANCE_DB:
             problems.append(
                 _problem(
                     "peak",
-                    f"the loudest peak is {peak:.1f} dB where {LOUDNESS_PEAK_DB:g} is the ceiling",
+                    "a few moments are so loud they may crackle on a phone",
+                    true_peak_db=round(peak, 1),
                 )
             )
     return _check(problems, lufs=lufs, true_peak_db=peak)
@@ -586,7 +591,7 @@ async def sample_caption_frames(path, data, language, *, reader=None):
         else:
             if wrong == 2:
                 issues.append(_problem("caption_frame_mismatch",
-                    f'At {clock(start)} another caption is visible during "{cue["text"]}".', edit_start=round(start, 2)))
+                    f'at {clock(start)} the wrong caption is on screen while you say "{cue["text"]}"', edit_start=round(start, 2)))
             else:
                 unreadable.append(start)
     detail = {"samples": len(indices), "confirmed": confirmed}
@@ -668,7 +673,7 @@ def caption_playback(
                 if run == 3:
                     at = shown[si - 2][1]
                     issues.append(_problem("caption_audio_timing",
-                        f"From {clock(at)} three consecutive caption words fall outside their audio times.", edit_start=at))
+                        f"from {clock(at)} the captions fall out of step with your voice", edit_start=at))
             continue
         if op == "replace" and _minor_speech_variant(shown[a:b], sound[c:d]) and in_time(a, c):
             matched += 1
@@ -679,13 +684,13 @@ def caption_playback(
         if max(b - a, d - c) >= 2 and anchored(i - 1, True) and anchored(i + 1, False):
             visible = " ".join(w[0] for w in shown[a:b])
             audible = " ".join(w[0] for w in sound[c:d])
-            detail = f'At {clock(at)} '
+            detail = f'at {clock(at)} '
             if visible and audible:
-                detail += f'the caption shows "{visible[:100]}" while the audio check heard "{audible[:100]}".'
+                detail += f'the caption says "{visible[:100]}" but you say "{audible[:100]}"'
             elif visible:
-                detail += f'the caption shows "{visible[:100]}" but the finished audio did not confirm it.'
+                detail += f'the caption says "{visible[:100]}" but those words cannot be heard'
             else:
-                detail += f'the audio check heard "{audible[:100]}" without a corresponding caption.'
+                detail += f'you say "{audible[:100]}" but there is no caption for it'
             issues.append(_problem("caption_audio_mismatch", detail, edit_start=at))
     counts = {"compared": len(shown), "matched": matched}
     if not issues and (uncertain_at is not None or not matched):
@@ -1292,8 +1297,9 @@ def decide(
     elif mode == "report":
         state, fixes = "report", {}
         line = (
-            f"Jennifer found {len(problems)} thing{'s' if len(problems) != 1 else ''} and changed "
-            f"nothing (checking only): {problems[0]['detail']}{more}."
+            f"Jennifer spotted {len(problems)} thing{'s' if len(problems) != 1 else ''} and left "
+            f"{'them as they are' if len(problems) != 1 else 'it as it is'} (she is set to look, not "
+            f"change): {problems[0]['detail']}{more}."
         )
     elif round_no == 0 and fixable:
         state, fixes = "fixing", merged_fixes(fixable)
