@@ -208,6 +208,30 @@ def failed_sentence(upload: RecordingUpload) -> str:
     return f"{head} What happened: {reason.strip()}"[:600]
 
 
+# 14-Dec: a render the server restart cut off. The step wrote "Click Render edit to retry",
+# a button only the editor has; the Library card has none, so it says its own sentence
+# and offers Edit this now (the same auto-edit route) instead.
+INTERRUPTED_RETRY = (
+    "The edit stopped when the server restarted. The original recording is safe. "
+    "Tap Edit this now to try again."
+)
+INTERRUPTED_EDIT_KEPT = (
+    "The change stopped when the server restarted. Your last edit is kept. "
+    "Ask Jennifer for the change again."
+)
+INTERRUPTED_PLAIN = "The edit stopped when the server restarted. The original recording is safe."
+
+
+def interrupted_sentence(upload: RecordingUpload) -> str:
+    if not original_on_disk(upload):
+        return FAILED_MISSING
+    if offers_edit_now(upload):
+        return INTERRUPTED_RETRY
+    if upload.edited_path:
+        return INTERRUPTED_EDIT_KEPT
+    return INTERRUPTED_PLAIN
+
+
 def offers_edit_now(upload: RecordingUpload) -> bool:
     """Archived without an edit, or (4-Oct review) a talk he brought back from Archived
     without one: Bring it back used to leave a card in Still to do that nothing would
@@ -216,9 +240,10 @@ def offers_edit_now(upload: RecordingUpload) -> bool:
         return True
     # 9-Dec: a first edit that failed left the card with no way to try again. With the
     # original on the disk, one tap starts the edit afresh (the auto-edit route).
+    # 14-Dec: the same for one a server restart interrupted.
     if (
         upload.archived_at is None
-        and upload.status == "failed"
+        and upload.status in ("failed", "interrupted")
         and not upload.edited_path
         and AUTO_EDIT_MARK not in (upload.job_ids or [])
         and original_on_disk(upload)
@@ -783,6 +808,8 @@ async def list_library(
                     if never_edited_archive(upload) and upload.status == "uploaded"
                     else failed_sentence(upload)
                     if upload.status == "failed"
+                    else interrupted_sentence(upload)
+                    if upload.status == "interrupted"
                     else qc_hold(upload) or STATE_SENTENCES.get(upload.status, upload.status_detail or "")
                 ),
                 # What her check found on this render: "Checked by Jennifer" and its numbers.

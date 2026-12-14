@@ -678,6 +678,12 @@
     "Archived without an edit. Nothing is done to it until you tap Edit this now.":
       "בארכיון בלי עריכה. שום דבר לא ייעשה איתו עד שתלחץ 'לערוך עכשיו'.",
     "Edit this now": "לערוך עכשיו",
+    "The edit stopped when the server restarted. The original recording is safe. Tap Edit this now to try again.":
+      "העריכה נעצרה כשהשרת הופעל מחדש. ההקלטה המקורית שמורה. לחץ 'לערוך עכשיו' כדי לנסות שוב.",
+    "The change stopped when the server restarted. Your last edit is kept. Ask Jennifer for the change again.":
+      "השינוי נעצר כשהשרת הופעל מחדש. העריכה האחרונה שלך שמורה. בקש מג'ניפר את השינוי שוב.",
+    "The edit stopped when the server restarted. The original recording is safe.":
+      "העריכה נעצרה כשהשרת הופעל מחדש. ההקלטה המקורית שמורה.",
     "Watch the edit": "לצפות בעריכה",
     "Watch it": "לצפות",
     "Watch the original": "לצפות במקור",
