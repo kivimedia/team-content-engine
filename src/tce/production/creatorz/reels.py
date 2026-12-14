@@ -680,6 +680,14 @@ _PROGRESS: list[tuple[re.Pattern[str], str]] = [
 ]
 
 
+# 14-Dec (James, new-client test): "preparing the footage" stood for most of a 7-minute
+# change, with nothing saying how long or whether he could leave. It runs on the server.
+PREPARING = ("Creatorz style: preparing the footage. This takes several minutes (about 7 the "
+             "last time we timed it); you can leave this page, it keeps going.")
+WAITING_TURN = ("Creatorz style: waiting for the video ahead of this one to finish; you can leave "
+                "this page, it starts by itself.")
+
+
 def progress_sentence(line: str) -> str | None:
     for pattern, text in _PROGRESS:
         found = pattern.match(line.strip())
@@ -839,9 +847,9 @@ async def render_reel(
         encoding="utf-8",
     )
     if _one_render.locked():
-        await on_status("Creatorz style: waiting for the video ahead of this one to finish")
+        await on_status(WAITING_TURN)
     async with _one_render:
-        await on_status("Creatorz style: preparing the footage")
+        await on_status(PREPARING)
         tail = await _run_engine(plan_path, work, on_status, backdrop)
     out, voice = work / "reel.mp4", work / "voice.wav"
     if not out.exists() or out.stat().st_size == 0 or not voice.exists():
