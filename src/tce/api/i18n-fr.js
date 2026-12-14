@@ -491,6 +491,7 @@
     "Checking again every few seconds": "Nouvelle vérification toutes les quelques secondes",
     "Your next useful action.": "Votre prochaine action utile.",
     "scripts ready": "scripts prêts",
+    "scripts ready this week": "scripts prêts cette semaine",
     "need a decision": "à décider",
     "changes to review": "changements à vérifier",
     "being edited": "en montage",
@@ -580,6 +581,10 @@
     "Open this week": "Ouvrir cette semaine",
     "How your posts read": "Le ton de vos publications",
     "Your post rules": "Vos règles de publication",
+    "Until you write your own, your posts follow our starting rule: no call to action. They never ask the reader for anything.":
+      "Tant que vous n'avez pas écrit les vôtres, vos publications suivent notre règle de départ : aucun appel à l'action. Elles ne demandent jamais rien au lecteur.",
+    "For example: short and friendly, no hashtags, end with a question.":
+      "Par exemple : court et sympathique, sans hashtags, finir par une question.",
     "Save the rules": "Enregistrer les règles",
     "Notifications": "Notifications",
     "Change the visual": "Changer le visuel",
@@ -638,7 +643,7 @@
     "Prepare this week's scripts": "Préparer les scripts de la semaine",
     "Your script is on the way": "Votre script arrive",
     "Your scripts are on the way": "Vos scripts arrivent",
-    "Each one is written on your PC worker.": "Chacun est rédigé automatiquement.",
+    "Each one is written for you.": "Chacun est rédigé automatiquement.",
     "Changes by voice": "Changements à la voix",
     "What the voice agent changed in the last 24 hours, newest first. Undo takes one back and keeps both versions in the history.":
       "Ce que l'agent vocal a changé ces dernières 24 heures, du plus récent au plus ancien. Annuler revient en arrière et garde les deux versions dans l'historique.",
@@ -718,9 +723,9 @@
     "Thinking about this.": "Réflexion en cours.",
     "That turn did not finish.": "Cet échange n'a pas abouti.",
     "Review the change": "Vérifier le changement",
-    "Asked. The script is written on your PC worker; it takes a few minutes.":
+    "Asked. Your script is being written; it takes a few minutes.":
       "Demandé. Le script est rédigé automatiquement ; cela prend quelques minutes.",
-    "The script is written on your PC worker and takes a few minutes.":
+    "Your script is being written and takes a few minutes.":
       "Le script est rédigé automatiquement et prend quelques minutes.",
     "Restored. It is saved as a new version, so nothing was lost.":
       "Restauré. C'est enregistré comme nouvelle version : rien n'est perdu.",
@@ -739,14 +744,14 @@
     "Script asked for": "Script demandé",
     "Script waiting for your Claude limit": "Script en attente de l'abonnement",
     "Waiting for your Claude limit to reset": "En attente du renouvellement de l'abonnement",
-    "Waiting for the PC worker": "En attente de l'ordinateur qui rédige",
+    "Waiting to be written": "En attente de rédaction",
     "New script kept aside": "Nouveau script mis de côté",
     "New script on its way": "Nouveau script en route",
     "Script not saved": "Script non enregistré",
     "Script written, saving it": "Script rédigé, enregistrement en cours",
     "Script request lost": "Demande de script perdue",
     "Script request stopped": "Demande de script arrêtée",
-    "Asked for. It is written on your PC worker and saves itself when it is done.":
+    "Asked for. It is being written and saves itself when it is done.":
       "Demandé. Il est rédigé automatiquement et s'enregistre tout seul une fois terminé.",
     "Written. It is saved within five minutes, without a new model call.":
       "Rédigé. Il sera enregistré d'ici cinq minutes, sans nouvel appel au modèle.",
@@ -771,7 +776,7 @@
     "Not written.": "Pas rédigé.",
     "Nothing here yet": "Rien ici pour l'instant",
     "This part of the script has not been written.": "Cette partie du script n'a pas été rédigée.",
-    "Asked. New openings are written on your PC worker; it takes a few minutes.":
+    "Asked. New openings are being written; it takes a few minutes.":
       "Demandé. Les nouvelles accroches sont rédigées automatiquement ; cela prend quelques minutes.",
     // Settings and notifications
     "Notifications are not available on this device.": "Les notifications ne sont pas disponibles sur cet appareil.",
@@ -829,6 +834,8 @@
     "Being proofread on your subscription.": "Relecture en cours.",
     "Being cut and captioned.": "Coupe et sous-titres en cours.",
     "Jennifer is checking the edit.": "Jennifer vérifie le montage.",
+    "Jennifer is your AI video editor. She edits each recording for you; watch it here and tell her what to change.":
+      "Jennifer est votre monteuse vidéo IA. Elle monte chaque enregistrement pour vous ; regardez-le ici et dites-lui quoi changer.",
     "The cut is planned and waiting to be rendered.": "La coupe est prévue et attend le rendu.",
     "The cut would change what you said. It needs your eyes.":
       "La coupe changerait ce que vous avez dit. Elle demande votre regard.",
@@ -1036,8 +1043,8 @@
     "The opening cannot be changed for this take set.": "L'accroche ne peut pas être changée pour cette séance.",
     "Working": "En cours",
     "More openings are ready.": "D'autres accroches sont prêtes.",
-    "Asked. The engine writes them on your PC worker; this can take a few minutes if it is busy.":
-      "Demandé. Le moteur les rédige automatiquement ; cela peut prendre quelques minutes s'il est occupé.",
+    "Asked. They are being written now; this can take a few minutes.":
+      "Demandé. Elles sont en cours de rédaction ; cela peut prendre quelques minutes.",
     "This browser cannot record camera video with audio.": "Ce navigateur ne peut pas filmer avec le son.",
     "The recording has no active microphone track.": "L'enregistrement n'a pas de piste micro active.",
     "The phone switched the camera off. What you recorded is kept - press Record to go on.":
@@ -1098,8 +1105,8 @@
     "Stop the recording first, then switch.": "Arrêtez d'abord le tournage, puis changez.",
     "A take is still saving. Switch when it says saved.": "Une prise est encore en cours d'enregistrement. Changez quand elle indique Enregistré.",
     // Found by the French every-screen walk (test_french_workspace_screens.py, 8-Dec).
-    "TCE posts only to the owner's own accounts. Copy this post and publish it from your own Instagram, Facebook page, YouTube and TikTok.":
-      "TCE ne publie que sur les comptes de son propriétaire. Copiez cette publication et publiez-la depuis vos propres comptes Instagram, page Facebook, YouTube et TikTok.",
+    "TCE does not post for you. Download the finished video, copy the post for each platform, and post it from your own Instagram, Facebook page, YouTube and TikTok.":
+      "TCE ne publie pas pour vous. Téléchargez la vidéo terminée, copiez la publication pour chaque plateforme et publiez-la depuis vos propres comptes Instagram, page Facebook, YouTube et TikTok.",
     "Jennifer's voice needs its own sign-in on this phone. Sign in, then come back. Typing still works.":
       "La voix de Jennifer demande sa propre connexion sur ce téléphone. Connectez-vous, puis revenez. Écrire fonctionne toujours.",
     // The reader's one Aa button (GitHub master, 033bef2): its words are in the Hebrew file
@@ -1335,7 +1342,7 @@
       return n + plural(n, " changement attend", " changements attendent") + " votre oui ou non.";
     }],
     [/^(\d+) ideas are waiting for a decision\.$/, "$1 idées attendent une décision."],
-    [/^(\d+) of your (\d+) topics still needs a script\. (?:(\d+) more (?:is|are) on the way and (?:saves itself|save themselves)\. )?Each one is written on your PC worker\.$/,
+    [/^(\d+) of your (\d+) topics still needs a script\. (?:(\d+) more (?:is|are) on the way and (?:saves itself|save themselves)\. )?Each one is written for you\.$/,
       function (_, a, b, c) {
         return a + " de vos " + b + " sujets " + plural(a, "attend", "attendent") + " encore un script. "
           + (c ? c + nb(plural(c, " autre arrive et s'enregistre tout seul. ", " autres arrivent et s'enregistrent tout seuls. ")) : "")
@@ -1346,7 +1353,7 @@
         return (n ? n + " scripts attendent" : "Votre script attend") + nb(" le renouvellement de l'abonnement, ") + frWhen(when)
           + ". " + nb((n ? "Ils seront rédigés et enregistrés" : "Il sera rédigé et enregistré") + " à ce moment-là ; rien à redemander.");
       }],
-    [/^(?:Your script is|(\d+) scripts are) being written on your PC worker and (?:saves itself|save themselves); nothing to do until then\.$/,
+    [/^(?:Your script is|(\d+) scripts are) being written and (?:saves itself|save themselves); nothing to do until then\.$/,
       function (_, n) {
         return nb((n ? n + " scripts sont en cours de rédaction et s'enregistrent tout seuls" : "Votre script est en cours de rédaction et s'enregistre tout seul")
           + " ; rien à faire d'ici là.");
