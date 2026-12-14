@@ -684,7 +684,7 @@ def issue_sentence(issue: Any) -> str:
         if m:
             return (
                 f'The take at {m["at"]} ("{m["said"]}") says "{m["neg"]}", and the take the cut keeps at '
-                f'{m["kat"]} ("{m["kept"]}") does not. Keep what you said, or use the script line?'
+                f'{m["kat"]} ("{m["kept"]}") does not.'
             )
     elif kind == "script_order":
         m = _SCRIPT_ORDER.match(detail)
@@ -727,13 +727,20 @@ def meaning_hold(upload: Any) -> dict[str, Any] | None:
     issues = [i for i in (check.get("issues") or []) if isinstance(i, dict)]
     if not issues:
         return None
+    can_use_script = any(i.get("kind") == "negation_differs_from_script" for i in issues)
+    sentence = issue_sentence(issues[0])
+    if not can_use_script:
+        # 14-Dec (James, new-client test): the card asked a two-way question with one
+        # button under it. Without a script line to use, the other way is the
+        # Request an editing change button the card already shows.
+        sentence = sentence.rstrip() + " Keep what you said, or press Request an editing change."
     return {
-        "sentence": issue_sentence(issues[0]),
+        "sentence": sentence,
         "choices": [
             {"key": "keep_mine", "label": "Keep what I said"},
             {"key": "use_script", "label": "Use the script line"},
         ],
-        "can_use_script": any(i.get("kind") == "negation_differs_from_script" for i in issues),
+        "can_use_script": can_use_script,
     }
 
 
