@@ -406,6 +406,9 @@
     "Checking again every few seconds": "בודק שוב כל כמה שניות",
     "Your next useful action.": "הצעד הבא שלך.",
     "scripts ready": "תסריטים מוכנים",
+    "Until you write your own, your posts follow our starting rule: no call to action. They never ask the reader for anything.":
+      "עד שתכתבו כללים משלכם, הפוסטים עוקבים אחרי כלל ההתחלה שלנו: בלי קריאה לפעולה. הם אף פעם לא מבקשים מהקורא כלום.",
+    "For example: short and friendly, no hashtags, end with a question.": "למשל: קצר וידידותי, בלי האשטגים, לסיים בשאלה.",
     "need a decision": "מחכים להחלטה",
     "changes to review": "שינויים לבדיקה",
     "being edited": "בעריכה",

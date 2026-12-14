@@ -2743,8 +2743,18 @@
     html += '<article class="card"><h3>How your posts read</h3>';
     html += '<p class="big-idea">Every post TCE writes for you follows this, in your words. '
          + "Change it any time; the next posts follow the new version.</p>";
-    html += '<label class="pub-field"><span>Your post rules</span><textarea rows="6" id="postRules">'
-         + esc(data.post_rules || "") + "</textarea></label>";
+    // 14-Dec (James, new-client test): a new client found "No call to action, ever..."
+    // already in the box and read it as someone else's words. Until he saves his own,
+    // the box is empty and one line says which rule the posts follow meanwhile. What the
+    // posts follow is unchanged: an empty save still means the starting rule.
+    var startingRules = !data.post_rules || data.post_rules === data.post_rules_default;
+    if (startingRules) {
+      html += '<p class="section-hint">Until you write your own, your posts follow our starting rule: '
+           + "no call to action. They never ask the reader for anything.</p>";
+    }
+    html += '<label class="pub-field"><span>Your post rules</span><textarea rows="6" id="postRules" placeholder="'
+         + esc("For example: short and friendly, no hashtags, end with a question.") + '">'
+         + esc(startingRules ? "" : data.post_rules) + "</textarea></label>";
     html += '<div class="actions"><button class="btn primary" type="button" data-save-rules>Save the rules</button></div>';
     html += "</article>";
     html += '<article class="card"><h3>Notifications</h3>' + (notifyRow(state.notifyConfig)
