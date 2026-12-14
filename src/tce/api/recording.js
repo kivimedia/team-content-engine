@@ -1009,6 +1009,82 @@ function rebindIdeas(ideas, next) {
     if (!seen && !live && $("visualHookSheet").hidden) openFormatSheet();
   }
 
+  /* 14-Dec: rehearse before recording. One cue per point of the full script (its
+     spoken lines, with the point as the note), then the whole script in order.
+     Nothing here asks for the camera or saves anything, and it waits while a take
+     is running. */
+  function rehearsalCues(idea) {
+    const phrases = (idea?.script_phrases || []).map((line) => String(line || "").trim());
+    const spoken = (lines) => lines.filter(Boolean);
+    const startOf = (beat) => Number(String(beat?.start_phrase_id || "").replace(/^\D+/, "")) - 1;
+    const beats = (idea?.beats || [])
+      .filter((beat) => Number.isInteger(startOf(beat)) && startOf(beat) >= 0 && startOf(beat) < phrases.length)
+      .sort((a, b) => startOf(a) - startOf(b));
+    const point = (beat) => String((idea?.bullets || [])[beat.bullet_index] || "").trim();
+    let cues = beats.length
+      ? beats.map((beat, k) => ({
+        // the opening lines before the first point belong to the first cue
+        lines: spoken(phrases.slice(k === 0 ? 0 : startOf(beat), k + 1 < beats.length ? startOf(beats[k + 1]) : phrases.length)),
+        title: String(beat.label || "").trim(),
+        note: point(beat) ? `The point: ${point(beat)}` : "",
+      }))
+      : spoken(phrases).map((line) => ({ lines: [line], title: "", note: "" }));
+    cues = cues.filter((cue) => cue.lines.length);
+    if (!cues.length) return [];
+    cues.forEach((cue, k) => { cue.title = cue.title || `Line ${k + 1} of ${cues.length}`; });
+    cues.push({ lines: spoken(phrases), title: "The whole script", note: "Read it once from start to finish, then close this and press Record.", final: true });
+    return cues;
+  }
+
+  function showRehearsal(at) {
+    const cues = state.rehearsal || [];
+    if (!cues.length) return;
+    const index = Math.max(0, Math.min(at, cues.length - 1));
+    const cue = cues[index];
+    state.rehearsalStep = index;
+    $("rehearseKicker").textContent = cameraLive() ? "Rehearsal · Nothing is recorded" : "Rehearsal · Camera and microphone off";
+    $("rehearseTitle").textContent = cue.title;
+    $("rehearseProgress").max = cues.length;
+    $("rehearseProgress").value = index + 1;
+    $("rehearseMode").textContent = cue.final ? "Say it all · In order" : `Say this aloud · Cue ${index + 1} of ${cues.length - 1}`;
+    $("rehearseCue").replaceChildren(...cue.lines.map((line) => {
+      const p = document.createElement("p");
+      const words = document.createElement("q");
+      words.textContent = line;
+      p.appendChild(words);
+      return p;
+    }));
+    $("rehearseNote").textContent = cue.note;
+    $("rehearseBack").disabled = index === 0;
+    $("rehearseNext").textContent = cue.final ? "Done" : index === cues.length - 2 ? "See the whole script" : "Next cue";
+    $("rehearseSheet").scrollTop = 0;
+  }
+
+  function openRehearsal() {
+    if (!state.idea || (state.recorder && state.recorder.state !== "inactive")) return;
+    state.rehearsal = rehearsalCues(state.idea);
+    if (!state.rehearsal.length) { showNotice("This video has no script to rehearse yet."); return; }
+    $("rehearseSheet").hidden = false;
+    showRehearsal(0);
+    $("rehearseNext").focus({ preventScroll: true });
+  }
+
+  function closeRehearsal() {
+    $("rehearseSheet").hidden = true;
+    $("rehearseOpen").focus({ preventScroll: true });
+  }
+
+  $("rehearseOpen").addEventListener("click", () => openRehearsal());
+  $("rehearseClose").addEventListener("click", () => closeRehearsal());
+  $("rehearseBack").addEventListener("click", () => showRehearsal((state.rehearsalStep || 0) - 1));
+  $("rehearseNext").addEventListener("click", () => {
+    if ((state.rehearsalStep || 0) >= (state.rehearsal || []).length - 1) closeRehearsal();
+    else showRehearsal((state.rehearsalStep || 0) + 1);
+  });
+  $("rehearseSheet").addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeRehearsal();
+  });
+
   $("trendFormatHow").addEventListener("click", () => openFormatSheet());
   $("formatStepBack").addEventListener("click", () => showFormatStep((state.trendFormatStep || 0) - 1));
   $("formatStepNext").addEventListener("click", () => {
@@ -1404,6 +1480,9 @@ function rebindIdeas(ideas, next) {
   function renderReader() {
     const idea = state.idea;
     if (!idea) return;
+    const rehearse = $("rehearseOpen");
+    rehearse.hidden = !(idea.script_phrases || []).some((line) => String(line || "").trim());
+    rehearse.closest(".tabs").classList.toggle("has-rehearse", !rehearse.hidden);
     const reader = $("reader");
     const items = state.mode === "points" ? idea.bullets : idea.script_phrases;
     reader.className = `reader ${state.mode}`;

@@ -26,7 +26,7 @@
       window.TCE_EARLY_QUEUE.response.catch(function () {});
     })();
   </script>
-  <link rel="stylesheet" href="recording.css?v=20261213-choices">
+  <link rel="stylesheet" href="recording.css?v=20261214-rehearse">
 </head>
 <body>
   <header class="topbar">
@@ -222,6 +222,25 @@
       </div>
     </section>
 
+    <section id="rehearseSheet" class="visual-hook-sheet rehearse-sheet" hidden role="dialog" aria-modal="true" aria-labelledby="rehearseTitle">
+      <div class="visual-hook-sheet-inner">
+        <div class="rehearse-head">
+          <span class="visual-hook-label" id="rehearseKicker"></span>
+          <button id="rehearseClose" type="button" class="visual-hook-how">Close</button>
+        </div>
+        <h2 id="rehearseTitle"></h2>
+        <progress id="rehearseProgress" value="1" max="1" aria-label="Rehearsal progress"></progress>
+        <span id="rehearseMode" class="rehearse-mode"></span>
+        <div id="rehearseCue" class="rehearse-cue" dir="auto" aria-live="polite"></div>
+        <p id="rehearseNote" class="rehearse-note"></p>
+        <div class="format-step-nav">
+          <button id="rehearseBack" type="button" class="visual-hook-how">Back</button>
+          <button id="rehearseNext" type="button" class="visual-hook-ready">Next cue</button>
+        </div>
+        <p class="rehearse-small">Say only the words in quotation marks. Nothing is recorded or saved.</p>
+      </div>
+    </section>
+
     <section id="studioView" class="studio-view" hidden>
       <div class="camera-stage">
         <video id="camera" playsinline muted></video>
@@ -265,6 +284,9 @@
           <div class="tabs" role="tablist" aria-label="Reader mode">
             <button id="pointsTab" class="tab" type="button" role="tab" aria-selected="false">Points</button>
             <button id="scriptTab" class="tab is-active" type="button" role="tab" aria-selected="true">Full script</button>
+            <!-- 14-Dec: practice the lines cue by cue. It never asks for the camera
+                 and is hidden while a take is running. -->
+            <button id="rehearseOpen" class="tab tab-rehearse" type="button" aria-haspopup="dialog" hidden>Rehearse</button>
             <!-- At the right end of this bar, not on the rail: in a split-screen
                  half the rail is too short for five buttons and pushed A+ under
                  the header. Swap words and video; words over the video. -->
@@ -403,6 +425,6 @@
 </script>
   <script src="take-reward.js" defer></script>
   <script src="recording-resume.js" defer></script>
-  <script src="recording.js?v=20261213-lengths" defer></script>
+  <script src="recording.js?v=20261214-rehearse" defer></script>
 </body>
 </html>

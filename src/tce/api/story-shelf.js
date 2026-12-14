@@ -110,7 +110,7 @@
       const dialog = pick("dialog");
       if (dialog.open) return;
       const $ = selector => dialog.querySelector(selector);
-      let draft = [...format.lines], index = 0;
+      let draft = [...format.lines], index = 0, practice = 0;
       let stream, recorder, blob, pollTimer, ticker, disconnected, cameraRequest = 0;
       let saving = false, adapting = false, closed = false;
       const alive = () => !closed && dialog.open && root.isConnected;
@@ -222,7 +222,7 @@
           <p><strong>The edit</strong></p><p>${esc(format.edit)}</p>${sources()}
           <p class="story-small">Private draft. Nothing is posted automatically.</p>`,
           edit ? button("apply","Use my words","main") + button("cancel","Cancel") :
-            button("start","Guide me through it","main") + button("adjust","Edit words"),
+            button("start","Guide me through it","main") + button("rehearse","Rehearse first") + button("adjust","Edit words"),
           `${setup(format)} · ${count(format)} clips`);
         if (edit) $("textarea")?.focus();
       }
@@ -246,20 +246,53 @@
         while (i > 0 && !needsClip(run.steps[i-1])) i--;
         cue(i);
       }
+      // One cue on screen: the words to say or the move to make, then how. Shared by
+      // the rehearsal (camera off, no session) and the recording walk.
+      function signalFor(steps, step) {
+        const targets = [...new Set(steps.map(s => s.target).filter(Boolean))];
+        return targets.length ? `<div class="story-targets">${targets.map(t =>
+          `<span class="${step.target === t ? "current" : ""}">${esc(t)}</span>`).join("")}</div>` : "";
+      }
+      function instructionFor(step, lines, rehearsing = false) {
+        const silent = step.kind !== "speech";
+        const label = silent ? "Do this silently" : "Say this aloud";
+        const text = !silent && step.line_index != null ? lines[step.line_index] : roleText(step.direction,lines);
+        const advice = rehearsing ? "Practice the move. Nothing is recorded." :
+          step.sound ? "Record the real sound." : step.kind === "action" ? "No recording needed for this step." : "Record this shot without speaking.";
+        return `<div class="${silent ? "story-instruction" : "story-prompt"}"><div class="story-meta">${esc(label)}</div>
+          <p class="story-cue" dir="auto">${silent ? esc(text) : "<q>"+esc(text)+"</q>"}</p></div>
+          ${silent ? `<p class="story-advice">${advice}</p>` :
+            `<div class="story-instruction"><div class="story-meta">Acting note · Do not read</div><p>${esc(step.direction)}</p></div>`}`;
+      }
+      // Rehearsal: the same cues in filming order with the camera and microphone off.
+      // Nothing is saved and no take set is started; the last screen is the story order.
+      function rehearse(i) {
+        release();
+        const steps = format.steps;
+        if (i >= steps.length) { rehearsed(); return; }
+        practice = Math.max(0, i);
+        const step = steps[practice];
+        frame(`<progress value="${practice+1}" max="${steps.length+1}" aria-label="Rehearsal steps"></progress>
+          <h3>${esc(roleText(step.label,draft))}</h3>${signalFor(steps,step)}
+          <div class="story-stage story-rehearsal"><div>${instructionFor(step,draft,true)}</div></div>`,
+          button("practice-next",step.kind === "speech" ? "Next cue" : "I'm ready","main") +
+            (practice ? button("practice-back","Back","subtle") : "") + button("practice-stop","Back to script","subtle"),
+          `Rehearsal · Camera and microphone off · Cue ${practice+1} of ${steps.length}`);
+      }
+      function rehearsed() {
+        practice = format.steps.length;
+        frame(`<progress value="1" max="1" aria-label="Rehearsal steps"></progress><h3>Story order</h3>
+          <div class="story-meta">Say this aloud · Finished order</div>${script(draft)}
+          <div class="story-instruction"><div class="story-meta">The edit · Do not read</div><p>${esc(format.edit)}</p></div>`,
+          button("start","Guide me through it","main") + button("rehearse","Rehearse again") + button("practice-back","Back","subtle"),
+          "Rehearsal · Camera and microphone off");
+      }
       function cue(i) {
         if (i >= run.steps.length) { review(); return; }
         index = i;
         const step = run.steps[i], saved = stored(run).has(step.id);
-        const silent = step.kind !== "speech";
-        const label = silent ? "Do this silently" : "Say this aloud";
-        const targets = [...new Set(run.steps.map(s => s.target).filter(Boolean))];
-        const signal = targets.length ? `<div class="story-targets">${targets.map(t =>
-          `<span class="${step.target === t ? "current" : ""}">${esc(t)}</span>`).join("")}</div>` : "";
-        const text = !silent && step.line_index != null ? run.lines[step.line_index] : roleText(step.direction,run.lines);
-        const instruction = `<div class="${silent ? "story-instruction" : "story-prompt"}"><div class="story-meta">${esc(label)}</div>
-          <p class="story-cue" dir="auto">${silent ? esc(text) : "<q>"+esc(text)+"</q>"}</p></div>
-          ${silent ? `<p class="story-advice">${step.sound ? "Record the real sound." : step.kind === "action" ? "No recording needed for this step." : "Record this shot without speaking."}</p>` :
-            `<div class="story-instruction"><div class="story-meta">Acting note · Do not read</div><p>${esc(step.direction)}</p></div>`}`;
+        const signal = signalFor(run.steps,step);
+        const instruction = instructionFor(step,run.lines);
         const camera = `<div class="story-camera"><video autoplay muted playsinline aria-label="Your framing"></video>
           <span data-story-live>Camera off</span></div>`;
         const jump = i ? button("back","Back","subtle") : "";
@@ -465,6 +498,10 @@
             intro(); break;
           }
           case "start": start(); break;
+          case "rehearse": rehearse(0); break;
+          case "practice-next": rehearse(practice+1); break;
+          case "practice-back": rehearse(practice-1); break;
+          case "practice-stop": intro(); break;
           case "next": cue(index+1); break;
           case "back": cue(index-1); break;
           case "record": record(); break;

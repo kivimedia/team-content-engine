@@ -971,7 +971,20 @@
     "Rules from your notes": "כללים מההערות שלך",
     "Or write your own opening": "או לכתוב פתיחה משלך",
     "Use my opening": "להשתמש בפתיחה שלי",
-    "The first line you will say on camera": "המשפט הראשון שאומרים מול המצלמה"
+    "The first line you will say on camera": "המשפט הראשון שאומרים מול המצלמה",
+    // 14-Dec-2026: rehearsing the lines in the studio, before Record.
+    "Rehearse": "לתרגל",
+    "Back": "אחורה",
+    "Next cue": "המשפט הבא",
+    "See the whole script": "לראות את כל התסריט",
+    "The whole script": "כל התסריט",
+    "Rehearsal · Camera and microphone off": "תרגול · המצלמה והמיקרופון כבויים",
+    "Rehearsal · Nothing is recorded": "תרגול · שום דבר לא מוקלט",
+    "Say it all · In order": "אומרים הכל · לפי הסדר",
+    "Read it once from start to finish, then close this and press Record.": "קוראים פעם אחת מההתחלה עד הסוף, סוגרים את החלון ולוחצים על הקלטה.",
+    "Say only the words in quotation marks. Nothing is recorded or saved.": "אומרים רק את המילים שבמירכאות. שום דבר לא מוקלט ולא נשמר.",
+    "This video has no script to rehearse yet.": "לסרטון הזה עוד אין תסריט לתרגל.",
+    "Rehearsal progress": "התקדמות התרגול"
   };
 
   // The weekday letters an Israeli reads in a date ("ביום ה' 8.10"), Sunday first.
@@ -1039,6 +1052,10 @@
   };
 
   var PATTERNS = [
+    // 14-Dec-2026: the studio rehearsal's cue labels.
+    [/^Say this aloud · Cue (\d+) of (\d+)$/, "אומרים בקול · משפט $1 מתוך $2"],
+    [/^Line (\d+) of (\d+)$/, "שורה $1 מתוך $2"],
+    [/^The point: (.+)$/, "הנקודה: $1"],
     // 1-Dec (QC call): the number hook's number, and swapping hooks before recording.
     [/^Number: (.+)$/, "המספר: $1"],
     [/^You set the number to (.+?)\. Say it out loud when you record\.$/, "קבעת את המספר $1. אומרים אותו בקול בזמן ההקלטה."],

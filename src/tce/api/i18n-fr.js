@@ -1068,7 +1068,20 @@
     "Rules from your notes": "Règles tirées de vos notes",
     "Or write your own opening": "Ou écrivez votre propre accroche",
     "Use my opening": "Utiliser mon accroche",
-    "The first line you will say on camera": "La première phrase que vous direz face caméra"
+    "The first line you will say on camera": "La première phrase que vous direz face caméra",
+    // 14-Dec-2026: rehearsing the lines in the studio, before Record.
+    "Rehearse": "Répéter",
+    "Back": "Retour",
+    "Next cue": "Réplique suivante",
+    "See the whole script": "Voir tout le script",
+    "The whole script": "Tout le script",
+    "Rehearsal · Camera and microphone off": "Répétition · Caméra et micro coupés",
+    "Rehearsal · Nothing is recorded": "Répétition · Rien n'est enregistré",
+    "Say it all · In order": "Tout dire · Dans l'ordre",
+    "Read it once from start to finish, then close this and press Record.": "Lisez-le une fois du début à la fin, puis fermez cette fenêtre et appuyez sur Filmer.",
+    "Say only the words in quotation marks. Nothing is recorded or saved.": "Dites seulement les mots entre guillemets. Rien n'est enregistré ni sauvegardé.",
+    "This video has no script to rehearse yet.": "Cette vidéo n'a pas encore de script à répéter.",
+    "Rehearsal progress": "Progression de la répétition"
   };
 
   // Strings the Hebrew file does not have, seen on a French login's screens.
@@ -1280,6 +1293,10 @@
   function notes(n) { return Number(n) === 1 ? "votre note" : "vos " + n + " notes"; }
 
   var PATTERNS = [
+    // 14-Dec-2026: the studio rehearsal's cue labels.
+    [/^Say this aloud · Cue (\d+) of (\d+)$/, "À dire à voix haute · Réplique $1 sur $2"],
+    [/^Line (\d+) of (\d+)$/, "Phrase $1 sur $2"],
+    [/^The point: (.+)$/, "L'idée : $1"],
     // 1-Dec (QC call): the number hook's number, and swapping hooks before recording.
     [/^Number: (.+)$/, "Chiffre : $1"],
     [/^You set the number to (.+?)\. Say it out loud when you record\.$/, "Vous avez choisi le chiffre $1. Dites-le à voix haute en filmant."],
