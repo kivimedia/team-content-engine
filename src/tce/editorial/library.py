@@ -208,6 +208,30 @@ def failed_sentence(upload: RecordingUpload) -> str:
     return f"{head} What happened: {reason.strip()}"[:600]
 
 
+# 14-Dec: a render the server restart cut off. The step wrote "Click Render edit to retry",
+# a button only the editor has; the Library card has none, so it says its own sentence
+# and offers Edit this now (the same auto-edit route) instead.
+INTERRUPTED_RETRY = (
+    "The edit stopped when the server restarted. The original recording is safe. "
+    "Tap Edit this now to try again."
+)
+INTERRUPTED_EDIT_KEPT = (
+    "The change stopped when the server restarted. Your last edit is kept. "
+    "Ask Jennifer for the change again."
+)
+INTERRUPTED_PLAIN = "The edit stopped when the server restarted. The original recording is safe."
+
+
+def interrupted_sentence(upload: RecordingUpload) -> str:
+    if not original_on_disk(upload):
+        return FAILED_MISSING
+    if offers_edit_now(upload):
+        return INTERRUPTED_RETRY
+    if upload.edited_path:
+        return INTERRUPTED_EDIT_KEPT
+    return INTERRUPTED_PLAIN
+
+
 def offers_edit_now(upload: RecordingUpload) -> bool:
     """Archived without an edit, or (4-Oct review) a talk he brought back from Archived
     without one: Bring it back used to leave a card in Still to do that nothing would
@@ -216,9 +240,10 @@ def offers_edit_now(upload: RecordingUpload) -> bool:
         return True
     # 9-Dec: a first edit that failed left the card with no way to try again. With the
     # original on the disk, one tap starts the edit afresh (the auto-edit route).
+    # 14-Dec: the same for one a server restart interrupted.
     if (
         upload.archived_at is None
-        and upload.status == "failed"
+        and upload.status in ("failed", "interrupted")
         and not upload.edited_path
         and AUTO_EDIT_MARK not in (upload.job_ids or [])
         and original_on_disk(upload)
@@ -381,6 +406,12 @@ _last_asked: dict[uuid.UUID, datetime] = {}
 RECHECK_WINDOW = timedelta(days=14)
 _rechecked: set[uuid.UUID] = set()
 
+# 14-Dec (T-29161): Angel's 14 Dec video reached Facebook and Facebook never made it
+# public, while Graph kept answering published=false with no error. It read "not
+# confirmed yet" for good and the Post button never came back. A video Facebook answers
+# for and holds unpublished this long past its time is Failed, so it can be posted again.
+FACEBOOK_HELD_LIMIT = timedelta(hours=2)
+
 PostCheck = Callable[[str, str], Awaitable[dict[str, Any] | None]]
 
 
@@ -409,6 +440,21 @@ def _fail(pub: VideoPublication, answer: dict[str, Any]) -> None:
     pub.status = "failed"
     pub.detail = f"Did not go out on {label}: {answer.get('reason') or 'it did not say why'}"
     _last_asked.pop(pub.id, None)
+
+
+def _held_too_long(pub: VideoPublication, answer: dict[str, Any] | None, now: datetime) -> bool:
+    """Facebook answered, holds the post unpublished, and its time is FACEBOOK_HELD_LIMIT
+    behind us. Never a post Facebook did not answer for, nor one booked in Hootsuite."""
+    return bool(
+        answer and answer.get("held") and pub.platform == "facebook" and not _hootsuite_row(pub)
+        and pub.scheduled_for is not None and now - pub.scheduled_for >= FACEBOOK_HELD_LIMIT
+    )
+
+
+def _held_reason() -> dict[str, Any]:
+    hours = int(FACEBOOK_HELD_LIMIT.total_seconds() // 3600)
+    return {"reason": f"Facebook had still not made it public {hours} hours after its time "
+                      "(it is held on the Page unpublished)"}
 
 
 def _not_confirmed(pub: VideoPublication, answer: dict[str, Any], now: datetime) -> None:
@@ -505,6 +551,9 @@ async def settle_due_schedules(
         elif state == "failed":
             _fail(pub, answer)
             changed += 1
+        elif _held_too_long(pub, answer, now):
+            _fail(pub, _held_reason())
+            changed += 1
         else:
             _not_confirmed(pub, answer, now)
         touched = True
@@ -516,8 +565,8 @@ async def settle_due_schedules(
             if answer.get("url"):
                 pub.url = answer["url"]
                 touched = True
-        elif answer["state"] == "failed":
-            _fail(pub, answer)
+        elif answer["state"] == "failed" or _held_too_long(pub, answer, now):
+            _fail(pub, answer if answer["state"] == "failed" else _held_reason())
             changed += 1
             touched = True
         else:
@@ -975,6 +1024,8 @@ async def list_library(
                     if never_edited_archive(upload) and upload.status == "uploaded"
                     else failed_sentence(upload)
                     if upload.status == "failed"
+                    else interrupted_sentence(upload)
+                    if upload.status == "interrupted"
                     else qc_hold(upload) or STATE_SENTENCES.get(upload.status, upload.status_detail or "")
                 ),
                 # What her check found on this render: "Checked by Jennifer" and its numbers.

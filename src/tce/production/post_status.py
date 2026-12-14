@@ -71,6 +71,15 @@ require('dotenv/config');
       video_status: (j.status && j.status.video_status) || null,
       error: j.error ? String(j.error.message || 'error').slice(0, 300) : null,
     };
+    // 14-Dec (T-29161): Facebook can miss a scheduled video's time with video_status still
+    // ready; the failure shows only in the publishing (or processing) phase.
+    const st = j.status || {};
+    const phase = (k) => (st[k] && typeof st[k] === 'object') ? st[k] : {};
+    const errs = [].concat(phase('publishing_phase').errors || [], phase('processing_phase').errors || [],
+                           phase('uploading_phase').errors || []);
+    out.fb.publishing_phase = phase('publishing_phase').status || null;
+    out.fb.processing_phase = phase('processing_phase').status || null;
+    out.fb.phase_error = errs.length ? String(errs[0].message || errs[0].code || 'error').slice(0, 300) : null;
   }
   console.log(JSON.stringify(out));
 })().catch((e) => { console.error(String((e && e.message) || e).slice(0, 300)); process.exit(1); });
@@ -125,12 +134,20 @@ def scheduled_state(platform: str, probe: dict[str, Any], youtube_public: bool |
         if fb.get("video_status") == "error":
             return {"state": "failed", "post_id": None, "url": None,
                     "reason": "Facebook could not process the video"}
+        if "error" in (fb.get("publishing_phase"), fb.get("processing_phase")):
+            why = fb.get("phase_error") or "it did not say why"
+            return {"state": "failed", "post_id": None, "url": None,
+                    "reason": f"Facebook did not publish it: {why}"}
         if fb.get("http") == 200 and fb.get("published") is True:
             return {"state": "posted", "post_id": post_id,
                     "url": _facebook_url(fb.get("permalink_url")) or (f"https://www.facebook.com/{post_id}" if post_id else None),
                     "reason": None}
         if fb.get("error"):
             return {**waiting, "reason": f"Facebook did not answer: {fb['error']}"}
+        if fb.get("http") == 200 and fb.get("published") is False:
+            # Facebook answered and holds it unpublished: the caller fails it once it is
+            # FACEBOOK_HELD_LIMIT past its time (14-Dec, T-29161).
+            return {**waiting, "held": True}
         return waiting
 
     if platform == "youtube":

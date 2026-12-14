@@ -61,3 +61,43 @@ async def test_the_library_card_shows_the_reason(wired, tmp_path):
         item = next(i for i in (await library.list_library(s, ws))["items"] if i["upload_id"] == str(uid))
     assert item["state_sentence"].startswith(library.FAILED_SAFE)
     assert "ran out of memory" in item["state_sentence"]
+
+
+def test_an_interrupted_render_offers_edit_this_now_not_render_edit(tmp_path):
+    """14-Dec: "Interrupted ... Click Render edit to retry" on a Library card that has no
+    Render edit button. The card says its own sentence and offers Edit this now."""
+    there = tmp_path / "talk.mp4"
+    there.write_bytes(b"x")
+    detail = (
+        "Interrupted: the render stopped when the server restarted (last heartbeat 07:21 UTC). "
+        "The original upload is kept. Click Render edit to retry."
+    )
+    row = _row(there, status="interrupted", status_detail=detail)
+    assert library.offers_edit_now(row)
+    assert {"key": "edit_now", "label": "Edit this now"} in library._actions(row, 0)
+    assert library.interrupted_sentence(row) == library.INTERRUPTED_RETRY
+    assert "Render edit" not in library.interrupted_sentence(row)
+    # With an edit already made, that edit is kept and Jennifer takes the change again.
+    edited = _row(there, status="interrupted", status_detail=detail, edited_path=str(tmp_path / "e.mp4"))
+    assert not library.offers_edit_now(edited)
+    assert library.interrupted_sentence(edited) == library.INTERRUPTED_EDIT_KEPT
+    # Gone from the disk: never "safe", no button.
+    gone = _row(tmp_path / "missing.mp4", status="interrupted", status_detail=detail)
+    assert not library.offers_edit_now(gone)
+    assert library.interrupted_sentence(gone) == library.FAILED_MISSING
+
+
+async def test_the_library_card_of_an_interrupted_render(wired, tmp_path):
+    src = tmp_path / "a.wav"
+    src.write_bytes(b"RIFF")
+    ws, uid = await seed(wired["sm"], src, spoken("Hello there. Few clicks came in."))
+    async with wired["sm"]() as s:
+        row = await prod._load(s, uid, ws)
+        row.status = "interrupted"
+        row.status_detail = "Interrupted: the render stopped when the server restarted. Click Render edit to retry."
+        row.edited_path = None
+        await s.commit()
+    async with wired["sm"]() as s:
+        item = next(i for i in (await library.list_library(s, ws))["items"] if i["upload_id"] == str(uid))
+    assert item["state_sentence"] == library.INTERRUPTED_RETRY
+    assert any(a["key"] == "edit_now" for a in item["actions"])

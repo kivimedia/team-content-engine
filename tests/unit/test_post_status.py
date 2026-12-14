@@ -157,3 +157,48 @@ async def test_a_script_that_breaks_says_nothing(tmp_path, monkeypatch):
     skill = _stub_skill(tmp_path, "schedule-insta-post-skill", {"status": "pending"})
     (skill / "dist" / "lib" / "supabase.js").write_text("exports.getSupabase = () => { throw new Error('no env'); };\n")
     assert await post_status.check_scheduled_post("instagram", ROW_ID) is None
+
+
+# ------------------------------------- 14-Dec (T-29161): a Facebook video held unpublished
+
+# Angel's 14 Dec video, as Graph answers for it: taken, processed, never made public.
+HELD = {"published": False, "permalink_url": None,
+        "status": {"video_status": "ready", "processing_phase": {"status": "complete"},
+                   "publishing_phase": {"status": "not_started", "publish_status": "scheduled"}}}
+
+
+def test_a_held_facebook_video_is_waiting_and_says_facebook_holds_it():
+    got = post_status.scheduled_state(
+        "facebook", {"row": {"status": "scheduled_on_fb", "fb_post_id": "98"},
+                     "fb": {"http": 200, "published": False, "video_status": "ready",
+                            "publishing_phase": "not_started", "phase_error": None}})
+    assert got["state"] == "waiting" and got["held"] is True
+    # Facebook not answering is not Facebook holding it: no deadline can fail that one.
+    silent = post_status.scheduled_state(
+        "facebook", {"row": {"status": "scheduled_on_fb", "fb_post_id": "98"},
+                     "fb": {"http": 400, "error": "Session has expired"}})
+    assert silent["state"] == "waiting" and not silent.get("held")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not on this box")
+async def test_the_status_script_reads_why_facebook_did_not_publish(tmp_path, monkeypatch):
+    """Facebook can miss a scheduled video's time with video_status still ready: the
+    failure shows only in status.publishing_phase. The probe reads it, and the post
+    reads Failed with Facebook's own reason."""
+    monkeypatch.setattr(settings, "production_skills_dir", str(tmp_path))
+    graph = {**HELD, "status": {**HELD["status"], "publishing_phase": {
+        "status": "error", "errors": [{"code": 1363030, "message": "The scheduled publish time has passed."}]}}}
+    _stub_skill(tmp_path, "schedule-fb-page-post-skill",
+                {"status": "scheduled_on_fb", "fb_post_id": "2054853148515049", "media_kind": "video"}, graph)
+    got = await post_status.check_scheduled_post("facebook", ROW_ID)
+    assert got["state"] == "failed"
+    assert got["reason"] == "Facebook did not publish it: The scheduled publish time has passed."
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not on this box")
+async def test_the_status_script_marks_a_held_video(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "production_skills_dir", str(tmp_path))
+    _stub_skill(tmp_path, "schedule-fb-page-post-skill",
+                {"status": "scheduled_on_fb", "fb_post_id": "2054853148515049", "media_kind": "video"}, HELD)
+    got = await post_status.check_scheduled_post("facebook", ROW_ID)
+    assert got["state"] == "waiting" and got["held"] is True
