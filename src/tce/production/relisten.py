@@ -577,8 +577,31 @@ def _heard(res: dict[str, Any] | None) -> list[str]:
 Hear = Callable[[float, float, str], Awaitable[dict[str, Any] | None]]
 
 
-def _clock(t: float) -> str:
-    return f"{int(t // 60)}:{t % 60:05.2f}"
+# What the card says while the second listen runs (14-Dec, James: a new client read
+# "Listening again to stretch 1 of 1 the first pass may have misheard (...)" as system
+# notes). Plain words, the time as the player shows it (0:17), never what was misheard.
+def _at(t: float) -> str:
+    return f"{int(t // 60)}:{int(t % 60):02d}"
+
+
+def note_misheard(n: int, total: int) -> str:
+    return f"Double-checking a few words it may have misheard ({n} of {total})"
+
+
+def note_language(n: int, k: int, total: int) -> str:
+    return f"Double-checking which language you spoke in part {n} ({k} of {total})"
+
+
+def note_restart(at: float, n: int, total: int) -> str:
+    return f"Checking where you started a line again, at {_at(at)} ({n} of {total})"
+
+
+def note_false_start(text: str, at: float, n: int, total: int) -> str:
+    return f'Checking whether you started "{text}" twice, at {_at(at)} ({n} of {total})'
+
+
+def note_whole_word(text: str, at: float) -> str:
+    return f'Checking "{text}" is not cut short, at {_at(at)}'
 
 
 async def find_cuts(
@@ -591,16 +614,13 @@ async def find_cuts(
         text = str(words[lead.index]["text"])
         target = _bare(text)
         a, b = lead.clip
-        got = _heard(await hear(a, b, f'Listening again to the start of "{text}" at {_clock(lead.start)} '
-                                      f"({n} of {len(leads)}): it runs long and may hide a false start"))
+        got = _heard(await hear(a, b, note_false_start(text, lead.start, n, len(leads))))
         k = next((k for k in range(1, len(got)) if _bare(got[k]) == target), None)
         if k is None:
             continue  # heard as the word alone, or as something else: leave it whole
         said = " ".join(got[:k])
         for run in reversed(lead.runs):
-            rest = _heard(await hear(run[1] - 0.03, lead.end + 0.05,
-                                     f'Heard "{said}" before "{text}": checking "{text}" is whole '
-                                     f"from {_clock(run[1])}"))
+            rest = _heard(await hear(run[1] - 0.03, lead.end + 0.05, note_whole_word(text, run[1])))
             if rest and _bare(rest[0]) == target:
                 cuts.append((lead, run, said))
                 break
