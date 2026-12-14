@@ -160,7 +160,7 @@ def _next_action(
                         if coming
                         else ""
                     )
-                    + "Each one is written on your PC worker."
+                    + "Each one is written for you."
                 ),
                 "href": "/week",
             }
@@ -179,8 +179,8 @@ def _next_action(
             )
         else:
             detail = (
-                f"{'Your script is' if one else f'{len(coming)} scripts are'} being written on "
-                f"your PC worker and {'saves itself' if one else 'save themselves'}; "
+                f"{'Your script is' if one else f'{len(coming)} scripts are'} being written and "
+                f"{'saves itself' if one else 'save themselves'}; "
                 "nothing to do until then."
             )
         return {

@@ -58,7 +58,7 @@ PROMPT_VERSION = "editorial_conversation.v1"
 # What the page says while the worker has not picked it up yet. Named, not a
 # spinner: he is entitled to know it is queued behind his own desktop.
 QUEUED_SENTENCE = (
-    "Thinking about this. It runs on your PC worker, so it usually takes a minute."
+    "Thinking about this. It usually takes a minute."
 )
 
 SYSTEM = """You are Ziv's editorial assistant inside TCE.
@@ -663,8 +663,8 @@ def _unavailable_sentence(exc: LLMUnavailable) -> str:
     if exc.status == "waiting_capacity":
         return "Waiting for capacity on your subscription. It will finish on its own."
     if exc.status == "no_worker":
-        return "No PC worker is running. This starts when it checks in."
-    return f"Could not reach the worker ({exc.status})."
+        return "This cannot start right now. It starts by itself; nothing to do."
+    return "This could not start right now. Try again in a few minutes."
 
 
 async def _proposal_to_change_set(

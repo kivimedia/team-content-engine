@@ -4168,7 +4168,7 @@
     try {
       await api("/editorial/packets/" + state.workshop.packet_id + "/more-hooks",
                 { method: "POST" });
-      toast("Asked. New openings are written on your PC worker; it takes a few minutes.");
+      toast("Asked. New openings are being written; it takes a few minutes.");
     } catch (error) {
       toast(error.message, true);
     }
@@ -5452,7 +5452,7 @@
       var asked = await api("/editorial/candidates/" + encodeURIComponent(candidateId) + "/packet", { method: "POST" });
       // The server says when it comes: "a few minutes" was wrong for two days
       // while his Claude limit was used up (28-Sep).
-      var said = (asked && asked.said) || "Asked. The script is written on your PC worker; it takes a few minutes.";
+      var said = (asked && asked.said) || "Asked. Your script is being written; it takes a few minutes.";
       toast(said);
       // The button is done: it becomes what was said, in place, so the list
       // does not jump back to the top on his phone.

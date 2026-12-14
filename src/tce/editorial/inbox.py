@@ -643,6 +643,6 @@ async def topic_room(
             if current is not None
             else request["sentence"]
             if request is not None
-            else "The script is written on your PC worker and takes a few minutes."
+            else "Your script is being written and takes a few minutes."
         ),
     }

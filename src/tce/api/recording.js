@@ -1289,7 +1289,7 @@ function rebindIdeas(ideas, next) {
     const button = $("moreHooksButton");
     const label = $("moreHooksState");
     button.disabled = true;
-    label.textContent = "Asked. The engine writes them on your PC worker; this can take a few minutes if it is busy.";
+    label.textContent = "Asked. They are being written now; this can take a few minutes.";
     try {
       const response = await fetch(`${apiV1}/editorial/packets/${idea.packet_id}/more-hooks`, {
         method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
