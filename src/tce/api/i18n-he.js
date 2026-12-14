@@ -973,7 +973,7 @@
     "Use my opening": "להשתמש בפתיחה שלי",
     "The first line you will say on camera": "המשפט הראשון שאומרים מול המצלמה",
     // 14-Dec-2026: rehearsing the lines in the studio, before Record.
-    "Rehearse": "לתרגל",
+    "Rehearse first": "לתרגל קודם",
     "Back": "אחורה",
     "Next cue": "המשפט הבא",
     "See the whole script": "לראות את כל התסריט",

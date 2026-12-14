@@ -1071,10 +1071,9 @@ function rebindIdeas(ideas, next) {
 
   function closeRehearsal() {
     $("rehearseSheet").hidden = true;
-    $("rehearseOpen").focus({ preventScroll: true });
+    $("rehearseOpen")?.focus({ preventScroll: true });
   }
 
-  $("rehearseOpen").addEventListener("click", () => openRehearsal());
   $("rehearseClose").addEventListener("click", () => closeRehearsal());
   $("rehearseBack").addEventListener("click", () => showRehearsal((state.rehearsalStep || 0) - 1));
   $("rehearseNext").addEventListener("click", () => {
@@ -1480,13 +1479,23 @@ function rebindIdeas(ideas, next) {
   function renderReader() {
     const idea = state.idea;
     if (!idea) return;
-    const rehearse = $("rehearseOpen");
-    rehearse.hidden = !(idea.script_phrases || []).some((line) => String(line || "").trim());
-    rehearse.closest(".tabs").classList.toggle("has-rehearse", !rehearse.hidden);
     const reader = $("reader");
     const items = state.mode === "points" ? idea.bullets : idea.script_phrases;
     reader.className = `reader ${state.mode}`;
     reader.replaceChildren();
+    // 14-Dec: "Rehearse first" heads the words, so it is the first thing he sees
+    // before a take; the bottom bar stays one Record button (T-24294). Hidden while
+    // a take runs (recording.css).
+    if ((idea.script_phrases || []).some((line) => String(line || "").trim())) {
+      const rehearse = document.createElement("button");
+      rehearse.type = "button";
+      rehearse.id = "rehearseOpen";
+      rehearse.className = "visual-hook-how reader-rehearse";
+      rehearse.setAttribute("aria-haspopup", "dialog");
+      rehearse.textContent = "Rehearse first";
+      rehearse.addEventListener("click", () => openRehearsal());
+      reader.appendChild(rehearse);
+    }
     // The opening is the first thing he says, so in Points it is the first line,
     // not a panel taking a third of the screen. The full script already starts
     // with it (choosing an opening rewrites the first spoken phrase). When the

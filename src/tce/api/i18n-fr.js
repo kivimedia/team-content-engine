@@ -1070,7 +1070,7 @@
     "Use my opening": "Utiliser mon accroche",
     "The first line you will say on camera": "La première phrase que vous direz face caméra",
     // 14-Dec-2026: rehearsing the lines in the studio, before Record.
-    "Rehearse": "Répéter",
+    "Rehearse first": "Répéter d'abord",
     "Back": "Retour",
     "Next cue": "Réplique suivante",
     "See the whole script": "Voir tout le script",
