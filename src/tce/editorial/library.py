@@ -406,6 +406,12 @@ _last_asked: dict[uuid.UUID, datetime] = {}
 RECHECK_WINDOW = timedelta(days=14)
 _rechecked: set[uuid.UUID] = set()
 
+# 14-Dec (T-29161): Angel's 14 Dec video reached Facebook and Facebook never made it
+# public, while Graph kept answering published=false with no error. It read "not
+# confirmed yet" for good and the Post button never came back. A video Facebook answers
+# for and holds unpublished this long past its time is Failed, so it can be posted again.
+FACEBOOK_HELD_LIMIT = timedelta(hours=2)
+
 PostCheck = Callable[[str, str], Awaitable[dict[str, Any] | None]]
 
 
@@ -434,6 +440,21 @@ def _fail(pub: VideoPublication, answer: dict[str, Any]) -> None:
     pub.status = "failed"
     pub.detail = f"Did not go out on {label}: {answer.get('reason') or 'it did not say why'}"
     _last_asked.pop(pub.id, None)
+
+
+def _held_too_long(pub: VideoPublication, answer: dict[str, Any] | None, now: datetime) -> bool:
+    """Facebook answered, holds the post unpublished, and its time is FACEBOOK_HELD_LIMIT
+    behind us. Never a post Facebook did not answer for, nor one booked in Hootsuite."""
+    return bool(
+        answer and answer.get("held") and pub.platform == "facebook" and not _hootsuite_row(pub)
+        and pub.scheduled_for is not None and now - pub.scheduled_for >= FACEBOOK_HELD_LIMIT
+    )
+
+
+def _held_reason() -> dict[str, Any]:
+    hours = int(FACEBOOK_HELD_LIMIT.total_seconds() // 3600)
+    return {"reason": f"Facebook had still not made it public {hours} hours after its time "
+                      "(it is held on the Page unpublished)"}
 
 
 def _not_confirmed(pub: VideoPublication, answer: dict[str, Any], now: datetime) -> None:
@@ -530,6 +551,9 @@ async def settle_due_schedules(
         elif state == "failed":
             _fail(pub, answer)
             changed += 1
+        elif _held_too_long(pub, answer, now):
+            _fail(pub, _held_reason())
+            changed += 1
         else:
             _not_confirmed(pub, answer, now)
         touched = True
@@ -541,8 +565,8 @@ async def settle_due_schedules(
             if answer.get("url"):
                 pub.url = answer["url"]
                 touched = True
-        elif answer["state"] == "failed":
-            _fail(pub, answer)
+        elif answer["state"] == "failed" or _held_too_long(pub, answer, now):
+            _fail(pub, answer if answer["state"] == "failed" else _held_reason())
             changed += 1
             touched = True
         else:

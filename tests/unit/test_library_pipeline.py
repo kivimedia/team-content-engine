@@ -505,3 +505,55 @@ async def test_a_post_the_old_guess_called_published_is_asked_once(editorial_ses
     assert rows["row-silent"].status == "posted"
     for kept in ("row-linked", "row-direct", "row-old"):
         assert rows[kept].status == "posted"
+
+
+async def test_a_facebook_video_facebook_never_made_public_fails_after_two_hours(editorial_sessionmaker, monkeypatch):
+    """14-Dec (T-29161): Angel's 14 Dec video reached Facebook and was never made public.
+    Graph kept answering published=false, video_status=ready, so TCE read "not confirmed
+    yet" forever and the Post button never came back. Two hours past its time, a video
+    Facebook holds unpublished reads Failed with why, so it can be posted again. Inside
+    the two hours it still waits, and a Facebook that did not answer is never failed."""
+    from tce.production import post_status
+
+    monkeypatch.setattr(library, "_rechecked", set(), raising=False)
+    monkeypatch.setattr(library, "_last_asked", {})
+    now = datetime.now(UTC).replace(tzinfo=None)
+    held = {"http": 200, "published": False, "video_status": "ready",
+            "publishing_phase": "not_started", "phase_error": None}
+    probes = {
+        "row-held-late": {"row": {"status": "scheduled_on_fb", "fb_post_id": "205"}, "fb": held},
+        "row-held-soon": {"row": {"status": "scheduled_on_fb", "fb_post_id": "206"}, "fb": held},
+        "row-no-answer": {"row": {"status": "scheduled_on_fb", "fb_post_id": "207"},
+                          "fb": {"http": 400, "error": "Session has expired"}},
+    }
+
+    async def check(platform, row_id):
+        return post_status.scheduled_state(platform, probes[row_id])
+
+    takes = {
+        "Talk with TCE, 4 Dec": ("row-held-late", now - timedelta(hours=8)),
+        "Held, one hour late": ("row-held-soon", now - timedelta(hours=1)),
+        "Facebook silent, late": ("row-no-answer", now - timedelta(hours=8)),
+    }
+    async with editorial_sessionmaker() as db:
+        for title, (row_id, at) in takes.items():
+            cand = _candidate(WS, title)
+            up = _upload(WS, cand, "edited", edited=True, watched=True)
+            db.add_all([cand, up])
+            await db.flush()
+            db.add(VideoPublication(workspace_id=WS, upload_id=up.id, candidate_id=cand.id,
+                                    platform="facebook", status="scheduled", scheduled_for=at,
+                                    external_id=row_id, detail="Scheduled for later", copy={}))
+        await db.commit()
+        changed = await library.settle_due_schedules(db, WS, now=now, check=check)
+
+    assert changed == 1
+    async with editorial_sessionmaker() as db:
+        rows = {p.external_id: p for p in (await db.execute(select(VideoPublication))).scalars()}
+    late = rows["row-held-late"]
+    assert late.status == "failed"
+    assert late.detail.startswith("Did not go out on Facebook")
+    assert "had still not made it public 2 hours after its time" in late.detail
+    assert rows["row-held-soon"].status == "scheduled"
+    assert rows["row-held-soon"].detail.startswith("Not confirmed yet")
+    assert rows["row-no-answer"].status == "scheduled"
