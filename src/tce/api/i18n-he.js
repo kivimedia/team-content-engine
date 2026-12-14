@@ -452,6 +452,7 @@
     "Checking again every few seconds": "בודק שוב כל כמה שניות",
     "Your next useful action.": "הצעד הבא שלך.",
     "scripts ready": "תסריטים מוכנים",
+    "scripts ready this week": "תסריטים מוכנים השבוע",
     "need a decision": "מחכים להחלטה",
     "changes to review": "שינויים לבדיקה",
     "being edited": "בעריכה",

@@ -456,7 +456,9 @@
 
     html += '<div class="counts">';
     html += countCard(counts.waiting, "need a decision", "/topics");
-    html += countCard(counts.scripts_ready, "scripts ready", "/week");
+    // 14-Dec (James, new-client test): "0 scripts ready" beside topics marked "Script
+    // written". It counts the scripts in this week's list only, so it says so.
+    html += countCard(counts.scripts_ready, "scripts ready this week", "/week");
     html += countCard(counts.editing, "being edited", "/library?filter=editing");
     html += countCard(counts.pending_reviews, "changes to review", "/topics");
     html += "</div>";
