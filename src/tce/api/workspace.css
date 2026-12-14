@@ -71,6 +71,8 @@ textarea:focus-visible, select:focus-visible, [tabindex]:focus-visible {
 }
 .topbar-actions { display: flex; gap: 8px; }
 .settings-link, .talk-link { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.settings-link { border-radius: 23px; padding: 0 14px 0 12px; gap: 6px; }
+.settings-word { font-size: .92rem; font-weight: 700; }
 .stepper { display: flex; align-items: center; gap: 14px; margin: 14px 0 6px; }
 .stepper .count { min-width: 64px; text-align: center; font-size: 2.4rem; font-weight: 900; color: var(--ink); }
 .stepper .btn { min-width: 56px; min-height: 56px; font-size: 1.6rem; font-weight: 900; }
