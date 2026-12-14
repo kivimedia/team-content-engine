@@ -552,8 +552,10 @@ def _no_client_persona(ws: uuid.UUID, persona: Any) -> str | None:
 
     A workspace with idea lanes or its own language is a client: with no persona of its
     own, system_for(None) is Ziv's assistant ("Ziv is a business coach"), so it never
-    runs. Owner workspaces and unconfigured ones return None and behave as before."""
-    if persona is not None:
+    runs. Owner workspaces and unconfigured ones return None and behave as before.
+    A placeholder persona (no profile yet, 14-Dec T-29120) does not lift this: a client
+    with lanes or its own language still waits for its own profile."""
+    if persona is not None and not getattr(persona, "placeholder", False):
         return None
     from tce.db.workspace_filter import owner_workspace_ids, workspace_language
     from tce.editorial.lane_profile import profile_for

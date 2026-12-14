@@ -960,8 +960,9 @@ def aside_names(persona: Any = None) -> list[str]:
 
 
 async def _persona(ws: uuid.UUID | None, db: AsyncSession | None = None) -> Any:
-    """The client workspace's persona (5-Oct), or None: every owner workspace, and a
-    workspace with no profile of its own, keeps every prompt exactly as it was."""
+    """The client workspace's persona (5-Oct), or None: every owner workspace keeps every
+    prompt exactly as it was. A client workspace with no profile of its own gets a neutral
+    persona (14-Dec, T-29120), never the owner's text."""
     from tce.db.workspace_filter import owner_workspace_ids
     from tce.editorial import persona as persona_service
 
@@ -5990,6 +5991,8 @@ def _no_owner_writer(ws: uuid.UUID, persona: Any) -> str | None:
     """Why a client's posts cannot be written now, or None. Its posts are written only
     by its own writer (copy_system(persona)); with no persona (no profile rows of its
     own) the owner's writer (COPY_SYSTEM, his name and rules) would run, so it never does."""
+    if persona is not None and getattr(persona, "placeholder", False):
+        persona = None  # 14-Dec (T-29120): no profile yet, so no voice to write posts in
     if persona is not None or not publishing.is_client_workspace(ws, None):
         return None
     if workspace_language(ws) == "he":
