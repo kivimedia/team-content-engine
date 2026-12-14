@@ -2817,6 +2817,7 @@
     var html = '<div class="page">';
     html += '<div class="page-head"><p class="kicker">Editorial workspace</p><h1>Library</h1>';
     html += '<p class="lede">' + esc(LIBRARY_LEDE[data.filter] || LIBRARY_LEDE.all) + "</p>";
+    html += '<p class="lede">' + esc(JENNIFER_WHO) + "</p>";
     // 3-Oct: Jennifer checks every edit and learns from his notes; her rules have a page.
     html += '<p class="lede"><a href="library/rules" data-go="/library/rules">Jennifer\'s rules</a>'
           + ": what she learned from your notes, and applies to every next video.</p></div>";
@@ -2965,6 +2966,9 @@
     pending_editing: "Videos you asked to change. When the change is made they move to Pending publishing.",
     pending_publishing: "Watched and ready. Post or schedule them. To change one, ask Jennifer and it goes back to Pending editing."
   };
+  /* 14-Dec (James, new-client test): "Talk to Jennifer", "What Jennifer changed", but
+     nothing said who she is. One line, on every Library list. */
+  var JENNIFER_WHO = "Jennifer is your AI video editor. She edits each recording for you; watch it here and tell her what to change.";
   var STAGE_EMPTY = {
     newly_recorded: "Nothing new to watch.",
     pending_editing: "No change is being made.",
