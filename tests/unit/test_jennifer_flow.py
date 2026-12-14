@@ -362,7 +362,7 @@ async def test_report_mode_measures_and_says_and_changes_nothing(wired, tmp_path
     ws, uid, row = await edit(wired, tmp_path, GAP_WORDS, GAP_HUM)
     assert len(wired["renders"]) == 1 and row.status == "edited"
     assert row.qc["state"] == "report"
-    assert row.qc["line"].startswith("Jennifer found 1 thing and changed nothing (checking only): a ")
+    assert row.qc["line"].startswith("Jennifer spotted 1 thing and left it as it is (she is set to look, not change): a ")
     assert "trim" not in (row.edit_plan.get("overrides") or {})
 
 

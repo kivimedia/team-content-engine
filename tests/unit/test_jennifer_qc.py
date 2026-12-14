@@ -153,7 +153,7 @@ async def test_a_quiet_track_measures_about_minus_thirty_and_fails(tmp_path):
     assert measured is not None and -32.0 < measured["lufs"] < -28.0
     found = qc.check_loudness(measured, 6.0)
     assert found["state"] == "fail" and found["problems"][0]["kind"] == "loudness"
-    assert "where -14 is the target" in found["problems"][0]["detail"]
+    assert "too quiet" in found["problems"][0]["detail"]
 
 
 @needs_ffmpeg
@@ -602,7 +602,7 @@ def test_a_fixable_thing_is_fixed_first_and_the_unfixable_one_is_the_reason_afte
 def test_report_mode_only_says():
     verdict = qc.decide(with_problems(gaps=[GAP]), round_no=0, mode="report")
     assert verdict["state"] == "report" and verdict["fixes"] == {}
-    assert verdict["line"].startswith("Jennifer found 1 thing and changed nothing (checking only)")
+    assert verdict["line"].startswith("Jennifer spotted 1 thing and left it as it is")
 
 
 def test_a_check_that_could_not_be_made_is_said_and_never_holds():
