@@ -163,7 +163,8 @@ def build_request(
     if repair:
         guidance.append(
             "The first draft failed validation. Write a different example from the same "
-            "pitch. Recount every version, check the first line exactly and remove any "
+            "pitch. Replace any question or tease in the openings with a direct statement. "
+            "Recount every version, check the first line exactly and remove any "
             "unsupported claim or ask. Keep only the required JSON fields."
         )
     return LLMRequest(
