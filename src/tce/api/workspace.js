@@ -3427,7 +3427,8 @@
       (openings.shown || []).forEach(function (hook, index) {
         var inUse = hook.id === openings.selected_hook_id;
         html += '<section class="block' + (inUse ? " is-current" : "") + '">';
-        html += "<h4>" + (index === 0 ? "Recommended" : "Option " + (index + 1))
+        html += "<h4>" + (hook.opening_style ? esc(hook.opening_style) + " / " : "")
+             + (index === 0 ? "Recommended" : "Option " + (index + 1))
              + (inUse ? " &middot; in use" : "") + "</h4>";
         html += "<p>" + esc(hook.text || hook.line || "") + "</p>";
         if (hook.question || hook.viewer_question) {

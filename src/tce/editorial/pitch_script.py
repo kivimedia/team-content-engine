@@ -15,6 +15,7 @@ from tce.editorial import (
     lineup,
     news_rules,
     packets,
+    spoken_hooks,
     status,
     voice_agent,
 )
@@ -138,6 +139,7 @@ def _script_values(
         for key in ("chosen_by", "written_by"):
             if previous.get(key) == "owner":
                 options[0][key] = "owner"
+    spoken_hooks.assign_styles(options)
     return values
 
 

@@ -560,6 +560,7 @@ def script_json(packet: RecordingPacket | None) -> dict[str, Any] | None:
                 "n": n,
                 "id": h.get("id"),
                 "text": h.get("text"),
+                **({"opening_style": h["opening_style"]} if h.get("opening_style") else {}),
                 "chosen": h.get("id") == data["selected_hook_id"],
             }
         )

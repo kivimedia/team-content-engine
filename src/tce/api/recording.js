@@ -205,6 +205,7 @@ function hookChooserModel(idea, context = {}) {
       text: hook.text,
       question: hook.question,
       rationale: hook.rationale,
+      style: hook.opening_style,
       // Each opening carries its own whole script (T-24293); its payoff is a line of that one.
       payoff: hook.script && Array.isArray(hook.script.script_phrases) && hook.id !== currentId
         ? payoffPhrase(hook.script.script_phrases, hook.script.payoff_phrase_id)
@@ -1900,7 +1901,7 @@ function rebindIdeas(ideas, next) {
       const rank = document.createElement("div");
       rank.className = "hook-rank";
       const own = option.own ? "your opening" : "your pick";
-      rank.textContent = (option.recommended ? (option.ownPick ? `Recommended · ${own}` : "Recommended") : (option.own ? "Your opening" : `Option ${option.rank}`)) + (option.current ? " · current opening" : "");
+      rank.textContent = (option.style ? option.style + " / " : "") + (option.recommended ? (option.ownPick ? `Recommended · ${own}` : "Recommended") : (option.own ? "Your opening" : `Option ${option.rank}`)) + (option.current ? " · current opening" : "");
       const text = document.createElement("p");
       text.className = "hook-text";
       text.textContent = option.text;

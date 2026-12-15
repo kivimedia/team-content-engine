@@ -36,6 +36,7 @@ from tce.editorial.common import (
 )
 from tce.editorial.safety import scan_public_text
 from tce.editorial.spoken_hooks import CRITIC_RULE as SPOKEN_HOOKS_CRITIC_RULE
+from tce.editorial.spoken_hooks import STYLE_RULE, assign_styles
 from tce.editorial.spoken_hooks import prompt_rule as spoken_hooks_rule
 from tce.editorial.voice import HOOK_RULE, first_banned
 from tce.llm import LLMRequest, LLMUnavailable
@@ -46,7 +47,7 @@ from tce.models.llm_job import LLMJob
 from tce.models.recording_session import RecordingSession
 from tce.services.strategy_loader import load_effective_strategy
 
-PROMPT_VERSION = "recording_packet.v3"
+PROMPT_VERSION = "recording_packet.v4"
 JOB_TYPE = "recording_packet"
 AGENT_NAME = "recording_packet_writer"
 MIN_BULLETS = 5
@@ -109,6 +110,7 @@ rules: they give the idea and stop. No long dashes.
 - interviewer_prompt: one question an interviewer could ask so Ziv answers in his own words.
 """
     + HOOK_RULE
+    + STYLE_RULE
     + spoken_hooks_rule()
     + """
 - beats: one beat for each walking bullet. Use stable phrase IDs p001, p002 and so on and map
@@ -1021,6 +1023,14 @@ async def build_packet(
                 detail="packet failed validation",
                 errors=str(exc).split("; "),
             )
+        style_trio = not lane_ws and request.prompt_version == PROMPT_VERSION
+        if style_trio:
+            try:
+                if clean["selected_hook_id"] != clean["hook_options"][0]["id"]:
+                    raise ValueError("Select the first opening for the new script.")
+                assign_styles(clean["hook_options"])
+            except ValueError as exc:
+                return PacketOutcome(status="failed", job_id=llm.job_id, detail=str(exc))
         cited_moments = {
             moment_id for option in clean["hook_options"] for moment_id in option["moment_ids"]
         }
@@ -1055,6 +1065,8 @@ async def build_packet(
                         forbid_asks=True,
                         video_format=target_length,
                     )
+                    if style_trio:
+                        revised["hook_options"] = clean["hook_options"]
                     clean = revised
                     slip_report["applied"] = [
                         {
@@ -1276,7 +1288,7 @@ async def save_reviewed_news_packet(
 
 VOICE_PASS_JOB_TYPE = "recording_packet_voice"
 VOICE_PASS_AGENT = "recording_voice_critic"
-VOICE_PASS_PROMPT_VERSION = "recording_voice.v1"
+VOICE_PASS_PROMPT_VERSION = "recording_voice.v2"
 # Same bar the Facebook and LinkedIn critic uses.
 VOICE_PASS_MARK = 7
 
@@ -1303,6 +1315,7 @@ return exactly three replacement openings, each:
 - citing only the evidence moment ids given to you, copied verbatim,
 - with a payoff_phrase_id that exists in the script,
 - with the first one being the strongest."""
+    + STYLE_RULE
     + SPOKEN_HOOKS_CRITIC_RULE
     + """
 
@@ -1389,7 +1402,7 @@ def voice_pass_key_text(ws: uuid.UUID, packet_id: uuid.UUID, version: int) -> st
 
 MORE_HOOKS_JOB_TYPE = "recording_packet_hooks"
 MORE_HOOKS_AGENT = "recording_hook_writer"
-MORE_HOOKS_PROMPT_VERSION = "recording_hooks.v1"
+MORE_HOOKS_PROMPT_VERSION = "recording_hooks.v2"
 # How many openings a packet may end up holding. Three arrive with the script;
 # a person who wants more usually wants a different angle, not a longer list.
 MAX_HOOK_OPTIONS = 9
@@ -1410,6 +1423,7 @@ changes, and the rest of the script must still follow from it.
   entry point, not a rewording. Say in the rationale what is different about it.
 - No hype, no promise the evidence does not support, no long dashes."""
     + spoken_hooks_rule()
+    + STYLE_RULE
     + """
 
 Return only JSON matching the schema."""
@@ -1543,6 +1557,8 @@ def merge_hook_options(
             index += 1
         clean["id"] = f"h{index}"
         clean["moment_ids"] = moment_ids
+        if option.get("opening_style"):
+            clean["opening_style"] = option["opening_style"]
         seen_ids.add(clean["id"])
         seen_text.add(clean["text"].casefold())
         merged.append(clean)
@@ -1763,6 +1779,11 @@ async def _apply_more_hooks(
             problem = number.problem(str(option.get("text") or ""))
             if problem:
                 return PacketOutcome(status="invalid", job_id=job_id, detail=problem)
+    if len(fresh) == 3:
+        try:
+            assign_styles(fresh)
+        except ValueError as exc:
+            return PacketOutcome(status="failed", job_id=job_id, detail=str(exc))
     merged, dropped = merge_hook_options(
         list(packet.hook_options or []), fresh, len(packet.script_phrases or [])
     )
@@ -2071,6 +2092,11 @@ async def _apply_voice_pass(
             detail="the replacement openings cited evidence outside this idea",
             errors=violations,
         )
+    if len(fresh) == 3:
+        try:
+            assign_styles(fresh)
+        except ValueError as exc:
+            return PacketOutcome(status="failed", job_id=job_id, detail=str(exc))
     merged, dropped = merge_hook_options(
         list(packet.hook_options or []), fresh, len(packet.script_phrases or [])
     )

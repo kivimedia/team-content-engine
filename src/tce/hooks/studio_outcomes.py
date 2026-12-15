@@ -6,23 +6,23 @@ from datetime import date
 from sqlalchemy import select
 
 from tce.editorial.common import open_session
-from tce.hooks import hook_learning, library, studio_research as research
+from tce.hooks import hook_learning, library, spoken_results, studio_research as research
 from tce.models.editorial import PublicationReceipt, RecordingUpload, VideoPublication
 
 
 def revision(upload, ref):
     opening = ((upload.edit_plan or {}).get("studio_revisions") or {}).get(ref)
-    if (
-        not isinstance(opening, dict)
-        or opening.get("state") != "applied"
-        or not opening.get("hook_id")
-    ):
+    if not isinstance(opening, dict):
+        return None
+    applied = opening.get("state") == "applied" and opening.get("hook_id")
+    if not applied and not opening.get("spoken"):
         return None
     return {
         "upload_id": str(upload.id),
         "render_ref": ref,
         "opening_version": ref,
-        "hook_id": opening["hook_id"],
+        "hook_id": applied or spoken_results.PLAIN,
+        **({"spoken": opening["spoken"]} if opening.get("spoken") else {}),
         "candidate_id": str(opening.get("candidate_id") or upload.candidate_id or ""),
         "packet_id": str(opening.get("packet_id") or upload.packet_id or ""),
         "recipe_version": opening.get("recipe_version"),
@@ -248,7 +248,7 @@ async def page(sm, ws):
     from tce.hooks import hook_readbacks
 
     hook_readbacks.prefill(ws, posts, research._day())
-    comparisons = research.compare(rows)
+    comparisons = research.compare([r for r in rows if r["hook_id"] != spoken_results.PLAIN])
     next_step = (
         comparisons[-1]["next_experiment"]
         if comparisons
@@ -256,7 +256,8 @@ async def page(sm, ws):
     )
     return {
         "profile": research.profile(ws),
-        "pilot": hook_learning.pilot(opens, posts, rows)
+        "spoken": spoken_results.summary(opens, rows) if ws in research.owner_workspace_ids() else None,
+        "pilot": hook_learning.pilot([o for o in opens if o["hook_id"] != spoken_results.PLAIN], posts, rows)
         if ws in research.owner_workspace_ids()
         else None,
         "learning": hook_learning.ranking(ws),
