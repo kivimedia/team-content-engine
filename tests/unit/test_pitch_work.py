@@ -100,11 +100,11 @@ async def test_decide_to_fresh_pitch(client, editorial_sessionmaker, owner_ws, m
 
 
 SCRIPT = {
-    "openings": ["Who called this buyer back?", "The message looks handled.", "Would you close this lead?"],
+    "openings": ["Read receipts prove nothing about callbacks.", "An assigned lead can still be waiting.", "Suppose nobody returns the call."],
     "interviewer_prompt": "What do you check before you close out a sales enquiry?",
     "sections": [
         {"bullet": "Open a sample inbox", "lines": [
-            "Who called this buyer back?", "I've got a sample inbox here.",
+            "Read receipts prove nothing about callbacks.", "I've got a sample inbox here.",
             "Look at the message from the person who asked about a weekend booking."]},
         {"bullet": "Spot the missing reply", "lines": [
             "It shows the request was read.", "There's even a name next to it.",
@@ -137,7 +137,7 @@ async def _done(sm, job, data):
         await db.commit()
 
 
-@pytest.mark.parametrize("mode", ["standard", "interrupted", "declined", "replaced", "retry", "repair", "opening_only"])
+@pytest.mark.parametrize("mode", ["standard", "interrupted", "declined", "replaced", "retry", "repair", "opening_only", "question"])
 async def test_existing_script_follows_revised_pitch(
     client, editorial_sessionmaker, owner_ws, monkeypatch, mode  # noqa: F811
 ):
@@ -186,8 +186,11 @@ async def test_existing_script_follows_revised_pitch(
             current = await db.get(RecordingPacket, old.id)
             current.script_phrases = ["An intervening edit."] * 20
             await db.commit()
-    if mode in ("retry", "repair", "opening_only"):
+    if mode in ("retry", "repair", "opening_only", "question"):
         invalid = SCRIPT if mode == "opening_only" else dict(SCRIPT, openings=[SCRIPT["openings"][0]] * 3)
+        if mode == "question":
+            invalid = dict(SCRIPT, openings=[SCRIPT["openings"][0], "Who called this buyer back?",
+                                             "Would you close this lead?"])
         await _done(sm, task.id, invalid)
         await pitch_work.recover(sm, ws)
         async with sm() as db:
@@ -228,6 +231,7 @@ async def test_existing_script_follows_revised_pitch(
             return
         assert len(packets) == 2 and packets[0].status == "superseded"
         assert packets[1].script_phrases[0] == SCRIPT["openings"][0]
+        assert [o["opening_style"] for o in packets[1].hook_options] == ["Authority", "Curiosity", "Story"]
         assert packets[1].status == "ready"
         assert candidate.lesson == REVISED["lesson"]
         result = await inbox.list_topics(db, ws, filter_key="best")

@@ -309,7 +309,7 @@ async def test_build_packet_persists_clean_packet_with_no_call_to_action_and_no_
     assert "strategy session" not in " ".join(p["script_phrases"]).lower()
     assert "$" not in " ".join(p["script_phrases"] + p["bullets"])
     req = fake_llm["calls"][0]
-    assert (req.job_type, req.prompt_version) == ("recording_packet", "recording_packet.v3")
+    assert (req.job_type, req.prompt_version) == ("recording_packet", "recording_packet.v4")
     # His post rules (the Settings default here) ride in the writer's request.
     from tce.production.publishing import DEFAULT_POST_RULES
 
@@ -423,7 +423,9 @@ async def test_choose_hook_remembers_the_opening_he_picked_himself(editorial_ses
     built = await packets.build_packet(editorial_sessionmaker, ws, candidate.id)
     original_id = uuid.UUID(built.packet["id"])
     assert not any(o.get("chosen_by") for o in built.packet["hook_options"])
+    assert [o["opening_style"] for o in built.packet["hook_options"]] == ["Authority", "Curiosity", "Story"]
     clone = await choose(editorial_sessionmaker, ws, original_id, "hook-2")
+    assert clone.hook_options[1]["opening_style"] == "Curiosity"
     marked = {o["id"]: o.get("chosen_by") for o in clone.hook_options}
     assert [k for k, v in marked.items() if v] == ["hook-2"] and marked["hook-2"] == "owner"
     # Picking again moves the mark; only one opening is ever his pick.

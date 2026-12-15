@@ -9,12 +9,13 @@ from tce.editorial import packets, pitch_prompt, solution_names
 from tce.editorial.recording_length import recording_length
 from tce.editorial.safety import scan_public_text
 from tce.hooks import edit_open, hook_number
+from tce.editorial.spoken_hooks import STYLE_RULE
 from tce.llm import LLMRequest
 from tce.models.editorial import RecordingPacket, TopicCandidate
 from tce.services.strategy_loader import load_strategy, load_voice_patterns
 
 JOB_TYPE = "pitch_script_rewrite"
-PROMPT_VERSION = "pitch_script_rewrite.v1"
+PROMPT_VERSION = "pitch_script_rewrite.v2"
 
 _RULES = """Write one complete replacement script in Ziv's spoken voice.
 The revised pitch is the new story. Follow the editor's note where compatible.
@@ -48,7 +49,7 @@ Each other opening must replace that one line without changing any following wor
 Keep all three about the same length. Count the full spoken words with each opening
 in turn. Exclude cues and interviewer_prompt from the count.
 interviewer_prompt is one natural question to draw out this lesson from Ziv.
-Do not include social posts, evidence, timing, ids or production instructions."""
+Do not include social posts, evidence, timing, ids or production instructions.""" + STYLE_RULE
 
 
 def _schema(length: str) -> dict[str, Any]:
@@ -162,7 +163,8 @@ def build_request(
     if repair:
         guidance.append(
             "The first draft failed validation. Write a different example from the same "
-            "pitch. Recount every version, check the first line exactly and remove any "
+            "pitch. Replace any question or tease in the openings with a direct statement. "
+            "Recount every version, check the first line exactly and remove any "
             "unsupported claim or ask. Keep only the required JSON fields."
         )
     return LLMRequest(
