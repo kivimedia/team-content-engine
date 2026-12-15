@@ -1019,7 +1019,9 @@
     "Read it once from start to finish, then close this and press Record.": "קוראים פעם אחת מההתחלה עד הסוף, סוגרים את החלון ולוחצים על הקלטה.",
     "Say only the words in quotation marks. Nothing is recorded or saved.": "אומרים רק את המילים שבמירכאות. שום דבר לא מוקלט ולא נשמר.",
     "This video has no script to rehearse yet.": "לסרטון הזה עוד אין תסריט לתרגל.",
-    "Rehearsal progress": "התקדמות התרגול"
+    "Rehearsal progress": "התקדמות התרגול",
+    // T-29311: practice mode on a trend video shows the trend's own on-camera lines.
+    "On camera": "מול המצלמה"
   };
 
   // The weekday letters an Israeli reads in a date ("ביום ה' 8.10"), Sunday first.
