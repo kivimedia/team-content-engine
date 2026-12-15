@@ -6403,6 +6403,8 @@
             ? "In the reserve list."
             : "In this week's list at number " + result.placed.rank + ".")
           : decisionSentence(decision, hasScript);
+        // 15-Dec-2026: choosing it starts its script; say so, so he knows it is coming.
+        if (result.script_started) said += " Its script is being written now.";
         // No change id: the write changed nothing, so there is nothing to take back.
         if (result.change_id) offerUndo(toast(said, false, UNDO_MS), candidateId, result.change_id);
         else toast(said);
