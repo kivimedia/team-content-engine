@@ -26,7 +26,7 @@
       window.TCE_EARLY_QUEUE.response.catch(function () {});
     })();
   </script>
-  <link rel="stylesheet" href="recording.css?v=20261214-rehearse">
+  <link rel="stylesheet" href="recording.css?v=20261215-trend-practice">
 </head>
 <body>
   <header class="topbar">
@@ -233,6 +233,10 @@
         <span id="rehearseMode" class="rehearse-mode"></span>
         <div id="rehearseCue" class="rehearse-cue" dir="auto" aria-live="polite"></div>
         <p id="rehearseNote" class="rehearse-note"></p>
+        <div id="rehearseCoachBox" class="rehearse-coach" hidden>
+          <strong class="visual-hook-label">On camera</strong>
+          <ul id="rehearseCoach" class="visual-hook-coach"></ul>
+        </div>
         <div class="format-step-nav">
           <button id="rehearseBack" type="button" class="visual-hook-how">Back</button>
           <button id="rehearseNext" type="button" class="visual-hook-ready">Next cue</button>
@@ -422,6 +426,6 @@
 </script>
   <script src="take-reward.js" defer></script>
   <script src="recording-resume.js" defer></script>
-  <script src="recording.js?v=20261214-rehearse" defer></script>
+  <script src="recording.js?v=20261215-trend-practice" defer></script>
 </body>
 </html>

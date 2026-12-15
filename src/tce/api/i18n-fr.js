@@ -1121,7 +1121,9 @@
     "Read it once from start to finish, then close this and press Record.": "Lisez-le une fois du début à la fin, puis fermez cette fenêtre et appuyez sur Filmer.",
     "Say only the words in quotation marks. Nothing is recorded or saved.": "Dites seulement les mots entre guillemets. Rien n'est enregistré ni sauvegardé.",
     "This video has no script to rehearse yet.": "Cette vidéo n'a pas encore de script à répéter.",
-    "Rehearsal progress": "Progression de la répétition"
+    "Rehearsal progress": "Progression de la répétition",
+    // T-29311: practice mode on a trend video shows the trend's own on-camera lines.
+    "On camera": "Face à la caméra"
   };
 
   // Strings the Hebrew file does not have, seen on a French login's screens.
