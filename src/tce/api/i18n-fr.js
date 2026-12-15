@@ -612,6 +612,24 @@
     "Keep this opening": "Garder cette accroche",
     "Decide what is worth your time. Nothing here asks the engine for anything.":
       "Décidez de ce qui vaut votre temps. Rien ici ne sollicite le moteur.",
+    "Decide what is worth your time, or add an idea of your own.":
+      "Décidez de ce qui vaut votre temps, ou ajoutez une idée à vous.",
+    "Add my own idea": "Ajouter ma propre idée",
+    "Your idea in one line": "Votre idée en une ligne",
+    "What happened, in your own words (you can leave this empty)": "Ce qui s’est passé, avec vos mots (vous pouvez laisser vide)",
+    "Add it": "L’ajouter",
+    "Checking it...": "Vérification...",
+    "Checking your idea. You can leave this page and come back.": "Votre idée est en cours de vérification. Vous pouvez quitter cette page et revenir.",
+    "It is on your list.": "Elle est dans votre liste.",
+    "The check said no to this one.": "La vérification a refusé celle-ci.",
+    "It is your call. You can still add it.": "C’est à vous de décider. Vous pouvez quand même l’ajouter.",
+    "The checker is busy right now. Your idea is saved, and the next weekly run reads it.":
+      "La vérification est occupée pour le moment. Votre idée est enregistrée, et le prochain passage de la semaine la lira.",
+    "The check could not finish. Your words are saved. Look in the list before you add it again.":
+      "La vérification n’a pas pu aboutir. Vos mots sont enregistrés. Regardez dans la liste avant de l’ajouter à nouveau.",
+    "Write your idea in one line first.": "Écrivez d’abord votre idée en une ligne.",
+    "Your idea is on your list, in Topics.": "Votre idée est dans votre liste, dans Sujets.",
+    "Your idea was checked. The answer is in Topics.": "Votre idée a été vérifiée. La réponse est dans Sujets.",
     "Nothing here": "Rien ici",
     "Everything is decided. The next weekly run collects new evidence.":
       "Tout est décidé. Le prochain passage de la semaine réunira de nouveaux éléments.",

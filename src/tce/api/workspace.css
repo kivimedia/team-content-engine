@@ -628,6 +628,14 @@ body[data-reader="largest"] .msg .bubble { font-size: 1.3rem; }
 .continuing ul { margin: 8px 0 0; padding: 0; list-style: none; }
 .continuing li { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line, #d8d2c4); }
 .continuing-line { flex: 1 1 100%; opacity: .8; }
+.own-idea { margin: 0 0 14px; }
+.own-idea > summary { min-height: 44px; display: flex; align-items: center; gap: 8px; font-weight: 800; cursor: pointer; list-style: none; }
+.own-idea > summary::-webkit-details-marker { display: none; }
+.own-idea > summary::before { content: "+"; font-size: 1.4rem; line-height: 1; }
+.own-idea[open] > summary::before { content: "\2212"; }
+.own-idea label { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-weight: 600; }
+.own-idea input, .own-idea textarea { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 2px solid var(--line); border-radius: 8px; background: var(--white); }
+.own-idea-said p { margin: 10px 0 0; line-height: 1.45; overflow-wrap: anywhere; }
 .rename-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 10px; }
 .rename-form label { display: flex; flex-direction: column; gap: 4px; flex: 1 1 220px; font-weight: 600; }
 .rename-form input { font: inherit; font-size: 1rem; padding: 10px 12px; border: 2px solid var(--line, #d8d2c4); border-radius: 8px; color: inherit; background: var(--white, #fff); }

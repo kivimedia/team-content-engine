@@ -320,7 +320,8 @@ async def run_spoken_idea(
 
     cand = result.candidates[0]
     cid = cand["id"]
-    await _mark_origin(sm, ws, [cid], "Your idea" if by == "workspace" else "Your idea, said on a call")
+    origin = {"workspace": "Your idea", "voice": "Your idea, said on a call"}.get(by, "Your idea, typed in Topics")
+    await _mark_origin(sm, ws, [cid], origin)
     script_started = False
     if write_script:
         script_started = await _start_script(sm, ws, uuid.UUID(cid), by=by)

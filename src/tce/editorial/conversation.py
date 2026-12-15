@@ -458,6 +458,12 @@ async def _room_context(db: AsyncSession, ws: uuid.UUID) -> str:
         "This is a planning conversation across topics. You cannot change "
         "anything from here; give him your view."
     )
+    # 15-Dec: it told a client to "add a new idea in TCE yourself" and never said where.
+    lines.append(
+        "You cannot add a new idea for him either. When he wants one added, tell him "
+        'to open Topics, tap "Add my own idea" at the top, and give him the one line to '
+        "put in it. Never send him to any other button or screen to add an idea."
+    )
     return "\n".join(lines)
 
 

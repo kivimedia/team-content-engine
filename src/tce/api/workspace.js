@@ -32,6 +32,8 @@
     today: null,
     topics: null,
     turnedDown: null,  // his own ideas the checks turned down, under Best matches
+    ideaDraft: { line: "", story: "" },  // what he is typing in Add my own idea
+    ideaRun: null,     // the idea he added last: checking, saved, turned_down, waiting or failed
     painted: null,     // the page now drawn from a finished read (B8): "topics", "room:<id>"...
     topicFilter: "best",
     lengthFilters: { topics: [], week: [] },
@@ -833,8 +835,12 @@
   function topicsHtml(data, turnedDown) {
     var html = '<div class="page">';
     html += '<div class="page-head"><p class="kicker">Editorial workspace</p><h1>Topics</h1>';
-    if (!data.research_counts) html += '<p class="lede">Decide what is worth your time. Nothing here asks the engine for anything.</p>';
+    if (!data.research_counts) html += '<p class="lede">Decide what is worth your time, or add an idea of your own.</p>';
     html += "</div>";
+    // 15-Dec merge (T-29260): an owner workspace already has its own Add my idea under the
+    // filters (ideaTools), so the new box shows only where that one does not: one way per screen.
+    var ownerTools = (data.filters || []).some(function (f) { return f.key === "builds"; }) && !window.TCE_SCOPED;
+    if (!ownerTools) html += ownIdeaHtml();
 
     var filters = data.filters || [];
     var ownerFilters = filters.some(function (f) { return f.key === "builds"; });
@@ -992,6 +998,113 @@
     return html;
   }
 
+  /* 15-Dec, James on the new-client test: the chat told him to add a new idea himself,
+     and no screen had a way to. This sends his words down the path the voice call uses
+     (/editorial/spoken-idea): the same checks decide, and an idea they turn down gets
+     its Add anyway right here. Nothing is written or scheduled for him. */
+  function ownIdeaHtml() {
+    var run = state.ideaRun;
+    var draft = state.ideaDraft;
+    var checking = !!run && run.state === "checking";
+    var html = '<details class="card own-idea" id="ownIdea"' + (run || draft.line || draft.story ? " open" : "") + ">";
+    html += "<summary>Add my own idea</summary>";
+    // The answer comes first: under the boxes it was behind the bottom bar on a phone.
+    html += '<div class="own-idea-said" role="status">' + (run ? ownIdeaSaid(run) : "") + "</div>";
+    html += '<label>Your idea in one line<input type="text" id="ownIdeaLine" maxlength="300" value="' + esc(draft.line) + '"></label>';
+    html += '<label>What happened, in your own words (you can leave this empty)<textarea id="ownIdeaStory" rows="4" maxlength="4000">'
+         + esc(draft.story) + "</textarea></label>";
+    html += '<div class="actions"><button class="btn primary" type="button" data-own-idea="1"' + (checking ? " disabled" : "") + ">"
+         + (checking ? "Checking it..." : "Add it") + "</button></div>";
+    return html + "</details>";
+  }
+
+  function ownIdeaSaid(run) {
+    var about = "<p>" + esc(run.idea) + "</p>";
+    if (run.state === "checking") {
+      return about + "<p>Checking your idea. You can leave this page and come back.</p>";
+    }
+    if (run.state === "saved") {
+      return "<p><strong>It is on your list.</strong></p><p>" + esc(run.title || run.idea) + "</p>"
+           + '<div class="actions"><button class="btn" type="button" data-open-room="' + esc(run.candidateId) + '">Open it</button></div>';
+    }
+    if (run.state === "turned_down") {
+      return "<p><strong>The check said no to this one.</strong></p>" + about
+           + (run.reason ? "<p>" + esc(run.reason) + "</p>" : "")
+           + (run.candidateId
+              ? '<p>It is your call. You can still add it.</p><div class="actions"><button class="btn" type="button" data-add-anyway="'
+                + esc(run.candidateId) + '">Add anyway</button></div>'
+              : "");
+    }
+    if (run.state === "waiting") {
+      return about + "<p>The checker is busy right now. Your idea is saved, and the next weekly run reads it.</p>";
+    }
+    return about + "<p>The check could not finish. Your words are saved. Look in the list before you add it again.</p>";
+  }
+
+  async function addOwnIdea() {
+    if (state.ideaRun && state.ideaRun.state === "checking") return;
+    var line = state.ideaDraft.line.replace(/\s+/g, " ").trim();
+    var story = state.ideaDraft.story.trim();
+    if (line.length < 3) { toast("Write your idea in one line first.", true); return; }
+    var before = state.ideaRun;
+    var run = state.ideaRun = { idea: line, state: "checking" };
+    repaint();
+    var started;
+    try {
+      started = await api("/editorial/spoken-idea", {
+        method: "POST", body: { said: story.length < 3 ? line : story, idea: line, write_script: false, by: "ziv" }
+      });
+    } catch (error) {
+      // What he typed is still in the boxes.
+      state.ideaRun = before;
+      repaint();
+      toast(notThrough(error), true);
+      return;
+    }
+    state.ideaDraft = { line: "", story: "" };
+    if ($("ownIdeaLine")) { $("ownIdeaLine").value = ""; $("ownIdeaStory").value = ""; }
+    repaint();
+    await watchOwnIdea(run, started.run_id);
+    if (pageKey() === "topics") { repaint(); quietReread(); }
+    else toast(run.state === "saved" ? "Your idea is on your list, in Topics." : "Your idea was checked. The answer is in Topics.");
+  }
+
+  async function watchOwnIdea(run, runId) {
+    var misses = 0;
+    var answer = null;
+    while (!answer || answer.state === "running") {
+      await waitMs(3000);
+      try {
+        answer = await api("/editorial/idea-runs/" + encodeURIComponent(runId));
+        misses = 0;
+      } catch (error) {
+        // 404: TCE restarted and lost the progress line, never his words.
+        if (error.status === 404 || ++misses > 5) { run.state = "failed"; return; }
+      }
+    }
+    var result = answer.result || {};
+    if (answer.state === "done" && result.saved) {
+      run.title = result.title;
+      run.candidateId = result.candidate_id;
+      run.state = "saved";
+    } else if (answer.state === "done") {
+      var no = (result.rejected || [])[0] || {};
+      run.reason = no.reason || "";
+      try {
+        var kept = ((await api("/editorial/turned-down")).ideas || []).find(function (i) { return i.idea === run.idea; });
+        if (kept) { run.candidateId = kept.candidate_id; run.reason = kept.reason || run.reason; }
+      } catch (error) { /* the list below still offers it */ }
+      run.state = "turned_down";
+    } else {
+      run.state = answer.state === "waiting" ? "waiting" : "failed";
+    }
+  }
+
+  document.addEventListener("input", function (event) {
+    if (event.target.id === "ownIdeaLine") state.ideaDraft.line = event.target.value;
+    if (event.target.id === "ownIdeaStory") state.ideaDraft.story = event.target.value;
+  });
+
   function turnedDownCard(idea) {
     var html = '<article class="card">';
     html += "<h3>" + esc(idea.idea) + "</h3>";
@@ -1010,6 +1123,10 @@
     try {
       var r = await api("/editorial/turned-down/" + encodeURIComponent(id) + "/add-anyway", { method: "POST" });
       toast((r.already ? "Already on your topics: " : "Added to your topics, marked as your call: ") + r.title);
+      if (state.ideaRun && state.ideaRun.candidateId === id) {
+        state.ideaRun.state = "saved";
+        state.ideaRun.title = r.title;
+      }
       await render();
     } catch (error) {
       button.disabled = false;
@@ -6446,7 +6563,7 @@
     "videos-step", "save-settings", "pub-draft", "pub-post", "pub-schedule", "pub-revise", "pub-copy",
     "save-rules", "archive", "unarchive", "edit-again", "talk-edit", "edit-now",
     "check-again", "release-hold", "settle-hold", "note-reply", "rule-delete",
-    "rename", "rename-save", "add-anyway", "pubtab", "topic-more", "title-review", "style-pick",
+    "rename", "rename-save", "add-anyway", "own-idea", "pubtab", "topic-more", "title-review", "style-pick",
     "pictures-toggle", "picture-add", "picture-remove", "retry-view", "backdrop-pick",
     "undo-decision", "send-back", "send-back-confirm", "send-back-cancel", "take-back",
     "hs-connect", "hs-disconnect"
@@ -6519,6 +6636,7 @@
     if (d.decide !== undefined) { decide(d.id, d.decide); return; }
     if (d.undoDecision !== undefined) { undoDecision(target); return; }
     if (d.addAnyway !== undefined) { addAnyway(target, d.addAnyway); return; }
+    if (d.ownIdea !== undefined) { addOwnIdea(); return; }
     if (d.openRoom !== undefined) { go("/topics/" + d.openRoom); return; }
     if (d.openScript !== undefined) {
       if (d.fullScript !== undefined) state.workshopTab = "script";
