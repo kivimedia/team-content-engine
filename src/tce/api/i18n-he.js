@@ -799,6 +799,15 @@
       "השינוי נעצר כשהשרת הופעל מחדש. העריכה האחרונה שלך שמורה. בקש מג'ניפר את השינוי שוב.",
     "The edit stopped when the server restarted. The original recording is safe.":
       "העריכה נעצרה כשהשרת הופעל מחדש. ההקלטה המקורית שמורה.",
+    // 15-Dec: Videos with an error, apart from the four steps.
+    "Videos with an error": "סרטונים עם שגיאה",
+    "Videos that failed, or whose video file is missing. Each card says what happened. They stay here until the video is fixed.":
+      "סרטונים שנכשלו, או שקובץ הווידאו שלהם חסר. כל כרטיס אומר מה קרה. הם נשארים כאן עד שהסרטון מתוקן.",
+    "No video has an error.": "אין סרטון עם שגיאה.",
+    "The edit's video file is missing. The original recording is safe: Edit it again to make a new edit.":
+      "קובץ הווידאו של העריכה חסר. ההקלטה המקורית שמורה: לערוך שוב כדי ליצור עריכה חדשה.",
+    "The video is missing: neither the edit nor the original recording is where TCE keeps it. Nothing can be watched or posted until it is put back.":
+      "הסרטון חסר: לא העריכה ולא ההקלטה המקורית נמצאות במקום ש-TCE שומר אותן. אי אפשר לצפות בו או לפרסם אותו עד שהוא יוחזר.",
     "Watch the edit": "לצפות בעריכה",
     "Watch it": "לצפות",
     "Watch the original": "לצפות במקור",

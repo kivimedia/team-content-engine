@@ -871,6 +871,15 @@
       "La modification s'est arrêtée au redémarrage du serveur. Votre dernier montage est conservé. Redemandez la modification à Jennifer.",
     "The edit stopped when the server restarted. The original recording is safe.":
       "Le montage s'est arrêté au redémarrage du serveur. L'enregistrement original est intact.",
+    // 15-Dec: Videos with an error, apart from the four steps.
+    "Videos with an error": "Vidéos en erreur",
+    "Videos that failed, or whose video file is missing. Each card says what happened. They stay here until the video is fixed.":
+      "Vidéos qui ont échoué, ou dont le fichier vidéo est introuvable. Chaque carte dit ce qui s'est passé. Elles restent ici jusqu'à ce que la vidéo soit réparée.",
+    "No video has an error.": "Aucune vidéo en erreur.",
+    "The edit's video file is missing. The original recording is safe: Edit it again to make a new edit.":
+      "Le fichier vidéo du montage est introuvable. L'enregistrement original est intact : refaites le montage pour en créer un nouveau.",
+    "The video is missing: neither the edit nor the original recording is where TCE keeps it. Nothing can be watched or posted until it is put back.":
+      "La vidéo est introuvable : ni le montage ni l'enregistrement original ne sont là où TCE les garde. Rien ne peut être regardé ni publié tant qu'elle n'est pas remise en place.",
     "Watch the edit": "Voir le montage",
     "Watch it": "La regarder",
     "Watch the original": "Voir l'original",
