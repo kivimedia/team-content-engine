@@ -3842,7 +3842,9 @@
     // 1-Dec (QC call): one line per step of the pipeline, in his words.
     newly_recorded: "Everything you recorded that you have not watched yet. Watch the edit: if it is fine it moves to Pending publishing.",
     pending_editing: "Videos you asked to change. When the change is made they move to Pending publishing.",
-    pending_publishing: "Watched and ready. Post or schedule them. To change one, ask Jennifer and it goes back to Pending editing."
+    pending_publishing: "Watched and ready. Post or schedule them. To change one, ask Jennifer and it goes back to Pending editing.",
+    // 15-Dec: kept apart from the four steps until the video is fixed.
+    errors: "Videos that failed, or whose video file is missing. Each card says what happened. They stay here until the video is fixed."
   };
   /* 14-Dec (James, new-client test): "Talk to Jennifer", "What Jennifer changed", but
      nothing said who she is. One line, on every Library list. */
@@ -3850,7 +3852,8 @@
   var STAGE_EMPTY = {
     newly_recorded: "Nothing new to watch.",
     pending_editing: "No change is being made.",
-    pending_publishing: "Nothing is waiting to go out."
+    pending_publishing: "Nothing is waiting to go out.",
+    errors: "No video has an error."
   };
 
   /* TCE edits by itself now (25-Sep), so a card changes while he looks at it. While
@@ -3908,16 +3911,22 @@
     newly_recorded: "Newly recorded", pending_editing: "Pending editing",
     pending_publishing: "Pending publishing", published: "Published"
   };
+  /* 15-Dec: a video that failed or lost its file is not on any of the four steps. It
+     has a tile of its own beside them (library.ERROR_STAGE), with no arrow. */
+  var ERROR_KIND = "errors";
+  var ERROR_LABEL = "Videos with an error";
   async function libraryCounts(data) {
     var said = data.counts;
     if (said && COUNT_KINDS.every(function (k) { return typeof said[k] === "number"; })) {
       var told = {};
       COUNT_KINDS.forEach(function (k) { told[k] = said[k]; });
+      told[ERROR_KIND] = typeof said[ERROR_KIND] === "number" ? said[ERROR_KIND] : 0;
       return told;
     }
     // Counts that are not all there: what this list shows, by each card's own step.
     var out = {};
     COUNT_KINDS.forEach(function (k) { out[k] = 0; });
+    out[ERROR_KIND] = 0;
     (data.items || []).forEach(function (i) {
       if (!i.archived && Object.prototype.hasOwnProperty.call(out, i.stage)) out[i.stage] += 1;
     });
@@ -3933,7 +3942,12 @@
            + (n < COUNT_KINDS.length - 1 ? '<span class="pipeline-arrow" aria-hidden="true">\u2192</span>' : "")
            + "</li>";
     });
-    return html + "</ol>";
+    html += "</ol>";
+    var onErr = filter === ERROR_KIND;
+    html += '<div class="count-strip error-strip"><button class="count-tile stage-errors" type="button" data-libfilter="'
+         + (onErr ? "todo" : ERROR_KIND) + '" aria-pressed="' + (onErr ? "true" : "false") + '">'
+         + "<strong>" + (c[ERROR_KIND] || 0) + "</strong><span>" + ERROR_LABEL + "</span></button></div>";
+    return html;
   }
 
   /* 1-Dec (QC call): the card's icon buttons. Each has its name for the screen reader

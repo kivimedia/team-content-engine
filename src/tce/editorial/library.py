@@ -65,6 +65,8 @@ LIBRARY_FILTERS: dict[str, tuple[str, ...]] = {
     "newly_recorded": (),
     "pending_editing": (),
     "pending_publishing": (),
+    # 15-Dec: videos with an error, out of the four steps (ERROR_STAGE below).
+    "errors": (),
 }
 
 # 1-Dec (QC call): "being edited / unedited / unreviewed" confused a new user. The
@@ -79,7 +81,13 @@ STAGE_LABELS = {
     "pending_editing": "Pending editing",
     "pending_publishing": "Pending publishing",
     "published": "Published",
+    "errors": "Videos with an error",
 }
+# 15-Dec (Angel: "Talk with Jack, 24 Nov" and "Talk with TCE, 24 Nov" lost their video
+# while rendering and sat in the steps as if they could still be watched or posted): a
+# video that failed, or whose video file is not on the disk, is listed apart from the
+# four steps, so the pipeline only counts videos that can move on.
+ERROR_STAGE = "errors"
 # The chips over the steps. The other filters still answer (Today's "being edited"
 # card links to ?filter=editing), they are just not offered as chips any more.
 SHOWN_FILTERS = ("todo", "all", "archived")
@@ -99,6 +107,7 @@ FILTER_LABELS = {
     "newly_recorded": STAGE_LABELS["newly_recorded"],
     "pending_editing": STAGE_LABELS["pending_editing"],
     "pending_publishing": STAGE_LABELS["pending_publishing"],
+    "errors": STAGE_LABELS["errors"],
 }
 
 # What each stored state means in his words, not the pipeline's.
@@ -230,6 +239,36 @@ def interrupted_sentence(upload: RecordingUpload) -> str:
     if upload.edited_path:
         return INTERRUPTED_EDIT_KEPT
     return INTERRUPTED_PLAIN
+
+
+EDIT_MISSING = (
+    "The edit's video file is missing. The original recording is safe: "
+    "Edit it again to make a new edit."
+)
+VIDEO_MISSING = (
+    "The video is missing: neither the edit nor the original recording is where TCE "
+    "keeps it. Nothing can be watched or posted until it is put back."
+)
+
+
+def video_missing(upload: RecordingUpload) -> bool:
+    """15-Dec: the video the card stands for is not on the disk. Checked, never assumed:
+    the edit when there is one, otherwise the original. Not while a step is running,
+    since a render writes the new edit before the card points at it."""
+    if upload.status in _LIVE_STATUSES:
+        return False
+    if upload.edited_path:
+        return not Path(upload.edited_path).is_file()
+    return bool(upload.storage_path) and not original_on_disk(upload)
+
+
+def has_error(upload: RecordingUpload) -> bool:
+    """Listed under Videos with an error: it failed, or its video is missing."""
+    return upload.status == "failed" or video_missing(upload)
+
+
+def missing_sentence(upload: RecordingUpload) -> str:
+    return EDIT_MISSING if original_on_disk(upload) else VIDEO_MISSING
 
 
 def offers_edit_now(upload: RecordingUpload) -> bool:
@@ -968,7 +1007,7 @@ async def list_library(
     stage_of = {
         u.id: library_stage(
             u, published=u.id in posted_ids, working=u.id in working, asked=u.id in evidence_of_review,
-            queued=u.id in scheduled_ids
+            queued=u.id in scheduled_ids, errored=has_error(u)
         )
         for u in uploads
     }
@@ -1000,7 +1039,7 @@ async def list_library(
             continue
         published = upload.id in posted_ids
         stage = stage_of[upload.id]
-        if filter_key in STAGES and stage != filter_key:
+        if filter_key in COUNT_KINDS and stage != filter_key:
             continue
         if published and filter_key not in ("published", "all", "archived"):
             continue
@@ -1026,6 +1065,9 @@ async def list_library(
                     if upload.status == "failed"
                     else interrupted_sentence(upload)
                     if upload.status == "interrupted"
+                    # 15-Dec: a video whose file is gone says so, not "Edited and ready".
+                    else missing_sentence(upload)
+                    if video_missing(upload)
                     else qc_hold(upload) or STATE_SENTENCES.get(upload.status, upload.status_detail or "")
                 ),
                 # What her check found on this render: "Checked by Jennifer" and its numbers.
@@ -1110,11 +1152,18 @@ def _with_send_back(
 
 # 1-Dec (QC call): the four steps over the Library's cards replace the 18-Oct tiles
 # ("being edited / unedited / unreviewed": "confusing for a new user").
-COUNT_KINDS = STAGES
+# 15-Dec: and the videos with an error, counted apart from the four steps.
+COUNT_KINDS = (*STAGES, ERROR_STAGE)
 
 
 def library_stage(
-    upload: RecordingUpload, *, published: bool, working: bool = False, asked: bool = False, queued: bool = False
+    upload: RecordingUpload,
+    *,
+    published: bool,
+    working: bool = False,
+    asked: bool = False,
+    queued: bool = False,
+    errored: bool = False,
 ) -> str:
     """Which of the four steps a video is on. Ziv, 1-Dec:
 
@@ -1130,9 +1179,14 @@ def library_stage(
       video back here from Pending publishing.
     - Pending publishing: watched and edited, nothing being changed. Where a change he
       asked for lands once it is made; never back to Newly recorded.
+    - Videos with an error (15-Dec): it failed or its video is missing (`errored`,
+      has_error). Apart from the four steps; checked after Published, so a video that
+      went out stays Published, and a scheduled one stays where it is.
     """
     if published:
         return "published"
+    if errored and not queued:
+        return ERROR_STAGE
     if upload.reviewed_at is None and not asked and not queued:
         return "newly_recorded"
     if queued and not working:

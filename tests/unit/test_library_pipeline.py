@@ -103,11 +103,26 @@ def _candidate(ws, title, **over) -> TopicCandidate:
     return TopicCandidate(id=uuid.uuid4(), **data)
 
 
+# 15-Dec: a video whose file is not on the disk is listed under Videos with an error,
+# so the takes these tests make have their files where the rows say.
+FILES: dict[str, str] = {}
+
+
+@pytest.fixture(autouse=True)
+def _files_on_disk(tmp_path):
+    for key, name in (("take", "take.mp4"), ("edit", "take-edit.mp4")):
+        path = tmp_path / name
+        path.write_bytes(b"x")
+        FILES[key] = str(path)
+    yield
+    FILES.clear()
+
+
 def _upload(ws, cand, status, *, edited=False, archived=False, watched=False, age=1) -> RecordingUpload:
     return RecordingUpload(
         id=uuid.uuid4(), workspace_id=ws, candidate_id=cand.id, original_filename="take.mp4",
-        storage_path="/tmp/take.mp4", sha256=uuid.uuid4().hex * 2, status=status,
-        edited_path="/tmp/take-edit.mp4" if edited else None,
+        storage_path=FILES["take"], sha256=uuid.uuid4().hex * 2, status=status,
+        edited_path=FILES["edit"] if edited else None,
         archived_at=datetime.now(UTC) if archived else None,
         reviewed_at=datetime(2026, 12, 1) if watched else None,
         created_at=datetime.now(UTC) - timedelta(days=age),
@@ -207,8 +222,8 @@ async def test_every_video_is_on_one_step_and_the_counts_say_how_many(editorial_
         responses = {f: await library.list_library(s, WS, filter_key=f) for f in library.LIBRARY_FILTERS}
     every = {i["title"]: i["stage"] for i in responses["all"]["items"]}
     assert every == EXPECTED
-    want = {k: list(EXPECTED.values()).count(k) for k in library.STAGES}
-    assert want == {"newly_recorded": 5, "pending_editing": 3, "pending_publishing": 5, "published": 4}
+    want = {k: list(EXPECTED.values()).count(k) for k in library.COUNT_KINDS}
+    assert want == {"newly_recorded": 5, "pending_editing": 3, "pending_publishing": 5, "published": 4, "errors": 0}
     # The same four numbers whichever list is open, so Published always says how many went out.
     for f, body in responses.items():
         assert body["counts"] == want, f
@@ -224,7 +239,7 @@ async def test_every_video_is_on_one_step_and_the_counts_say_how_many(editorial_
 async def test_an_empty_library_counts_nothing(editorial_sessionmaker):
     async with editorial_sessionmaker() as s:
         body = await library.list_library(s, uuid.uuid4(), filter_key="archived")
-    assert body["counts"] == dict.fromkeys(library.STAGES, 0)
+    assert body["counts"] == dict.fromkeys(library.COUNT_KINDS, 0)
     assert body["items"] == []
 
 
@@ -277,7 +292,7 @@ async def test_asking_for_a_change_takes_it_back_to_pending_editing(editorial_se
 @needs_node
 def test_the_page_uses_the_counts_and_otherwise_counts_the_cards():
     script = (
-        _js(r"^  var COUNT_KINDS = \[.*?\];") + "\n" + _fn("libraryCounts", prefix="async ") + "\n"
+        _js(r"^  var COUNT_KINDS = \[.*?^  var ERROR_LABEL = .*?;$") + "\n" + _fn("libraryCounts", prefix="async ") + "\n"
         "const calls = [];"
         "async function api(p) { calls.push(p); return {items: []}; }"
         "(async () => {"
@@ -289,8 +304,8 @@ def test_the_page_uses_the_counts_and_otherwise_counts_the_cards():
         "})();"
     )
     told, half, calls = _node(script)
-    assert told == {"newly_recorded": 1, "pending_editing": 2, "pending_publishing": 3, "published": 4}
-    assert half == {"newly_recorded": 1, "pending_editing": 0, "pending_publishing": 0, "published": 1}
+    assert told == {"newly_recorded": 1, "pending_editing": 2, "pending_publishing": 3, "published": 4, "errors": 0}
+    assert half == {"newly_recorded": 1, "pending_editing": 0, "pending_publishing": 0, "published": 1, "errors": 0}
     assert calls == []
 
 
@@ -557,3 +572,92 @@ async def test_a_facebook_video_facebook_never_made_public_fails_after_two_hours
     assert rows["row-held-soon"].status == "scheduled"
     assert rows["row-held-soon"].detail.startswith("Not confirmed yet")
     assert rows["row-no-answer"].status == "scheduled"
+
+
+# ------------------------------------------------------------ 15-Dec: videos with an error
+
+
+def test_a_video_with_an_error_is_apart_from_the_steps_but_published_still_wins():
+    assert library.library_stage(_row(watched=True), published=False, errored=True) == library.ERROR_STAGE
+    assert library.library_stage(_row(), published=False, working=True, errored=True) == library.ERROR_STAGE
+    assert library.library_stage(_row(), published=True, errored=True) == "published"
+    assert library.library_stage(_row(watched=True), published=False, queued=True, errored=True) == "pending_publishing"
+
+
+def _disk_row(tmp_path, *, status="edited", original=True, edit="there"):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    take = tmp_path / "talk.mp4"
+    if original:
+        take.write_bytes(b"x")
+    edited = tmp_path / "talk-edited.mp4"
+    if edit == "there":
+        edited.write_bytes(b"x")
+    return SimpleNamespace(
+        status=status, storage_path=str(take), edited_path=None if edit is None else str(edited),
+    )
+
+
+def test_has_error_checks_the_disk(tmp_path):
+    # An edit on the disk is fine even when the original was cleaned up ("Talk with TCE, 5 Dec").
+    assert not library.has_error(_disk_row(tmp_path / "a", original=False))
+    # The edit the card points at is gone ("Talk with TCE, 24 Nov"), with or without the original.
+    assert library.has_error(_disk_row(tmp_path / "b", status="needs_review", original=False, edit="gone"))
+    assert library.has_error(_disk_row(tmp_path / "c", edit="gone"))
+    # No edit yet: the original must be there.
+    assert not library.has_error(_disk_row(tmp_path / "d", status="uploaded", edit=None))
+    assert library.has_error(_disk_row(tmp_path / "e", status="uploaded", original=False, edit=None))
+    # A failed video, whatever is on the disk.
+    assert library.has_error(_disk_row(tmp_path / "f", status="failed"))
+    # Not while a step runs: a render writes the new edit before the card points at it.
+    assert not library.has_error(_disk_row(tmp_path / "g", status="rendering", edit="gone"))
+
+
+def test_missing_sentence_says_what_is_safe(tmp_path):
+    assert library.missing_sentence(_disk_row(tmp_path / "a", edit="gone")) == library.EDIT_MISSING
+    assert library.missing_sentence(_disk_row(tmp_path / "b", original=False, edit="gone")) == library.VIDEO_MISSING
+
+
+async def test_the_errors_list_holds_failed_and_missing_videos_and_counts_them(editorial_sessionmaker, tmp_path):
+    gone = tmp_path / "gone"
+    ok_cand, missing_cand, failed_cand, posted_cand = (
+        _candidate(WS, t) for t in ("Fine", "Lost its edit", "Failed", "Posted, then lost")
+    )
+    fine = _upload(WS, ok_cand, "edited", edited=True, watched=True)
+    lost = _upload(WS, missing_cand, "needs_review", edited=True, watched=True)
+    lost.storage_path, lost.edited_path = str(gone / "talk.mp4"), str(gone / "talk-edited.mp4")
+    failed = _upload(WS, failed_cand, "failed", edited=True, watched=True)
+    posted = _upload(WS, posted_cand, "edited", edited=True, watched=True)
+    posted.edited_path = str(gone / "posted-edited.mp4")
+    async with editorial_sessionmaker() as s:
+        s.add_all([ok_cand, missing_cand, failed_cand, posted_cand, fine, lost, failed, posted])
+        await s.flush()
+        s.add(VideoPublication(workspace_id=WS, upload_id=posted.id, platform="instagram", status="posted",
+                               posted_at=datetime.now(UTC)))
+        await s.commit()
+    async with editorial_sessionmaker() as s:
+        body = await library.list_library(s, WS, filter_key="errors")
+        every = await library.list_library(s, WS, filter_key="all")
+    assert {i["title"] for i in body["items"]} == {"Lost its edit", "Failed"}
+    assert body["filter_label"] == "Videos with an error"
+    assert body["counts"]["errors"] == 2
+    assert body["counts"]["pending_editing"] == 0 and body["counts"]["pending_publishing"] == 1
+    # A video that went out stays Published, whatever is on the disk now.
+    assert body["counts"]["published"] == 1
+    lost_item = next(i for i in every["items"] if i["title"] == "Lost its edit")
+    assert lost_item["stage"] == "errors" and lost_item["state_sentence"] == library.VIDEO_MISSING
+
+
+@needs_node
+def test_the_page_draws_the_errors_tile_apart_from_the_steps():
+    script = (
+        _js(r"^  var COUNT_KINDS = .*?^  var ERROR_LABEL = .*?;$") + "\n"
+        + "function esc(s){return String(s);}\n"
+        + _fn("libraryCountsHtml") + "\n"
+        + "console.log(JSON.stringify(libraryCountsHtml({newly_recorded:1,pending_editing:2,"
+        + "pending_pub" + "lishing:3,published:4,errors:2}, 'errors')));"
+    )
+    html = _node(script)
+    pipeline, _, rest = html.partition("</ol>")
+    assert "stage-errors" not in pipeline and pipeline.count("pipeline-arrow") == 3
+    assert 'data-libfilter="todo" aria-pressed="true"' in rest
+    assert "<strong>2</strong><span>Videos with an error</span>" in rest

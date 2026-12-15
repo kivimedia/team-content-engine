@@ -672,6 +672,11 @@ body[data-reader="largest"] .msg .bubble { font-size: 1.3rem; }
 .pipeline .count-tile strong { margin: 0; }
 .pipeline .count-tile.stage-published { border-color: #1f7a4d; }
 .pipeline .count-tile.stage-published[aria-pressed="true"] { background: #1f7a4d; }
+/* 15-Dec: videos with an error, apart from the steps. */
+.error-strip .count-tile.stage-errors { flex: 0 1 auto; display: flex; align-items: center; gap: 8px;
+  min-height: 48px; border-color: var(--signal); color: #6d1b1b; }
+.error-strip .count-tile.stage-errors[aria-pressed="true"] { background: var(--signal); color: var(--white); }
+.error-strip .count-tile.stage-errors strong { margin: 0; }
 .pipeline-arrow { font-weight: 700; color: var(--ink); flex: none; }
 [dir="rtl"] .pipeline-arrow { transform: scaleX(-1); }
 /* 1-Dec: Download, Record it again, Archive as icons; the rest behind the more menu. */
