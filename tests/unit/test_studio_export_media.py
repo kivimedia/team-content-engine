@@ -124,4 +124,9 @@ async def test_export_draws_dynamic_labels_and_only_authorized_source(tmp_path, 
         assert written["format_receipt"]["state"] == "applied", written["format_receipt"]
         # A frame during the entrance between two quickly spoken words can be empty.
         samples = (sample, frame_at(out, 1.25), frame_at(out, 0.45))
-        assert any((frame[140:260, :, :].min(axis=2) > 100).sum() > 12 for frame in samples), "no rendered label"
+        # T-29310: good, better, best puts its words above his head; the others sit at the chest.
+        band = slice(20, 80) if fmt.word_place == "top" else slice(140, 260)
+        assert any((frame[band, :, :].min(axis=2) > 100).sum() > 12 for frame in samples), "no rendered label"
+        if fmt.word_place == "top":
+            assert all((frame[140:260, :, :].min(axis=2) > 100).sum() <= 12 for frame in samples), \
+                "a top label was drawn at the chest"
