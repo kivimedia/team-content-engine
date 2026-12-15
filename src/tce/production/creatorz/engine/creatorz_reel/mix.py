@@ -1,5 +1,6 @@
 """Stage 4: voice on top, the bed ducked under it, every sound cue (whoosh, tick, ding, flash, riser) from
-events.json, two-pass loudnorm to -14 LUFS with a -1.5 dBTP ceiling; then mux with overlay.mp4 -> the reel."""
+events.json, any spoken line added in the edit (a "voice" moment: the interviewer's question, T-29310) mixed into the
+voice before its chain so the bed ducks under it too, two-pass loudnorm to -14 LUFS with a -1.5 dBTP ceiling; then mux with overlay.mp4 -> the reel."""
 import json
 import os
 import re
@@ -36,6 +37,12 @@ def run(plan):
     first_sfx = inputs.count('-i')          # count inputs, not args: -stream_loop adds two
     inputs += sum([['-i', os.path.join(SFX_DIR, f'{n}.mp3')] for n in names], [])
     idx = {n: first_sfx + k for k, n in enumerate(names)}
+    voices = ev.get('voices') or []
+    first_voice = inputs.count('-i')
+    for _t, path, _g in voices:
+        if not os.path.exists(path):
+            raise FileNotFoundError(f'voice line has no file {path}')
+        inputs += ['-i', path]
     receipt = ev.get("studio_opening") or {}
     opening = plan.get("studio_opening") or {}
     parts = []
@@ -43,6 +50,15 @@ def run(plan):
     if receipt.get("id") == "mistake-replay" and receipt.get("state") == "applied" and opening.get("id") == "mistake-replay":
         parts.append(replay.audio_filter(opening, dur, [(0, dur)], voice))
         voice = "[replayvoice]"
+    if voices:
+        labs = ''
+        for k, (t, _path, g) in enumerate(voices):
+            ms = max(0, int(t * 1000))
+            parts.append(f"[{first_voice + k}:a]aformat=channel_layouts=mono,aresample=48000,adelay={ms}|{ms},volume={g}dB[q{k}]")
+            labs += f'[q{k}]'
+        parts.append(f"{voice}aformat=channel_layouts=mono,aresample=48000[vmain]")
+        parts.append(f"[vmain]{labs}amix=inputs={len(voices) + 1}:normalize=0:duration=first[withq]")
+        voice = "[withq]"
     parts.append(f"{voice}highpass=f=85,acompressor=threshold=-20dB:ratio=3:attack=8:release=120:makeup=3,"
              "equalizer=f=3200:t=q:w=1.2:g=2,aresample=48000,asplit=2[vo][vkey]")
     mixin = ['[vo]']
@@ -84,5 +100,5 @@ def run(plan):
     out = plan['out']
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     subprocess.run(final_cmd(os.path.join(work, 'overlay.mp4'), os.path.join(work, 'mix.wav'), out, plan.get('sound_delay_ms')), check=True)
-    print(f"mix: {len(ev['sfx'])} cues, bed {'on' if bed else 'off'} -> {out}")
+    print(f"mix: {len(ev['sfx'])} cues, {len(voices)} voice lines, bed {'on' if bed else 'off'} -> {out}")
     return out

@@ -13,7 +13,7 @@ DEFAULTS = {
     'push': True,         # a slow push inside every shot
 }
 MOMENT_TYPES = {'headline', 'pair', 'badge', 'bubble', 'tag', 'strike', 'card_grid', 'card_list', 'card_stat', 'insert',
-                'whip', 'flash', 'riser', 'sound'}
+                'whip', 'flash', 'riser', 'sound', 'voice'}
 
 
 class PlanError(ValueError):
@@ -49,6 +49,10 @@ def normalize(plan, base='.'):
                 m['src'] = os.path.normpath(os.path.join(base, m['src']))
             if not os.path.exists(m['src']):
                 raise PlanError(f"moment {i} (insert): no picture at {m['src']}")
+        if m['type'] == 'voice':
+            # T-29310: a spoken line added in the edit (the interviewer's question), played from its own file
+            if not m.get('file') or not os.path.isabs(m['file']) or not os.path.exists(m['file']):
+                raise PlanError(f"moment {i} (voice): no sound file at {m.get('file')!r}")
     if out['lang'] not in ('en', 'he'):
         raise PlanError("lang must be 'en' or 'he'")
     return out

@@ -76,6 +76,8 @@ class Format:
     asset_mode: str = "native"
     source_credit: str = ""
     approved_lines: tuple[tuple[str, str], ...] = ()
+    # T-29310: the interviewer's question before a step, from the approved script's post part.
+    approved_asks: tuple[tuple[str, str], ...] = ()
     # Where the edit puts a beat word: "chest" takes the caption line for one beat,
     # "top" sits above his head so he can point up at it (T-29310).
     word_place: str = "chest"
@@ -187,7 +189,7 @@ def _gbb_round(n: int) -> tuple[Step, ...]:
             (
                 "Stay on the lens, hands down.",
                 "Say why best wins, in one line.",
-                "Then a beat of pause before the next question.",
+                "Then hold still two seconds before the next “Good”: a question goes there in the edit.",
             ),
             screen="Your words as captions.",
             round=n,
@@ -226,7 +228,7 @@ GOOD_BETTER_BEST = Format(
             (
                 "Sit or stand at arm's length, centered, with a little room above your head.",
                 "Look straight into the lens.",
-                "Name what you are comparing in one breath.",
+                "Name what you are comparing in one breath, then hold still two seconds before “Good”.",
             ),
             screen="Your words as captions.",
         ),
