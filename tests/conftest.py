@@ -81,6 +81,9 @@ def jennifer_only_where_asked(monkeypatch):
     # 23-Nov: the upload copy made ahead of Post is an ffmpeg encode of every finished edit;
     # tests/unit/test_publish_side_by_side.py switches it on where it is the subject.
     monkeypatch.setattr(settings, "production_social_preencode", False)
+    # 15-Dec: choosing a topic starts its script, which waits for a subscription job;
+    # tests/unit/test_auto_script_on_choose.py switches it on and stands in for the job.
+    monkeypatch.setattr(settings, "editorial_auto_script", False)
 
 
 @pytest.fixture

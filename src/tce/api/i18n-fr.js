@@ -1426,6 +1426,10 @@
       return a + " sur " + b + plural(a, " script prêt", " scripts prêts") + ", " + c + plural(c, " filmé", " filmés");
     }],
     [/^In this week's list at number (\d+)\.$/, "Dans la liste de la semaine, en position $1."],
+    [/^In this week's list at number (\d+)\. Its script is being written now\.$/,
+      "Dans la liste de la semaine, en position $1. Son script est en cours d'écriture."],
+    [/^In the reserve list\. Its script is being written now\.$/,
+      "Dans la liste de réserve. Son script est en cours d'écriture."],
     // The topic page and the script workshop
     [/^Version (\d+) \(current\)$/, "Version $1 (actuelle)"],
     [/^Version (\d+), (\w+)\.$/, function (_, v, s) { return "Version " + v + ", " + (PACKET_STATES[s] || s) + "."; }],

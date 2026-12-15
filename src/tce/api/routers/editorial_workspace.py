@@ -26,7 +26,7 @@ from sqlalchemy.exc import IntegrityError
 
 from tce.api.private_access import require_private_workspace
 from tce.api.routers.editorial import get_editorial_sessionmaker
-from tce.editorial import cut_reviews, video_formats
+from tce.editorial import auto_script, cut_reviews, video_formats
 from tce.editorial import briefs as brief_service
 from tce.editorial import changes as change_service
 from tce.editorial import conversation, notify, title_acceptance, voice_agent
@@ -331,7 +331,9 @@ async def decide_topic(
 
     `this_week` also puts the topic in the week, because choosing it and listing
     it are the same act from his side, and every other decision takes it off the
-    list again (remembering its place). Asking for the script stays separate.
+    list again (remembering its place). For the owner, choosing it also starts
+    its script at its planned length (Ziv, 15-Dec-2026), unless it has one or one
+    is on its way; `script_started` says whether this call started it.
 
     `undecided` takes a decision back, keeping the note. `previous_decision` is
     the decision THIS call replaced ("undecided" when there was none).
@@ -429,6 +431,9 @@ async def decide_topic(
             )
             research_id = None
             pitch_requested = False
+            script_plan = None
+            if after == "this_week":
+                script_plan = await auto_script.plan(db, ws, cid)
             if after == "improve":
                 from tce.editorial import news_rules, pitch_work
 
@@ -449,9 +454,14 @@ async def decide_topic(
             raise _http(error) from error
     if research_id is not None and created:
         background.add_task(voice_agent.run_research, sm, ws, research_id)
+    script_started = (
+        auto_script.begin(sm, ws, cid, script_plan, by=body.by) if script_plan is not None else False
+    )
 
     return {
         "candidate_id": str(cid),
+        # Choosing it for this week started its script (owner workspaces).
+        "script_started": script_started,
         # Needs AI work started (or found running) this research pass.
         "research_id": str(research_id) if research_id is not None else None,
         "pitch_requested": pitch_requested,
@@ -523,9 +533,18 @@ async def save_format_plan(
             week = await lineup_service.current_lineup(db, ws)
             if body.week_start != week.week_start.date().isoformat():
                 raise lineup_service.LineupError("changed", "The week changed. Refresh this page.")
-            await video_formats.apply(db, ws, week, body.expected_revision, body.total, body.choices)
+            added = await video_formats.apply(
+                db, ws, week, body.expected_revision, body.total, body.choices
+            )
+            plans = [(cid, await auto_script.plan(db, ws, cid)) for cid in added or []]
             payload = await lineup_service.lineup_to_json(db, ws, week)
             await db.commit()
+            # The topics the plan put in the week start their scripts, each at the
+            # length chosen for it here.
+            payload["scripts_started"] = [
+                str(cid) for cid, plan in plans
+                if plan is not None and auto_script.begin(sm, ws, cid, plan, by="ziv")
+            ]
             return payload
         except ServiceError as error:
             await db.rollback()
@@ -603,11 +622,19 @@ async def add_to_lineup(
                     "lineup_id": str(row.id),
                 },
             )
+            script_plan = await auto_script.plan(db, ws, cid)
             payload = await lineup_service.lineup_to_json(db, ws, row)
             await db.commit()
         except ServiceError as error:
             raise _http(error) from error
-    return {"placed": {"slot": item.slot, "rank": item.rank}, "lineup": payload}
+    script_started = (
+        auto_script.begin(sm, ws, cid, script_plan, by="ziv") if script_plan is not None else False
+    )
+    return {
+        "placed": {"slot": item.slot, "rank": item.rank},
+        "lineup": payload,
+        "script_started": script_started,
+    }
 
 
 @router.patch("/weeks/{week}/lineup")

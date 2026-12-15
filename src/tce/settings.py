@@ -341,6 +341,9 @@ class Settings(BaseSettings):
     # 23-Nov (wait-less B10): the upload copy is made when an edit ends ready, so Post does
     # not wait for it. Off = it is made on the tap, as before.
     production_social_preencode: bool = True
+    # 15-Dec-2026: choosing a topic for the week starts its script (owner workspaces).
+    # Off = the script waits for the Write script button, as before.
+    editorial_auto_script: bool = True
     # His own 15-minute booking page (memory: ziv-booking-link).
     tce_booking_url: str = "https://kivimedia.co/15"
     # Where this server answers itself; LinkedIn fetches the video from a URL.
