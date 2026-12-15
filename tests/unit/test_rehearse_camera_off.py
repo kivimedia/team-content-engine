@@ -35,6 +35,8 @@ LINES = {
     "best": "Best: a plan built from what your students ask.",
     "close": "I use the last one for every course.",
 }
+# T-29310: a five-line script (one round) is still good, better, best: the steps it says.
+STEPS = format_library.spoken_steps(GBB, LINES)
 API = Path(__file__).resolve().parents[2] / "src" / "tce" / "api"
 NODE = shutil.which("node")
 
@@ -48,7 +50,7 @@ def _cues(model, phrases):
 
 def _model(written):
     steps = [{"title": s.label, "say": LINES[s.id] if written else s.does, "guide": not written,
-              "coach": list(s.coach), "screen": s.screen} for s in GBB.steps]
+              "coach": list(s.coach), "screen": s.screen} for s in STEPS]
     return {"show": True, "id": GBB.id, "title": GBB.name, "written": written, "steps": steps}
 
 
@@ -59,19 +61,19 @@ def test_practice_cues_are_the_trends_own_steps_and_nothing_without_a_trend():
     assert _cues({"show": False, "steps": []}, ["A line."]) == []
     # Script written: each step says its line and carries its own on-camera lines.
     cues = _cues(_model(True), ["Whole one.", "Whole two."])
-    assert [c["title"] for c in cues] == [s.label for s in GBB.steps] + ["The whole script"]
-    for cue, step in zip(cues, GBB.steps):
+    assert [c["title"] for c in cues] == [s.label for s in STEPS] + ["The whole script"]
+    for cue, step in zip(cues, STEPS):
         assert cue["lines"] == [LINES[step.id]] and cue["coach"] == list(step.coach) and not cue["guide"]
     # The last screen is the script he reads on Record, never the edit's words.
     assert cues[-1]["final"] and cues[-1]["lines"] == ["Whole one.", "Whole two."] and cues[-1]["coach"] == []
     assert not any("On screen" in line or "big letters" in line for c in cues for line in c["lines"] + c["coach"])
     # No prompter script yet: the whole script is the trend's own lines in order.
-    assert _cues(_model(True), [])[-1]["lines"] == [LINES[s.id] for s in GBB.steps]
+    assert _cues(_model(True), [])[-1]["lines"] == [LINES[s.id] for s in STEPS]
     # Before the trend's script is written: what each line does, nothing in quotes,
     # the on-camera lines still there, and no whole-script screen to read.
     guide = _cues(_model(False), [])
-    assert len(guide) == len(GBB.steps) and not any(c.get("final") for c in guide)
-    assert all(c["lines"] == [] and c["guide"] == s.does and c["coach"] == list(s.coach) for c, s in zip(guide, GBB.steps))
+    assert len(guide) == len(STEPS) and not any(c.get("final") for c in guide)
+    assert all(c["lines"] == [] and c["guide"] == s.does and c["coach"] == list(s.coach) for c, s in zip(guide, STEPS))
 
 
 pw = pytest.importorskip("playwright.sync_api")
@@ -256,10 +258,10 @@ def test_a_trend_video_practices_each_step_with_the_trends_own_instructions(stud
                 pytest.fail("the rehearsal never reached the whole script")
 
             # One cue per step of the trend: its line in quotes, its own on-camera lines.
-            assert len(cues) == len(GBB.steps) + 1, cues
-            for k, (cue, step) in enumerate(zip(cues, GBB.steps)):
+            assert len(cues) == len(STEPS) + 1, cues
+            for k, (cue, step) in enumerate(zip(cues, STEPS)):
                 assert cue["title"] == step.label, cue
-                assert cue["mode"].upper() == f"SAY THIS ALOUD · CUE {k + 1} OF {len(GBB.steps)}", cue
+                assert cue["mode"].upper() == f"SAY THIS ALOUD · CUE {k + 1} OF {len(STEPS)}", cue
                 assert cue["lines"] == [LINES[step.id]], cue
                 assert cue["coach"] == list(step.coach) and cue["label"].startswith("ON CAMERA"), cue
             # The edit's words (titles, captions) are never in what he practices.

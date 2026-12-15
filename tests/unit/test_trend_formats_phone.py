@@ -121,7 +121,7 @@ def test_recording_screen_walks_the_format_step_by_step(studio, tmp_path):  # no
         page.on("pageerror", lambda e: errors.append(str(e)))
         _open(page, studio["base"], cid)
         page.wait_for_selector("#formatSheet:not([hidden])")
-        for index, step in enumerate(GBB.steps):
+        for index, step in enumerate(format_library.spoken_steps(GBB, LINES)):
             page.wait_for_function("(() => { const i = document.getElementById('formatStepDrawing');"
                                    " return i.complete && i.naturalWidth > 0; })()", timeout=10000)
             page.wait_for_timeout(400)  # past the tap highlight, so the picture shows the page itself
