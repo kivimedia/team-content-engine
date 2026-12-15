@@ -133,11 +133,13 @@ def test_half_written_files_are_left_alone(box):
     root, _ = box
     for name in (".canonical-edited.rendering.mp4", "x.lock", "y.tmp"):
         film(root, f"s/{name}", b"half")
+    film(root, "s/.talk-captions-f1366fc261e2/0001.png", b"scratch")
+    film(root, "p/.canonical-pictures/mine.png", b"a picture he chose")
     film(root, "c/clip.mp4", b"joined")
     film(root, "c/000001.part", b"piece")
     film(root, "d/000001.part", b"the only piece")
     rel = {p.relative_to(root).as_posix() for p in keep.local_files(root)}
-    assert rel == {"c/clip.mp4", "d/000001.part"}
+    assert rel == {"c/clip.mp4", "d/000001.part", "p/.canonical-pictures/mine.png"}
 
 
 def test_a_new_render_of_a_video_that_lives_on_r2_lands_beside_it_not_on_r2(tmp_path):

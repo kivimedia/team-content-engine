@@ -94,7 +94,8 @@ def wanted(path: Path) -> bool:
 
 def local_files(root: Path) -> list[Path]:
     found = []
-    for folder, _subs, names in os.walk(root):
+    for folder, subs, names in os.walk(root):
+        subs[:] = [x for x in subs if not (x.startswith(".") and "-captions-" in x)]  # render scratch
         for name in names:
             p = Path(folder) / name
             if not p.is_symlink() and p.is_file() and wanted(p):
