@@ -189,6 +189,7 @@ def build(plan, edit):
     shots = edit['shots']
     lang = edit.get('lang', plan.get('lang', 'en'))
     items, sfx, flashes, whips, dropped = [], [], [], [], []
+    voices = []
     rtl = lang == 'he'
     lines = layout.caption_lines([_face(s) for s in shots])
     spec = {'items': items, 'hide_cap': [], 'cap_lines': [(s['out_in'], s['out_out'], y) for s, y in zip(shots, lines)]}
@@ -214,6 +215,9 @@ def build(plan, edit):
                 continue
             if kind == 'sound':
                 sound(resolve(m['at'], shots), m['name'], m.get('gain', -6))
+                continue
+            if kind == 'voice':
+                voices.append((round(max(0.0, resolve(m['at'], shots)), 3), m['file'], float(m.get('gain', 0))))
                 continue
             if kind == 'flash':
                 t = resolve(m['at'], shots)
@@ -304,7 +308,7 @@ def build(plan, edit):
                     sound(a, 'whoosh', -12)
         sound(it['t0'], snd, gain)
         items.append(it)
-    spec.update(sfx=sorted(sfx), flashes=sorted(set(flashes)), whips=sorted(whips), captions=caps, dropped=dropped,
+    spec.update(sfx=sorted(sfx), voices=sorted(voices), flashes=sorted(set(flashes)), whips=sorted(whips), captions=caps, dropped=dropped,
                 duration=edit['duration'])
     return spec
 

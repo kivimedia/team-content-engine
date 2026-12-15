@@ -119,6 +119,11 @@ class Settings(BaseSettings):
     elevenlabs_api_key: str = ""
     elevenlabs_voice_id: str = ""  # Default voice ID for narrations
     elevenlabs_model: str = "eleven_multilingual_v2"
+    # T-29310 (Ziv, 15-Dec-2026): the interviewer's voice a trend edit adds before each round
+    # of good, better, best. A stock voice already used on this account (the book's); a few
+    # short questions per video, each made once and kept beside the recording. Empty = no voice.
+    interviewer_voice_id: str = "pNInz6obpgDQGcFmaJgB"
+    interviewer_max_chars: int = 160  # one question; a longer one is left out, never bought
 
     # Multi-tenancy / service auth
     service_key: str = ""  # Shared secret for km-worker -> TCE calls

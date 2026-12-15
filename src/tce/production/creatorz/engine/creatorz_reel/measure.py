@@ -57,6 +57,30 @@ def gaps(marks, dur):
     return max((b - a for a, b in zip(m, m[1:])), default=dur)
 
 
+def _length(path):
+    out = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path],
+                         capture_output=True, text=True).stdout.strip()
+    try:
+        return float(out)
+    except ValueError:
+        return 0.0
+
+
+def _pauses(sd, voices):
+    """His pauses over 0.3 s, leaving out a pause filled by a spoken line added in the edit (T-29310: the
+    interviewer asks in the pause he left for it, so it is not air)."""
+    starts = [float(s) for s in re.findall(r'silence_start: (-?[\d.]+)', sd)]
+    lengths = [float(p) for p in re.findall(r'silence_duration: ([\d.]+)', sd)]
+    filled = [(t, t + _length(path)) for t, path, _g in voices]
+    out = []
+    for k, p in enumerate(lengths):
+        a = starts[k] if k < len(starts) else None
+        if a is not None and any(q0 < a + p and a < q1 and (q1 - q0) >= 0.5 * p for q0, q1 in filled):
+            continue
+        out.append(p)
+    return out
+
+
 def run(plan):
     import numpy as np
     work = plan['work']
@@ -80,7 +104,7 @@ def run(plan):
     pops = ev['moments']
     cues = [t for t, _, _ in ev['sfx']]
     x = {'duration': dur, 'first_word': on[0] * 0.01 if len(on) else 9.9, 'tail': dur - (on[-1] + 1) * 0.01 if len(on) else 9.9,
-         'pauses': [float(p) for p in re.findall(r'silence_duration: ([\d.]+)', sd)],
+         'pauses': _pauses(sd, ev.get('voices') or []),
          'still_max': gaps([s['out_in'] for s in edit['shots']] + pops + ev['flashes'], dur),
          'text_gap_max': gaps(pops + ev.get('ticks', []), dur),
          'scales': [s['scale'] for s in edit['shots']], 'lufs': float(m['input_i']), 'tp': float(m['input_tp']), 'video': pr,

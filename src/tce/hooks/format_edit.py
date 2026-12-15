@@ -43,6 +43,11 @@ def format_on(ws: Any, candidate_id: Any, packet_id: Any = None, packet_lines: l
         lines = format_library.inherit(fmt, (pick.get("script") or {}).get("lines"), packet_lines)
     if lines:
         fmt = replace(fmt, approved_lines=tuple((s.id, str(lines[s.id])) for s in fmt.steps if lines.get(s.id)))
+        post = script.get("post") or {}
+        asked = tuple((s.id, str((post.get(s.id) or {}).get("asks") or "").strip()) for s in fmt.steps
+                      if s.asks and lines.get(s.id) and isinstance(post.get(s.id), dict) and (post[s.id].get("asks") or "").strip())
+        if asked:
+            fmt = replace(fmt, approved_asks=asked)
     if fmt.id == "sourced-reaction":
         return replace(fmt, asset_mode=pick.get("asset_mode", "native"), source_credit=pick.get("source_credit", ""))
     return fmt

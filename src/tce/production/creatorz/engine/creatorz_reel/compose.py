@@ -527,7 +527,7 @@ def run(plan, stills=None):
     events = {'sfx': spec['sfx'], 'flashes': spec['flashes'], 'moments': sorted({it['t0'] for it in items}),
               'ticks': sorted({x for it in items for x in it.get('ticks', [])}),
               'captions': [(round(c['t0'], 2), round(c['t1'], 2), c['text']) for c in caps], 'sky': decisions, 'look': look,
-              'accent': look['accents'], 'whips': spec['whips']}
+              'accent': look['accents'], 'whips': spec['whips'], 'voices': spec.get('voices', [])}
     if opener.id:
         events['studio_opening'] = opener.receipt()
         if opener.receipt()['state'] == 'applied':

@@ -1339,6 +1339,44 @@ class _Styled:
         )[:500]
 
 
+async def _interviewer_room(fmt: Any, tight: list[list[float]], words: list[dict[str, Any]], src: Path, report) -> tuple[
+        list[list[float]], list[Any], str]:
+    """The keep with room for the interviewer's questions, the questions placed, and one
+    plain sentence on it ("" when this video has no questions). Never fails the render."""
+    from tce.hooks import trend_voice
+    from tce.services.tts import TTSService
+
+    wanted = trend_voice.asks(fmt)
+    if not wanted:
+        return tight, [], ""
+    too_long = [a for a in wanted if len(a.text) > settings.interviewer_max_chars]
+    wanted = [a for a in wanted if a not in too_long]
+    note = " ".join(f"No question before round {a.round or 1}: it is too long to read out." for a in too_long)
+    if not settings.elevenlabs_api_key or not settings.interviewer_voice_id:
+        return tight, [], " ".join(filter(None, [note, "The interviewer's voice was not added: no voice is set up."]))
+    if not wanted:
+        return tight, [], note
+    await report(f"Making the interviewer's {len(wanted)} question{'s' if len(wanted) > 1 else ''}")
+    folder = src.with_name(f".{src.stem}-interviewer")
+
+    async def speak(text: str, path: Path) -> float:
+        svc = TTSService(api_key=settings.elevenlabs_api_key, voice_id=settings.interviewer_voice_id,
+                         model=settings.elevenlabs_model, output_dir=str(folder / "tmp"))
+        made = await svc.generate([{"narratorText": text}])
+        os.replace(made.file_path, path)
+        shutil.rmtree(Path(made.file_path).parent, ignore_errors=True)
+        return made.duration_seconds
+
+    files, lengths, failed = await trend_voice.voice_files(
+        wanted, folder, settings.interviewer_voice_id, settings.elevenlabs_model, speak
+    )
+    if failed:
+        return tight, [], " ".join(filter(None, [note, failed]))
+    at = trend_voice.line_starts(fmt, words, tight, wanted)
+    new, holds, left = trend_voice.make_room(tight, words, at, wanted, lengths, files)
+    return new, holds, " ".join(filter(None, [trend_voice.said(holds, left, ""), note]))
+
+
 async def _render_creatorz(
     upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, src: Path, plan: dict[str, Any], keep: list[list[float]],
     size: tuple[int, int], out: Path, lang: str, transcript: list[dict[str, Any]], report,
@@ -1366,6 +1404,9 @@ async def _render_creatorz(
         )
     if not tight:
         return None, "there is no voice in this edit"
+    # T-29310: the interviewer's question goes into his pause before each round, so the
+    # ranges that open a round reach back into it before anything is cut to shots.
+    tight, holds, asked_note = await _interviewer_room(fmt, tight, words, src, report)
     pictures = creatorz_reels.pictures_of(plan)
     key = creatorz_reels.moments_key(tight, words, pictures)
     if hook is not None:  # T-25711: a hook picked for this topic asks the moments again
@@ -1435,6 +1476,13 @@ async def _render_creatorz(
             _log.warning("creatorz %s: left out picture(s) %s, the file is gone", upload_id, ", ".join(missing))
         if fmt is not None:
             chosen["format_receipt"] = format_edit.receipt(fmt, shots, moments)
+            if asked_note:
+                receipt = chosen["format_receipt"]
+                receipt["interviewer"] = {"asked": [h.round or 1 for h in holds], "note": asked_note}
+                receipt["detail"] = " ".join(filter(None, [receipt.get("detail"), asked_note]))
+        if holds:
+            from tce.hooks import trend_voice
+            moments = [*moments, *trend_voice.moments(holds, shots)]
         made = await creatorz_reels.render_reel(
             src=src, words=words, keep=tight, lang=lang, work=work, moments=moments,
             **({"studio_opening":recipe, "studio_pictures":{
