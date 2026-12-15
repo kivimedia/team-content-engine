@@ -76,11 +76,34 @@
           '<p>Recommendations start using results after three comparable topics per opening. A single popular post gets no extra weight.</p>')+
         '<details><summary>What counts as a fair comparison?</summary><p>Use separate posts with the same platform, metric, post age and distribution. Use equal randomized audiences if available. Otherwise the comparison is directional. Record views for that same period and creator minutes separately. Only confirmed versions of the same cut inform suggestions.</p></details></section>';
     }
+    function spokenResults() {
+      const info=data.spoken;
+      if(!info) return "";
+      const takes=info.takes.map(t=>{
+        const choice=t.selected ? esc(t.selected)+(t.picked?" (your pick)":" (in use)") : "Other";
+        return '<li>'+choice+' &rarr; '+esc(t.recorded||"No clear match")+' &middot; '+esc(t.count)+'</li>';
+      });
+      const metrics=info.metrics.map(m=>{
+        const unit=m.metric==="three_second_views"?" per 1,000 views":"%";
+        const visual=m.visual==="spoken-only"?"No visual hook":label(m.visual);
+        return '<li><strong>'+esc(m.style)+' &middot; '+esc(m.value)+unit+'</strong> '+
+          esc(label(m.metric))+' ('+esc(m.originals)+' original'+(m.originals===1?'':'s')+')'+
+          '<br>'+esc(label(m.platform))+' &middot; '+esc(m.length)+' &middot; Day '+esc(m.days)+
+          ' &middot; '+(m.organic?"Organic":"Paid")+' &middot; '+esc(visual)+'</li>';
+      });
+      return '<details class="card" data-spoken-results><summary>Spoken openings by video length</summary>'+
+        '<h4>Selected &rarr; recorded</h4>'+
+        (takes.length?'<ul>'+takes.join("")+'</ul>':'<p>Record and edit a new script to see which opening you used.</p>')+
+        '<p>Each upload counts once among the 120 most recent edited uploads. Only a unique match at the start of the transcript counts.</p>'+
+        '<h4>What viewers heard</h4>'+
+        (metrics.length?'<ul>'+metrics.join("")+'</ul>':'<p>No confirmed retention or completion results yet. Add the platform reading and views under Learn from published openings.</p>')+
+        '<p>Lengths are the script formats. Only confirmed cuts with a matching first line and known views are included. Compare the same length, platform, visual, distribution and day. Lower skip rates are better. Each original counts once per group. These averages cannot establish cause.</p></details>';
+    }
     function results() {
       const posts = data.posts || [];
-      const selector = select("opening",data.openings.map((o,i)=>opt(i,o.title+' · '+o.hook_id+' · '+o.render_ref)).join(""));
+      const selector = select("opening",data.openings.map((o,i)=>opt(i,o.title+(o.spoken?.delivered?' / '+o.spoken.delivered:'')+' · '+o.hook_id+' · '+o.render_ref)).join(""));
       const observations = [...data.outcomes].sort((a,b)=>b.observed_on.localeCompare(a.observed_on)).slice(0,8);
-      return trial()+'<details class="card" data-opening-results><summary>Learn from published openings</summary>'+
+      return spokenResults()+trial()+'<details class="card" data-opening-results><summary>Learn from published openings</summary>'+
         (observations.length ? '<ul>'+observations.map(o=>'<li>'+esc(o.hook_id)+' · '+esc(label(o.platform))+' · '+esc(label(o.metric))+
         ' '+esc(o.value)+' · '+esc(o.observed_on)+' · '+esc(o.attribution)+'</li>').join('')+'</ul>':'')+
         (data.comparisons||[]).slice(-4).map(c=>'<p>'+esc(c.second.hook_id)+' versus '+esc(c.first.hook_id)+' on '+esc(label(c.second.platform))+
@@ -149,7 +172,9 @@
       if(location.hash==="#opening-results"){
         const result=body.querySelector("[data-opening-results]");
         result.open=true;
-        (body.querySelector("[data-opening-pilot]") || result).scrollIntoView({block:"start"});
+        const spoken=body.querySelector("[data-spoken-results]");
+        if(spoken) spoken.open=true;
+        (body.querySelector("[data-spoken-results]") || body.querySelector("[data-opening-pilot]") || result).scrollIntoView({block:"start"});
       }
       status(message ? "Saved." : "");
     }

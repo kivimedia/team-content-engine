@@ -18,6 +18,7 @@ are going to love this behavior."
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 
@@ -98,6 +99,46 @@ DIRECT_ANSWER = _shape(
 
 SPOKEN_HOOKS: tuple[SpokenHook, ...] = (OUTCOME_PAIN, RESULT_MECHANISM, MISTAKE_CORRECTION, DIRECT_ANSWER)
 BY_ID: dict[str, SpokenHook] = {h.id: h for h in SPOKEN_HOOKS}
+
+
+STYLES = ("Authority", "Curiosity", "Story")
+
+# The order is a generation contract, never inferred for a saved or imported script.
+STYLE_RULE = """
+For a new trio, write three genuinely different ways into the same lesson in this order.
+1. Authority. Lead with your strongest direct correction or disputed belief.
+2. Curiosity. State a specific unexpected fact, an early warning sign, or the check
+   to make before investing. Name the subject and the finding in the first breath.
+3. Story. Start at a change of practice, a discovery or a documented experiment.
+   Claim personal experience, elapsed time or results only with direct evidence.
+   Otherwise use a clearly hypothetical scene (Suppose...) or a conditional restart
+   (If I were starting over...). Never invent a client or pass a scenario off as fact.
+Keep all three grounded in the supplied material. No questions, hype, vague promises,
+secrets or withheld subjects. Each must set up the actual payoff. Do not speak the
+style names. A locked creator line always takes precedence over the first style.
+"""
+
+_TEASE = re.compile(
+    r"^(?:pov\b|stop scrolling\b|here(?: is|['’]s) why\b|the (?:secret|truth)\b|"
+    r"you (?:won['’]t|will never) believe\b|this (?:one (?:thing|trick|hack)|changes everything)\b)",
+    re.I,
+)
+
+
+def assign_styles(options: list[dict]) -> None:
+    """Tag only freshly requested roles. A pinned line remains the creator's own."""
+    seen = set()
+    for style, option in zip(STYLES, options, strict=True):
+        line = str(option.get("text") or "").strip()
+        words = tuple(re.findall(r"\w+", line.casefold()))
+        if not words or words in seen:
+            raise ValueError("Write three distinct opening lines.")
+        seen.add(words)
+        if option.get("written_by") == "owner":
+            continue
+        if "?" in line or _TEASE.match(line):
+            raise ValueError(f"State the subject directly in the {style} opening.")
+        option["opening_style"] = style
 
 
 def prompt_rule() -> str:
