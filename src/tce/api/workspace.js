@@ -2144,6 +2144,10 @@
     }
     html += '<details class="format-steps-box" data-format-filming><summary>How you would film it, in ' + fmt.steps.length + " steps</summary>";
     html += '<p class="trend-line">' + esc(fmt.edit) + " " + esc(fmt.song) + "</p>";
+    // T-29310: what only the edit adds (the interviewer's voice, titles, icons), and
+    // that a repeating trend's set goes once per quality. Content from TCE, not UI text.
+    if (fmt.post) html += '<p class="trend-line" data-format-post>' + esc(fmt.post) + "</p>";
+    if (fmt.repeat) html += '<p class="trend-line" data-format-repeat>' + esc(fmt.repeat) + "</p>";
     html += '<ol class="format-steps">';
     fmt.steps.forEach(function (step) {
       html += '<li class="format-step"><img src="' + esc(formatDrawing(fmt, step)) + '" alt="Drawing: '

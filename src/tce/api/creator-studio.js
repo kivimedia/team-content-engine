@@ -114,7 +114,10 @@
     if (!idea || ctx.candidate) return '';
     const esc = ctx.env.esc;
     const next = ctx.format==='progress-series' && ctx.episode>1;
-    const lines = (idea.steps || []).map((s,i)=>'<label><b>' + (i+1) + '. ' + esc(s.label) + '</b>' +
+    // T-29310: the interviewer's question before a line is added in the edit, never said
+    // by him and never on the prompter, so it shows apart from his words.
+    const asked = (s)=>s.asks ? '<span class="studio-asks" data-asks><i>Interviewer voice, added in the edit</i> ' + esc(s.asks) + '</span>' : '';
+    const lines = (idea.steps || []).map((s,i)=>'<label><b>' + (i+1) + '. ' + esc(s.label) + '</b>' + asked(s) +
       '<span>' + esc(s.line || '') + '</span><textarea data-shot name="' + esc(s.step) + '" maxlength="500" rows="2">' +
       (next ? '' : esc(idea.steps.some(row=>Object.hasOwn(row,'say')) ? (s.say || '') : (s.line || ''))) + '</textarea></label>').join('');
     const sources = (idea.sources || []).filter(s => safeWeb(s.url)).map(s=>'<a href="' + esc(safeWeb(s.url)) +

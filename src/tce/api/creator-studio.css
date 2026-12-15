@@ -104,3 +104,6 @@
 .business-tabs:has([data-index="3"]){grid-template-columns:1fr 1fr}
 .trial-picker .btn.quiet{flex-basis:100%}
 }
+/* T-29310: the interviewer's question, added in the edit only, apart from his own words. */
+.studio-asks { display: block; margin: .3em 0; padding: .35em .6em; border-inline-start: 3px solid currentColor; opacity: .85; }
+.studio-asks i { display: block; font-size: .9em; }

@@ -61,8 +61,15 @@ def shots(text=TAKE):
 
 def test_good_better_best_is_the_first_format_with_three_beats_in_order():
     assert formats.FORMATS[0] is GBB and formats.BY_ID["good-better-best"] is GBB
-    assert [s.id for s in GBB.steps] == ["open", "good", "better", "best", "close"]
-    assert [b.word for b in GBB.beats] == ["good", "better", "best"]
+    # T-29310: good, better, best once per quality, two or three rounds, a reason line after each
+    assert [s.id for s in GBB.steps] == [
+        "open", "good", "better", "best", "why", "good-2", "better-2", "best-2", "why-2",
+        "good-3", "better-3", "best-3", "why-3", "close"]
+    assert [s.id for s in GBB.required] == ["open", "good", "better", "best", "close"]
+    assert [b.word for b in GBB.beats] == ["good", "better", "best"] * 3
+    assert [GBB.accent(b) for b in GBB.beats] == [False, False, True] * 3
+    assert GBB.word_place == "top" and "never on your prompter" in GBB.post
+    assert [s.id for s in GBB.steps if s.asks] == ["good", "good-2", "good-3"]
     assert "No song needed" in GBB.song
     for step in GBB.steps:
         assert 2 <= len(step.coach) <= 3, step.id
@@ -129,27 +136,59 @@ def test_a_pick_whose_video_left_the_week_moves_and_says_so(store):
 # ------------------------------------------------------------------ the script
 
 
-def _answer(**over):
+def _answer(rounds=2, **over):
     rows = {
         "open": "Three ways to price a package.",
         "good": "Good: an hourly rate.",
         "better": "one package price.",
         "best": "Best: a monthly plan, because it repeats.",
+        "why": "Monthly wins on cash because it repeats.",
+        "good-2": "Good: you quote by email.",
+        "better-2": "Better: a one page price sheet.",
+        "best-2": "Best: a booking page with the price on it.",
+        "why-2": "The booking page wins on time because nobody waits for you.",
         "close": "I pick the monthly plan.",
     }
+    if rounds < 2:
+        for key in ("why", "good-2", "better-2", "best-2", "why-2"):
+            rows.pop(key)
     rows.update(over)
-    return {"steps": [{"step": k, "line": v, "name": {"good": "Hourly", "better": "Package", "best": "Monthly"}.get(k, "")}
+    asks = {"good": "What about cash?", "good-2": "And speed?"}
+    icons = {"good": "clock", "better": "box", "best": "calendar"}
+    return {"steps": [{"step": k, "line": v, "name": {"good": "Hourly", "better": "Package", "best": "Monthly"}.get(k, ""),
+                       "asks": asks.get(k, ""), "icon": icons.get(k, "")}
                       for k, v in rows.items()]}
 
 
 def test_clean_puts_the_word_in_front_and_refuses_a_missing_step():
-    lines, names = format_script.clean(GBB, _answer())
+    lines, names, post = format_script.clean(GBB, _answer())
     assert lines["better"] == "Better: one package price."
     assert lines["good"] == "Good: an hourly rate." and names == {"good": "Hourly", "better": "Package", "best": "Monthly"}
+    # the edit-only parts ride beside the lines, never inside them
+    assert post["good"] == {"asks": "What about cash?", "icon": "clock"} and post["good-2"] == {"asks": "And speed?"}
+    assert "best" in post and "asks" not in post["best"] and not any("?" in line for line in lines.values())
+    assert list(lines) == ["open", "good", "better", "best", "why", "good-2", "better-2", "best-2", "why-2", "close"]
     assert format_script.clean(GBB, {"steps": _answer()["steps"][:4]}) is None
     assert format_script.clean(GBB, _answer(close="")) is None
     assert format_script.clean(GBB, None) is None
     assert "—" not in format_script.clean(GBB, _answer(open="Three ways — to price."))[0]["open"]
+
+
+def test_the_save_check_wants_two_whole_rounds_that_say_the_words():
+    """T-29310: the ranking video's script never said good, better, best. A script with
+    one round, or a round without its words, is not saved as good, better, best."""
+    assert format_script.clean(GBB, _answer(rounds=1)) is None
+    # a half third round is dropped, the two whole rounds stay
+    lines, _, post = format_script.clean(GBB, _answer(**{"good-3": "Good: a phone call."}))
+    assert "good-3" not in lines and "good-3" not in post and "why-2" in lines
+    # a round without its reason line is not whole, so only one round is left: refused
+    assert format_script.clean(GBB, _answer(**{"why-2": ""})) is None
+    # every beat line starts with its word, so the edit can find it in the take
+    lines, _, _ = format_script.clean(GBB, _answer(**{"better-2": "a price sheet."}))
+    assert lines["better-2"] == "Better: a price sheet."
+    for step in GBB.beats:
+        if step.id in lines:
+            assert lines[step.id].lower().startswith(step.word), step.id
 
 
 def test_the_prompt_carries_the_steps_the_topic_and_its_script():
@@ -157,6 +196,7 @@ def test_the_prompt_carries_the_steps_the_topic_and_its_script():
     assert '"start_the_line_with": "Best"' in prompt and "How to price a package" in prompt
     assert "- Price the outcome, not the hour." in prompt
     assert "(no script yet" in format_script.build_prompt(GBB, LINEUP["primary"][0], [])
+    assert '"interviewer_asks_before_it"' in prompt and '"round": 3' in prompt and '"optional": true' in prompt
     assert "Never invent" in format_script.SYSTEM
 
 
@@ -185,8 +225,37 @@ def test_fill_saves_a_draft_to_review(store, monkeypatch):
     assert seen["request"].job_type == "format_script" and "Price the outcome." in seen["request"].messages[0]["content"]
     script = format_library.current(WS, WEEK, GBB.id)["script"]
     assert script["lines"]["better"] == "Better: one package price."
+    assert script["post"]["good"]["asks"] == "What about cash?"
     cards = format_library.for_video(WS, WEEK, A)[0]
     assert cards["script_state"] == "ready" and cards["steps"][3]["say"].startswith("Best: a monthly plan")
+    # the recording cards carry his lines only: the interviewer's question is never on them
+    assert [s["id"] for s in cards["steps"]] == [s.id for s in GBB.steps if s.id in script["lines"]]
+    assert len(cards["steps"]) == 10
+    assert "What about cash?" not in json.dumps(cards) and "And speed?" not in json.dumps(cards)
+    view = run(format_library.page(WS, WEEK, library.week_videos(LINEUP)))[0]["pick"]["script"]["lines"]
+    assert view[1] == {"step": "good", "label": "Good", "text": "Good: an hourly rate.", "name": "Hourly",
+                       "asks": "What about cash?", "icon": "clock"}
+
+
+def test_fill_asks_once_more_when_the_script_misses_the_format(store, monkeypatch):
+    answers = [_answer(rounds=1), _answer()]
+    calls = []
+
+    async def complete(request):
+        calls.append(request)
+        got = answers.pop(0)
+        return types.SimpleNamespace(structured=got, text=json.dumps(got))
+
+    async def packet(_sm, _ws, _cid):
+        return None
+
+    monkeypatch.setattr(format_script._llm, "complete", complete)
+    monkeypatch.setattr(format_script.script_fit, "_current_packet", packet)
+    run(format_library.pick(WS, WEEK, GBB.id, LINEUP))
+    assert run(format_script.fill(None, WS, WEEK, GBB.id, A, {}))["state"] == "ready" and len(calls) == 2
+    answers[:] = [_answer(rounds=1), _answer(rounds=1)]
+    got = run(format_script.fill(None, WS, WEEK, GBB.id, A, {}))
+    assert got["state"] == "failed" and "twice" in got["detail"]
 
 
 def test_fill_says_a_failure_and_never_writes_on_a_moved_pick(store, monkeypatch):
@@ -213,9 +282,16 @@ def test_he_accepts_the_script_with_his_changes(store, monkeypatch):
     entry = run(format_library.approve(WS, WEEK, GBB.id, lines))
     assert entry["script"]["state"] == "approved" and "with your changes" in entry["script"]["detail"]
     assert entry["script"]["lines"]["close"] == "I use the monthly plan - every time."
+    assert entry["script"]["post"]["good"]["asks"] == "What about cash?"
     with pytest.raises(library.HookError) as err:
         run(format_library.approve(WS, WEEK, GBB.id, {**lines, "good": "  "}))
     assert err.value.code == "empty_line"
+    # a later round is said whole or left out
+    with pytest.raises(library.HookError) as err:
+        run(format_library.approve(WS, WEEK, GBB.id, {**lines, "best-2": ""}))
+    assert err.value.code == "partial_round"
+    one = {k: v for k, v in lines.items() if k in ("open", "good", "better", "best", "close")}
+    assert sorted(run(format_library.approve(WS, WEEK, GBB.id, one))["script"]["lines"]) == sorted(one)
 
 
 # ------------------------------------------------------------------ the edit
@@ -227,7 +303,7 @@ def test_the_three_words_land_where_he_starts_each_point():
     assert landed == ["GOOD", "BETTER", "BEST"]
     best = next(m for m in moments if m["text"] == "BEST")
     # "Best:" starts its sentence; the "best" in "I pick the best one" does not steal it
-    assert best["at"] == {"pick": 3, "word": "Best:"} and best["color"] == "accent" and best["place"] == "chest"
+    assert best["at"] == {"pick": 3, "word": "Best:"} and best["color"] == "accent" and best["place"] == "top"
     assert next(m for m in moments if m["text"] == "GOOD")["color"] == "white"
     checked, problems = reels.clean_moments(moments, cut, "en")
     assert [m["text"] for m in checked] == ["GOOD", "BETTER", "BEST"], problems
@@ -389,10 +465,11 @@ def test_recording_cards_model(store):
     assert _model(None) == {"show": False, "steps": []}
     run(format_library.pick(WS, WEEK, GBB.id, LINEUP))
     guide = _model({"formats": format_library.for_video(WS, WEEK, A)})
-    assert guide["show"] and not guide["written"] and len(guide["steps"]) == 5
+    # before a script: the first round and its reason line, as the shape to follow
+    assert guide["show"] and not guide["written"] and len(guide["steps"]) == 6
     step = guide["steps"][2]
-    assert step["kicker"] == "Good, better, best, step 3 of 5" and step["title"] == "Better" and step["guide"]
-    assert step["say"] == GBB.steps[2].does and step["screen"] == "On screen: BETTER in big letters on the word."
+    assert step["kicker"] == "Good, better, best, step 3 of 6" and step["title"] == "Better" and step["guide"]
+    assert step["say"] == GBB.steps[2].does and step["screen"] == "On screen: BETTER above your head, with an icon for this option."
     assert step["drawing"] == "/tce/api/v1/hooks/formats/good-better-best/drawing/better.svg"
     assert step["coach"] == list(GBB.steps[2].coach)
     run(format_library.set_script(WS, WEEK, GBB.id, A, {"state": "ready", "lines": {"better": "Better: one package price."}}))

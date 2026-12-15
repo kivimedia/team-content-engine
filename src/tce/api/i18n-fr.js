@@ -30,6 +30,7 @@
   var EXACT = {
     // Studio catalog navigation, example footage and practice actions.
     "Hooks": "Accroches",
+    "Interviewer voice, added in the edit": "Voix de l'intervieweur, ajoutée au montage",
     "Trends": "Tendances",
     "Research trends": "Chercher des tendances",
     "Back to this week": "Retour à cette semaine",

@@ -32,6 +32,15 @@ class Step:
     screen: str = ""  # what the edit shows on this step, in plain words
     word: str = ""  # the spoken word the edit puts on screen ("" for none)
     lean: bool = False  # the drawing: leaning in toward the lens
+    # T-29310 (Ziv, 15-Dec-2026): a trend that repeats a set (good, better, best once per
+    # quality) numbers its rounds. A step in a later round is optional: a script may stop
+    # after any whole round, and a script written before rounds existed stays valid.
+    round: int = 0
+    optional: bool = False
+    # What the interviewer's voice asks just before this line. It is added in the edit
+    # (an ElevenLabs voice) and never shown on the prompter: he never hears or reads it
+    # while recording. "" for a line with no question before it.
+    asks: str = ""
 
 
 @dataclass(frozen=True)
@@ -67,6 +76,28 @@ class Format:
     asset_mode: str = "native"
     source_credit: str = ""
     approved_lines: tuple[tuple[str, str], ...] = ()
+    # Where the edit puts a beat word: "chest" takes the caption line for one beat,
+    # "top" sits above his head so he can point up at it (T-29310).
+    word_place: str = "chest"
+    # What only the edit adds, for Jennifer: the interviewer's voice, the titles and the
+    # icons. Never on the prompter. "" for a format with nothing added after recording.
+    post: str = ""
+    # For a format with rounds, one sentence on what repeats ("" for none).
+    repeat: str = ""
+
+    @property
+    def required(self) -> tuple[Step, ...]:
+        """The steps every script of this format has."""
+        return tuple(s for s in self.steps if not s.optional)
+
+    @property
+    def rounds(self) -> dict[int, tuple[Step, ...]]:
+        """Round number -> its steps, for a format that repeats a set."""
+        out: dict[int, list[Step]] = {}
+        for s in self.steps:
+            if s.round:
+                out.setdefault(s.round, []).append(s)
+        return {n: tuple(steps) for n, steps in sorted(out.items())}
 
     @property
     def beats(self) -> tuple[Step, ...]:
@@ -75,11 +106,94 @@ class Format:
 
     @property
     def script_need(self) -> str:
+        first = [s for s in self.beats if s.round <= 1]
+        words = ", ".join(f"one line that starts with “{s.word.capitalize()}”" for s in first)
+        if self.rounds:
+            return (
+                "an opening line that names the one thing without saying the three words, then two or three "
+                f"rounds, one per quality, each with {words} and one line on why best wins, then one closing line"
+            )
         return (
             "an opening line that names the one thing without saying the three words, then "
-            + ", ".join(f"one line that starts with “{s.word.capitalize()}”" for s in self.beats)
+            + words
             + ", then one closing line"
         )
+
+    def accent(self, step: Step) -> bool:
+        """The beat word drawn in his color: the last of its round (BEST every round)."""
+        if not step.word:
+            return False
+        same = [s for s in self.beats if s.round == step.round]
+        return bool(same) and same[-1] is step
+
+
+def _gbb_round(n: int) -> tuple[Step, ...]:
+    """One set of good, better, best for one quality, then one line on why best wins.
+
+    Ziv, 15-Dec-2026: he looks at the camera and says good, better, best a few times,
+    once per quality, with one line of reasoning between each set. The interviewer's
+    voice asks about each quality before its set, in the edit only."""
+    tag = "" if n == 1 else f"-{n}"
+    later = n > 1
+    first = (
+        "Stay in your spot, eyes on the lens.",
+        "Start with “Good” and name the first option.",
+        "One short line, then a beat of pause.",
+    ) if n == 1 else (
+        "Same spot, same framing as the round before.",
+        "Start with “Good” and name the first option for this quality.",
+        "One short line, then a beat of pause.",
+    )
+    return (
+        Step(
+            f"good{tag}", "Good" if n == 1 else f"Good, round {n}",
+            "The way most people do it for this quality. It works, but only just. Start the line with the word good.",
+            first,
+            screen="GOOD above your head, with an icon for this option.",
+            word="good",
+            round=n,
+            optional=later,
+            asks="The interviewer asks about this round's quality, in a few words.",
+        ),
+        Step(
+            f"better{tag}", "Better" if n == 1 else f"Better, round {n}",
+            "A step up: what people who care do. Start the line with the word better.",
+            (
+                "Use the same framing as the first option.",
+                "Point up at the word, say “Better” and show what improved.",
+                "One short line, then a beat of pause.",
+            ),
+            screen="BETTER above your head, with an icon for this option.",
+            word="better",
+            round=n,
+            optional=later,
+        ),
+        Step(
+            f"best{tag}", "Best" if n == 1 else f"Best, round {n}",
+            "The one you would choose for this quality. Start the line with the word best.",
+            (
+                "Look up into the lens and slow down: this is the one they waited for.",
+                "Point up at the word, say “Best” and name the option you prefer.",
+                "One short line.",
+            ),
+            screen="BEST above your head in your color, with an icon for this option.",
+            word="best",
+            round=n,
+            optional=later,
+        ),
+        Step(
+            f"why{tag}", "Why best wins" if n == 1 else f"Why best wins, round {n}",
+            "One line of reasoning: why best wins on this quality. No new option here.",
+            (
+                "Stay on the lens, hands down.",
+                "Say why best wins, in one line.",
+                "Then a beat of pause before the next question.",
+            ),
+            screen="Your words as captions.",
+            round=n,
+            optional=True,
+        ),
+    )
 
 
 GOOD_BETTER_BEST = Format(
@@ -90,7 +204,11 @@ GOOD_BETTER_BEST = Format(
         "and to save. It needs no song and no props.",
     example_query="good better best",
     song="No song needed. The words on screen carry it.",
-    edit="The edit puts GOOD, BETTER and BEST in big letters on the words as you say them, BEST in your color.",
+    edit="The edit puts GOOD, BETTER and BEST above your head as you say them, every round, BEST in your color.",
+    word_place="top",
+    post="Added in the edit, never on your prompter: an interviewer's voice asks about each quality before "
+         "its round, GOOD, BETTER and BEST sit above your head as you point to them, and each option gets an icon.",
+    repeat="Good, better, best and the line on why best wins repeat once per quality: two or three rounds.",
     real=(
         Example(
             "Q5eGlbwsn0M", "@editingwtaylor", "Is this valid???",
@@ -112,38 +230,10 @@ GOOD_BETTER_BEST = Format(
             ),
             screen="Your words as captions.",
         ),
-        Step(
-            "good", "Good",
-            "The way most people do it. It works, but only just. Start the line with the word good.",
-            (
-                "Stay in your spot, eyes on the lens.",
-                "Start with “Good” and name the first option.",
-                "One short line, then a beat of pause.",
-            ),
-            screen="GOOD in big letters on the word.",
-            word="good",
-        ),
-        Step(
-            "better", "Better",
-            "A step up: what people who care do. Start the line with the word better.",
-            (
-                "Use the same framing as the first option.",
-                "Say “Better” and show what improved.",
-                "One short line, then a beat of pause.",
-            ),
-            screen="BETTER in big letters on the word.",
-            word="better",
-        ),
-        Step(
-            "best", "Best",
-            "The one you would choose, and why it wins. Start the line with the word best.",
-            (
-                "Look up into the lens and slow down: this is the one they waited for.",
-                "Say “Best” and show the result you prefer.",
-                "Say why it wins in one line.",
-            ),
-            screen="BEST in your color on the word.",
-            word="best",
+        *(
+            step
+            for n in (1, 2, 3)
+            for step in _gbb_round(n)
         ),
         Step(
             "close", "The close",
@@ -739,7 +829,7 @@ def drawing(fmt: Format, step_id: str) -> str | None:
     )
     word = ""
     if step.word:
-        color = _ACCENT if step is fmt.beats[-1] else "#ffffff"
+        color = _ACCENT if fmt.accent(step) else "#ffffff"
         shadow = _INK
         word = (
             f'<text x="86" y="304" text-anchor="middle" font-family="Arial Black, Arial, sans-serif" font-weight="900" '

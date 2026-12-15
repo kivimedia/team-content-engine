@@ -54,7 +54,7 @@ from tce.api.routers.editorial import get_editorial_sessionmaker
 from tce.api.routers import storytelling, trends_business
 from tce.editorial import lineup as lineup_service
 from tce.editorial.common import open_session
-from tce.hooks import ai_match, format_library, format_script, formats, hook_number, library, owner_proofs, script_fit, trend_idea, trending
+from tce.hooks import ai_match, format_library, format_script, formats, hook_number, library, owner_proofs, script_fit, trend_idea, trend_script, trending
 from tce.hooks.catalog import BY_ID
 
 EditorKey = Annotated[str | None, Header(alias="X-TCE-Editor-Key")]
@@ -375,7 +375,14 @@ async def format_script_action(
     lineup = await _lineup(sm, ws)
     try:
         if body.action == "accept":
-            await format_library.approve(ws, week, format_id, body.lines or {})
+            entry = await format_library.approve(ws, week, format_id, body.lines or {})
+            # T-29310: the accepted trend script becomes the video's own script, so the
+            # prompter reads the trend (good, better, best and all), never the old one.
+            put = await trend_script.put_on_video(sm, ws, week, format_id)
+            script = entry.get("script") or {}
+            await format_library.set_script(ws, week, format_id, entry["candidate_id"], {
+                **script, "detail": f"{script.get('detail', '')} {put['detail']}".strip(), "on_video": put["state"],
+            })
         elif body.action == "again":
             entry = format_library.current(ws, week, format_id)
             if entry is None or not entry.get("candidate_id"):

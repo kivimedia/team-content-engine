@@ -40,7 +40,7 @@ def format_on(ws: Any, candidate_id: Any, packet_id: Any = None, packet_lines: l
     lines = (script.get("lines") or {}) if script.get("state") == "approved" else {}
     if packet_id is not None and pick.get("packet_id") and str(packet_id) != str(pick["packet_id"]):
         # The creator may have rewritten a newer packet. Only that exact version can anchor its take.
-        lines = dict(zip((s.id for s in fmt.steps), packet_lines or [])) if len(packet_lines or []) == len(fmt.steps) else {}
+        lines = format_library.inherit(fmt, (pick.get("script") or {}).get("lines"), packet_lines)
     if lines:
         fmt = replace(fmt, approved_lines=tuple((s.id, str(lines[s.id])) for s in fmt.steps if lines.get(s.id)))
     if fmt.id == "sourced-reaction":
@@ -54,12 +54,13 @@ def directive(fmt: Format | None) -> str:
         return ""
     if not fmt.beats:
         return f"\n\nThis video's format is {fmt.name}. {fmt.edit} Use only values present in the recording."
-    words = [b.word.upper() for b in fmt.beats]
-    parts = ", ".join(f'"{w}" ({"accent" if i == len(words) - 1 else "white"})' for i, w in enumerate(words))
+    first = [b for b in fmt.beats if b.round <= 1]
+    parts = ", ".join(f'"{b.word.upper()}" ({"accent" if fmt.accent(b) else "white"})' for b in first)
+    again = " every time he says them, once per round," if fmt.rounds else ""
     return (
-        f"\n\nThis video is the trend format “{fmt.name}”: {fmt.what} Put a headline with place \"chest\" on each"
-        f" of these words, at the word itself where he says it: {parts}. Put nothing else in the middle of the"
-        " screen on those words."
+        f"\n\nThis video is the trend format “{fmt.name}”: {fmt.what} Put a headline with place"
+        f" \"{fmt.word_place}\" on each of these words{again} at the word itself where he says it: {parts}."
+        " Put nothing else in the middle of the screen on those words."
     )
 
 
@@ -268,24 +269,44 @@ def ensure_beats(
     beats: list[dict[str, Any]] = []
     missing: list[str] = []
     after = (-1, -1)
-    last = len(fmt.beats) - 1
     approved = dict(fmt.approved_lines)
-    for index, beat in enumerate(fmt.beats):
-        text = beat.word.upper()
-        line = approved.get(beat.id)
-        match = _approved_cue(shots, line, after) if line else None
-        if match:
-            at, after = match
-        elif not line and (found := _find(shots, beat.word, after)):
-            _, raw, after = found
-            at = _word_cue(shots, *after, raw)
+    # T-29310: beats go in by group. A required beat stands alone; a later round is one
+    # group that lands whole or not at all, so a "best" in the close never reads as a
+    # round he did not say.
+    groups: list[list[Any]] = []
+    for beat in fmt.beats:
+        if beat.optional and groups and groups[-1][0].optional and groups[-1][0].round == beat.round:
+            groups[-1].append(beat)
         else:
-            missing.append(text)
-            continue
-        beats.append({
-            "type": "headline", "text": text, "color": "accent" if index == last else "white", "place": "chest",
-            "at": at,
-        })
+            groups.append([beat])
+    for group in groups:
+        optional = group[0].optional
+        if optional and approved and not any(approved.get(b.id) for b in group):
+            continue  # a round his script does not have
+        placed: list[dict[str, Any]] = []
+        lost: list[str] = []
+        cursor = after
+        for beat in group:
+            text = beat.word.upper()
+            line = approved.get(beat.id)
+            match = _approved_cue(shots, line, cursor) if line else None
+            if match:
+                at, cursor = match
+            elif not line and (found := _find(shots, beat.word, cursor)):
+                _, raw, cursor = found
+                at = _word_cue(shots, *cursor, raw)
+            else:
+                lost.append(text)
+                continue
+            placed.append({
+                "type": "headline", "text": text, "color": "accent" if fmt.accent(beat) else "white",
+                "place": fmt.word_place, "at": at,
+            })
+        if optional and not approved and lost:
+            continue  # with no approved script, a later round he did not say whole is left out
+        beats.extend(placed)
+        missing.extend(lost)
+        after = cursor
     if fmt.id in _DYNAMIC:
         beats, missing = _dynamic_beats(fmt, shots)
     if approved:
@@ -331,6 +352,18 @@ def said(fmt: Format, landed: list[str], missing: list[str]) -> str:
     return f"Cut to {fmt.name}: {_join(landed)} on screen; {_join(missing)} {verb} not, as the word is not said in this take."
 
 
+def _leftover(expected: list[str], labels: list[str]) -> list[str]:
+    """The expected labels not on screen, counting repeats (GOOD three times is three)."""
+    pool = list(labels)
+    out = []
+    for label in expected:
+        if label in pool:
+            pool.remove(label)
+        else:
+            out.append(label)
+    return out
+
+
 def _join(words: list[str]) -> str:
     return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
 
@@ -343,7 +376,14 @@ def receipt(fmt: Format, shots: list[dict[str, Any]], moments: list[dict[str, An
         if fmt.id == "what-it-costs" and _total_conflicts(expected):
             missing.append("a total that matches the stated prices")
     else:
-        expected, missing = [b.word.upper() for b in fmt.beats], []
+        approved = dict(fmt.approved_lines)
+        expected = [b.word.upper() for b in fmt.beats if not b.optional or b.id in approved]
+        if not approved:
+            # T-29310: a later round counts once he says it (it then has to land whole).
+            _, _, landed = ensure_beats([], shots, fmt)
+            extra = landed[len(expected):] if len(landed) > len(expected) else []
+            expected = expected + extra
+        missing = []
     # The approved source cutaway prints "Source: <credit>" in its own band.
     source_credited = fmt.id == "sourced-reaction" and any(
         m.get("type") == "insert" and m.get("source_credit") for m in moments
@@ -353,7 +393,16 @@ def receipt(fmt: Format, shots: list[dict[str, Any]], moments: list[dict[str, An
         m.get("at") == beat["at"] and (_is_beat(m, label) or
         (label == "SOURCE" and source_credited and m.get("type") == "insert" and m.get("source_credit")))
         for m in moments) for beat in verified)]
-    missing.extend(label for label in expected if label not in labels)
+    if fmt.rounds:
+        # A word said once per round is counted per round, so a lost BEST in round 2 shows.
+        on_screen = [m for m in moments if any(_is_beat(m, b["text"]) and m.get("at") == b["at"] for b in verified)]
+        landed = [m["text"] for m in on_screen]
+        labels, pool = [], list(landed)
+        for label in expected:
+            if label in pool:
+                pool.remove(label)
+                labels.append(label)
+    missing.extend(_leftover(expected, labels))
     result = {"id": fmt.id, "name": fmt.name, "state": "applied", "labels": labels, "detail": ""}
     details = ["On screen: " + ", ".join(labels) + "."] if labels else []
     if missing:

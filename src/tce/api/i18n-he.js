@@ -13,6 +13,7 @@
   var EXACT = {
     // Studio catalog navigation, example footage and practice actions.
     "Hooks": "פתיחות",
+    "Interviewer voice, added in the edit": "קול המראיין, נוסף בעריכה",
     "Trends": "טרנדים",
     "Research trends": "חיפוש טרנדים",
     "Back to this week": "חזרה לתוכנית השבוע",
