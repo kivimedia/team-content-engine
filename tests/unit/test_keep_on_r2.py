@@ -1,6 +1,7 @@
 """15-Dec-2026: recordings are kept on R2 and nothing here can lose one (Ziv, after the two
 24 Nov talks were deleted by a cleanup while their Library cards still needed them)."""
 
+# ruff: noqa: N803 - the fake bucket takes boto3's own argument names
 from __future__ import annotations
 
 import importlib.util
