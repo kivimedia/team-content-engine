@@ -291,6 +291,30 @@ async def test_scheduled_for_later_sits_under_published_as_scheduled(editorial_s
     assert todo["items"] == []
 
 
+async def test_another_take_stays_on_its_step_until_the_scheduled_one_really_goes_out(editorial_sessionmaker):
+    """15-Dec (review): scheduling one take must not file the topic's other takes away as
+    earlier takes. They go once a post is delivered, as before: a scheduled post can still
+    be refused, and he may want to post two versions of one video."""
+    cand = _candidate(WS, "Two versions")
+    first = _upload(WS, cand, "edited", edited=True, watched=True)
+    second = _upload(WS, cand, "edited", edited=True, watched=True)
+    async with editorial_sessionmaker() as s:
+        s.add_all([cand, first, second])
+        await s.flush()
+        pub = VideoPublication(workspace_id=WS, upload_id=first.id, candidate_id=cand.id, platform="youtube",
+                               status="scheduled", copy={},
+                               scheduled_for=datetime.now(UTC).replace(tzinfo=None) + timedelta(days=1))
+        s.add(pub)
+        await s.commit()
+        waiting = await library.list_library(s, WS, filter_key="pending_publishing")
+        assert [i["upload_id"] for i in waiting["items"]] == [str(second.id)]
+        assert waiting["counts"]["pending_publishing"] == 1 and waiting["counts"]["published"] == 1
+        pub.status, pub.posted_at = "posted", datetime.now(UTC).replace(tzinfo=None)
+        await s.commit()
+        after = await library.list_library(s, WS, filter_key="pending_publishing")
+    assert after["items"] == [] and after["counts"]["published"] == 1
+
+
 async def test_an_empty_library_counts_nothing(editorial_sessionmaker):
     async with editorial_sessionmaker() as s:
         body = await library.list_library(s, uuid.uuid4(), filter_key="archived")
