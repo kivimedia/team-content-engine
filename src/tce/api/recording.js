@@ -151,6 +151,35 @@ function trendFormatModel(payload, apiV1 = "/api/v1") {
   return { show: true, id: fmt.id, title: fmt.name, written, steps };
 }
 
+/* T-29311 (15-Dec-2026, Ziv): practice mode is for trend videos only, and it shows
+   what that trend needs from him on camera (where to stand, where to look, what to
+   do with his hands). One cue per step of the trend: the line to say, or what the
+   line does before its script is written, with the step's own on-camera lines.
+   Then the whole script, as he will read it on Record. A video with no trend gets
+   no cues, so no practice button. Pure, so it is tested without a browser. */
+function trendRehearsalCues(model, phrases) {
+  if (!model || !model.show || !Array.isArray(model.steps)) return [];
+  const text = (value) => String(value || "").trim();
+  const cues = model.steps.map((step) => {
+    const say = text(step.say);
+    const coach = (Array.isArray(step.coach) ? step.coach : []).map(text).filter(Boolean);
+    return {
+      title: text(step.title),
+      lines: !step.guide && say ? [say] : [],
+      guide: step.guide ? say : "",
+      coach,
+    };
+  }).filter((cue) => cue.lines.length || cue.guide || cue.coach.length);
+  if (!cues.length) return [];
+  const spoken = (Array.isArray(phrases) ? phrases : []).map(text).filter(Boolean);
+  const whole = spoken.length ? spoken : cues.flatMap((cue) => cue.lines);
+  if (whole.length) {
+    cues.push({ title: "The whole script", lines: whole, guide: "", coach: [],
+      note: "Read it once from start to finish, then close this and press Record.", final: true });
+  }
+  return cues;
+}
+
 function hookChooserModel(idea, context = {}) {
   const options = Array.isArray(idea?.hook_options) ? idea.hook_options : [];
   const phrases = Array.isArray(idea?.script_phrases) ? idea.script_phrases : [];
@@ -1010,61 +1039,54 @@ function rebindIdeas(ideas, next) {
     if (!seen && !live && $("visualHookSheet").hidden) openFormatSheet();
   }
 
-  /* 14-Dec: rehearse before recording. One cue per point of the full script (its
-     spoken lines, with the point as the note), then the whole script in order.
-     Nothing here asks for the camera or saves anything, and it waits while a take
-     is running. */
-  function rehearsalCues(idea) {
-    const phrases = (idea?.script_phrases || []).map((line) => String(line || "").trim());
-    const spoken = (lines) => lines.filter(Boolean);
-    const startOf = (beat) => Number(String(beat?.start_phrase_id || "").replace(/^\D+/, "")) - 1;
-    const beats = (idea?.beats || [])
-      .filter((beat) => Number.isInteger(startOf(beat)) && startOf(beat) >= 0 && startOf(beat) < phrases.length)
-      .sort((a, b) => startOf(a) - startOf(b));
-    const point = (beat) => String((idea?.bullets || [])[beat.bullet_index] || "").trim();
-    let cues = beats.length
-      ? beats.map((beat, k) => ({
-        // the opening lines before the first point belong to the first cue
-        lines: spoken(phrases.slice(k === 0 ? 0 : startOf(beat), k + 1 < beats.length ? startOf(beats[k + 1]) : phrases.length)),
-        title: String(beat.label || "").trim(),
-        note: point(beat) ? `The point: ${point(beat)}` : "",
-      }))
-      : spoken(phrases).map((line) => ({ lines: [line], title: "", note: "" }));
-    cues = cues.filter((cue) => cue.lines.length);
-    if (!cues.length) return [];
-    cues.forEach((cue, k) => { cue.title = cue.title || `Line ${k + 1} of ${cues.length}`; });
-    cues.push({ lines: spoken(phrases), title: "The whole script", note: "Read it once from start to finish, then close this and press Record.", final: true });
-    return cues;
-  }
-
+  /* 14-Dec: rehearse before recording, with nothing asked of the camera or saved,
+     and never while a take is running. T-29311: trend videos only, one cue per step
+     of the trend (trendRehearsalCues). */
   function showRehearsal(at) {
     const cues = state.rehearsal || [];
     if (!cues.length) return;
     const index = Math.max(0, Math.min(at, cues.length - 1));
     const cue = cues[index];
+    const steps = cues.filter((each) => !each.final).length;
+    const hasFinal = cues.length > steps;
     state.rehearsalStep = index;
     $("rehearseKicker").textContent = cameraLive() ? "Rehearsal · Nothing is recorded" : "Rehearsal · Camera and microphone off";
     $("rehearseTitle").textContent = cue.title;
     $("rehearseProgress").max = cues.length;
     $("rehearseProgress").value = index + 1;
-    $("rehearseMode").textContent = cue.final ? "Say it all · In order" : `Say this aloud · Cue ${index + 1} of ${cues.length - 1}`;
-    $("rehearseCue").replaceChildren(...cue.lines.map((line) => {
+    $("rehearseMode").textContent = cue.final ? "Say it all · In order" : `Say this aloud · Cue ${index + 1} of ${steps}`;
+    const words = cue.lines.map((line) => {
       const p = document.createElement("p");
-      const words = document.createElement("q");
-      words.textContent = line;
-      p.appendChild(words);
+      const quote = document.createElement("q");
+      quote.textContent = line;
+      p.appendChild(quote);
       return p;
+    });
+    if (cue.guide) {
+      // Before the trend's script is written: what this line does, in his own words.
+      const p = document.createElement("p");
+      p.className = "rehearse-guide";
+      p.textContent = cue.guide;
+      words.push(p);
+    }
+    $("rehearseCue").replaceChildren(...words);
+    $("rehearseCoachBox").hidden = !cue.coach.length;
+    $("rehearseCoach").replaceChildren(...cue.coach.map((line) => {
+      const item = document.createElement("li");
+      item.textContent = line;
+      return item;
     }));
-    $("rehearseNote").textContent = cue.note;
+    $("rehearseNote").textContent = cue.note || "";
     $("rehearseBack").disabled = index === 0;
-    $("rehearseNext").textContent = cue.final ? "Done" : index === cues.length - 2 ? "See the whole script" : "Next cue";
+    $("rehearseNext").textContent = index === cues.length - 1 ? "Done"
+      : hasFinal && index === cues.length - 2 ? "See the whole script" : "Next cue";
     $("rehearseSheet").scrollTop = 0;
   }
 
   function openRehearsal() {
     if (!state.idea || (state.recorder && state.recorder.state !== "inactive")) return;
-    state.rehearsal = rehearsalCues(state.idea);
-    if (!state.rehearsal.length) { showNotice("This video has no script to rehearse yet."); return; }
+    state.rehearsal = trendRehearsalCues(state.trendFormat, state.idea.script_phrases);
+    if (!state.rehearsal.length) return;
     $("rehearseSheet").hidden = false;
     showRehearsal(0);
     $("rehearseNext").focus({ preventScroll: true });
@@ -1506,8 +1528,9 @@ function rebindIdeas(ideas, next) {
     reader.replaceChildren();
     // 14-Dec: "Rehearse first" heads the words, so it is the first thing he sees
     // before a take; the bottom bar stays one Record button (T-24294). Hidden while
-    // a take runs (recording.css).
-    if ((idea.script_phrases || []).some((line) => String(line || "").trim())) {
+    // a take runs (recording.css). T-29311: only on a trend video, whose steps it
+    // walks; a regular video has no practice mode.
+    if (trendRehearsalCues(state.trendFormat, idea.script_phrases).length) {
       const rehearse = document.createElement("button");
       rehearse.type = "button";
       rehearse.id = "rehearseOpen";
