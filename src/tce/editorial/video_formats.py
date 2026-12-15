@@ -248,10 +248,12 @@ async def apply(db, ws, week, expected_revision: int, total: int, choices: dict[
         raise lineup.LineupError("changed", "These topics changed. Review a fresh list.")
     for candidate in candidates:
         assign(candidate, choices[candidate.id])
+    added: list[uuid.UUID] = []
     for cid, row in available.items():
         if cid not in choices or row["existing"]:
             continue
         candidate = next(c for c in candidates if c.id == cid)
+        added.append(cid)
         item = await lineup.add_topic(db, ws, locked, candidate, added_by="ziv")
         await inbox.decide(db, ws, cid, decision="this_week", decided_by="ziv")
         await voice_agent.record_decision_change(
@@ -263,6 +265,8 @@ async def apply(db, ws, week, expected_revision: int, total: int, choices: dict[
         await lineup.set_videos_per_week(db, ws, total)
     locked.revision += 1
     await db.flush()
+    # The topics this plan chose, so the caller starts their scripts once it commits.
+    return added
 
 
 async def results(db, ws, week):

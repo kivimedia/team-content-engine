@@ -951,6 +951,8 @@ export function register(server, call, { reply, failure, shortId }) {
     'Decide a topic. His four choices (18-Nov-2026): good = this_week (keep it, this week or as soon '
       + 'as we can), bad = away (ditch it), improve (needs more AI work: files it out of the week and '
       + 'checks sources and returns a rewritten pitch to Needs review for the owner), discuss (needs his own thinking). later still works for a client. '
+      + 'Choosing good starts its script by itself at its planned length (script_started), so do not '
+      + 'also call tce_write_script. '
       + `For away, prefer tce_put_away. Returns a change id; tce_undo takes it back. ${FIND_FIRST}`,
     {
       type: 'object',
@@ -998,7 +1000,13 @@ export function register(server, call, { reply, failure, shortId }) {
         track({ kind: 'research', title: t.title, candidate_id: t.candidate_id, research_id: d.research_id });
       }
       const back = d.brought_back ? ' It is back from the withdrawn ideas.' : '';
-      return reply(`${said}${back}${change}`, d);
+      // 15-Dec-2026: choosing it for the week starts its script; tce_jobs says when it is ready.
+      let script = '';
+      if (wanted === 'this_week' && d.script_started) {
+        script = ' Its script is being written now.';
+        track({ kind: 'script', title: t.title, candidate_id: t.candidate_id, replaces_version: null });
+      }
+      return reply(`${said}${back}${script}${change}`, d);
     },
   );
 

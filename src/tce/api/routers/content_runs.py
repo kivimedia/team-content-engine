@@ -1219,6 +1219,17 @@ async def tick_weekly_schedule(
             "failed": [],
             "error": f"{type(exc).__name__}: {exc}"[:300],
         }
+    # Chosen topics on this week's list that never had a script asked for get one
+    # (Ziv, 15-Dec-2026), a few at a time and only while the worker is up.
+    from tce.editorial import auto_script
+
+    try:
+        scripts_started = await auto_script.sweep(
+            sm, ws, worker_online=bool(worker.get("online"))
+        )
+    except Exception:
+        logger.exception("content_runs.auto_script_failed", workspace_id=str(ws))
+        scripts_started = []
     # Retry the handoff if a restart interrupted research or saving a finished pitch.
     from tce.editorial import pitch_work
 
@@ -1237,6 +1248,8 @@ async def tick_weekly_schedule(
         "occurrences": results,
         "redriven": redriven,
         "packets": packets,
+        # Chosen topics whose script the tick started (never asked for before).
+        "scripts_started": scripts_started,
         "worker": worker_summary(worker),
     }
 

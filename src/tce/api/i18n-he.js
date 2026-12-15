@@ -1173,6 +1173,9 @@
       "פותחים את נושאים ומכניסים $1 רעיונות לשבוע, או יותר בשבוע טוב."],
     [/^(\d+) of (\d+) scripts? ready, (\d+) filmed$/, "$1 מתוך $2 תסריטים מוכנים, $3 צולמו"],
     [/^In this week's list at number (\d+)\.$/, "ברשימה של השבוע, במקום $1."],
+    [/^In this week's list at number (\d+)\. Its script is being written now\.$/,
+      "ברשימה של השבוע, במקום $1. התסריט שלו נכתב עכשיו."],
+    [/^In the reserve list\. Its script is being written now\.$/, "ברשימת הרזרבה. התסריט שלו נכתב עכשיו."],
     // The topic page and the script workshop
     [/^Version (\d+) \(current\)$/, "גרסה $1 (נוכחית)"],
     [/^Version (\d+), (\w+)\.$/, function (_, v, s) { return "גרסה " + v + ", " + (PACKET_STATES[s] || s) + "."; }],
