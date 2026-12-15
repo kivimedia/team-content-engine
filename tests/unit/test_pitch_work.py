@@ -231,7 +231,7 @@ async def test_existing_script_follows_revised_pitch(
             return
         assert len(packets) == 2 and packets[0].status == "superseded"
         assert packets[1].script_phrases[0] == SCRIPT["openings"][0]
-        assert [o["opening_style"] for o in packets[1].hook_options] == ["Authority", "Curiosity", "Story"]
+        assert [o["opening_style"] for o in packets[1].hook_options] == ["Story", "Curiosity", "Authority"]
         assert packets[1].status == "ready"
         assert candidate.lesson == REVISED["lesson"]
         result = await inbox.list_topics(db, ws, filter_key="best")

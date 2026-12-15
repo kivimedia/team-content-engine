@@ -101,19 +101,27 @@ SPOKEN_HOOKS: tuple[SpokenHook, ...] = (OUTCOME_PAIN, RESULT_MECHANISM, MISTAKE_
 BY_ID: dict[str, SpokenHook] = {h.id: h for h in SPOKEN_HOOKS}
 
 
-STYLES = ("Authority", "Curiosity", "Story")
+# The scene goes first since 15-Dec-2026. Instagram's own numbers for his 33 videos:
+# openings that were a flat correction ("Your X is not...") lost about 74 of 100 viewers
+# in 3 seconds, the ones that began with something that happened about 64. The first
+# opening is the one a script gets by default, so the order decides what he says.
+STYLES = ("Story", "Curiosity", "Authority")
 
 # The order is a generation contract, never inferred for a saved or imported script.
 STYLE_RULE = """
 For a new trio, write three genuinely different ways into the same lesson in this order.
-1. Authority. Lead with your strongest direct correction or disputed belief.
-2. Curiosity. State a specific unexpected fact, an early warning sign, or the check
-   to make before investing. Name the subject and the finding in the first breath.
-3. Story. Start at a change of practice, a discovery or a documented experiment.
-   Claim personal experience, elapsed time or results only with direct evidence.
+1. Story. Start inside one moment: somebody asked something, something broke, a decision
+   had to be made. Name the subject and the problem in that same sentence, in calm, plain
+   words. Claim personal experience, elapsed time or results only with direct evidence.
    Otherwise use a clearly hypothetical scene (Suppose...) or a conditional restart
    (If I were starting over...). Never invent a client or pass a scenario off as fact.
-Keep all three grounded in the supplied material. No questions, hype, vague promises,
+2. Curiosity. State a specific unexpected fact, an early warning sign, or the check
+   to make before investing. Name the subject and the finding in the first breath.
+3. Authority. A direct correction or disputed belief. Say what is true before what is
+   false, and talk about the work, not the viewer: avoid opening with "Your X is not",
+   "You are doing it wrong" or any line that scolds.
+The calm version wins: a colleague noticing a problem, never an announcer. Keep all three
+grounded in the supplied material. No questions, hype, vague promises,
 secrets or withheld subjects. Each must set up the actual payoff. Do not speak the
 style names. A locked creator line always takes precedence over the first style.
 """
@@ -121,6 +129,13 @@ style names. A locked creator line always takes precedence over the first style.
 _TEASE = re.compile(
     r"^(?:pov\b|stop scrolling\b|here(?: is|['’]s) why\b|the (?:secret|truth)\b|"
     r"you (?:won['’]t|will never) believe\b|this (?:one (?:thing|trick|hack)|changes everything)\b)",
+    re.I,
+)
+# Loud words that are never his, anywhere in an opening (15-Dec-2026).
+_LOUD = re.compile(
+    r"\b(?:game[ -]chang(?:er|ing)|cheat codes?|blow(?:s|n)? (?:your|my) mind|mind[ -]blowing|"
+    r"sky[ -]?rocket\w*|insane(?:ly)?|secret (?:sauce|weapon)|(?:hidden|ultimate) (?:gem|hack|trick)|"
+    r"crush(?:ing)? it|10x|explode your|dominate)\b",
     re.I,
 )
 
@@ -138,6 +153,8 @@ def assign_styles(options: list[dict]) -> None:
             continue
         if "?" in line or _TEASE.match(line):
             raise ValueError(f"State the subject directly in the {style} opening.")
+        if _LOUD.search(line):
+            raise ValueError(f"Say it calmly in the {style} opening, without hype words.")
         option["opening_style"] = style
 
 

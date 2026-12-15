@@ -95,7 +95,7 @@ async def test_revision_is_ready_with_three_switchable_openings_history_and_undo
     assert new.citations_private == old.citations_private and new.selected_hook_id == "h2"
     assert new.interviewer_prompt == payload["interviewer_prompt"]
     from tce.hooks import spoken_results
-    assert [o["opening_style"] for o in new.hook_options] == ["Authority", "Curiosity", "Story"]
+    assert [o["opening_style"] for o in new.hook_options] == ["Story", "Curiosity", "Authority"]
     assert await spoken_results.source(db, ws, new.id, c.id) == (new, kind)
     assert await spoken_results.source(db, ws, old.id, c.id) is None
     assert await spoken_results.source(db, uuid.uuid4(), new.id, c.id) is None

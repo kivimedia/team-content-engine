@@ -164,6 +164,17 @@ def source_category(candidate: TopicCandidate) -> str | None:
     return next(iter(origins)) if len(origins) == 1 else None
 
 
+def topic_shape_label(candidate: TopicCandidate) -> str | None:
+    """"A client asked this" or "When it went wrong", from what the selector found (15-Dec)."""
+    gates = candidate.gates if isinstance(candidate.gates, dict) else {}
+    if gates.get("_topic_shape") == "went_wrong":
+        return "When it went wrong"
+    if gates.get("_topic_shape") != "client_question":
+        return None
+    calls = gates.get("_asked_on_calls")
+    return f"Clients asked this on {calls} calls" if isinstance(calls, int) and calls > 1 else "A client asked this"
+
+
 def source_category_label(candidate: TopicCandidate) -> str | None:
     return SOURCE_CATEGORY_LABELS.get(source_category(candidate))
 
@@ -205,6 +216,7 @@ def owner_source_fields(candidate: TopicCandidate | None) -> dict[str, Any]:
     return {
         "source_category": source_category(candidate),
         "source_category_label": source_category_label(candidate),
+        "topic_shape_label": topic_shape_label(candidate),
         "about_software": is_code_topic(candidate),
         "news_kind": news_kind(candidate),
         "solution_label": solution["name"] if solution else None,

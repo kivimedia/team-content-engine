@@ -39,6 +39,7 @@ from tce.editorial.spoken_hooks import CRITIC_RULE as SPOKEN_HOOKS_CRITIC_RULE
 from tce.editorial.spoken_hooks import STYLE_RULE, assign_styles
 from tce.editorial.spoken_hooks import prompt_rule as spoken_hooks_rule
 from tce.editorial.voice import HOOK_RULE, first_banned
+from tce.hooks import opening_readback
 from tce.llm import LLMRequest, LLMUnavailable
 from tce.hooks import catalog as _hook_catalog
 from tce.hooks import hook_number, number_sources
@@ -803,6 +804,8 @@ def build_packet_prompt(
     # so the register is set before the task is read.
     if voice_block:
         parts.append(voice_block)
+    if measured := opening_readback.prompt_block(cand.workspace_id):
+        parts.append(measured)
     return "\n\n".join(
         [
             *parts,
@@ -1303,9 +1306,10 @@ why...", "The truth about...", "What nobody tells you...", "Have you ever...",
 any question, any withheld subject, any promise of a secret. Those score 3 or less
 no matter how well written they are.
 
-What passes is what he actually does: a flat statement that takes a position,
-disagreeing with what the viewer believes or naming the mistake they are making.
-The tension comes from disagreement, not from a gap.
+What passes is what he actually does: a calm, plain statement that names the problem
+in the first sentence. A moment that really happened, a fact worth knowing, or a
+position the viewer may disagree with. The tension comes from the situation, not from
+a gap. A line that scolds the viewer or shouts scores 5 or less.
 
 Score 1-10. Seven or more passes and you return no replacements. Below seven you
 return exactly three replacement openings, each:
@@ -1414,8 +1418,8 @@ You write alternative openings for a video Ziv is about to record.
 The script, the lesson and the evidence are fixed. Only the first spoken line
 changes, and the rest of the script must still follow from it.
 
-- An opening is a flat, plain statement that disagrees with what the viewer
-  currently believes, or names the mistake they are making right now. Not a
+- An opening is a calm, plain statement that names the problem at once: a moment
+  that really happened, a fact worth knowing, or a belief it disagrees with. Not a
   question, not a tease, not "here is why", and it never withholds the subject to
   create curiosity. Name the belief it contradicts and the phrase id that pays it off.
 - Cite only the evidence moment ids given to you, copied verbatim.

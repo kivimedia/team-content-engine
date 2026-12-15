@@ -215,6 +215,8 @@ main { width: min(100%, 860px); margin: 0 auto; }
 /* 14-Oct: where the idea came from - a Fathom call, code, AI news. */
 .tag.is-src { border-color: var(--ink); color: var(--ink); background: var(--white); }
 .tag.is-news-kind { border-color: var(--lake); color: var(--lake); background: var(--white); }
+.tag.is-shape { border-color: var(--lake); color: var(--lake); background: var(--white); font-weight: 700; }
+.ig-result { margin: 8px 0; color: var(--ink); }
 /* 3-Oct: a filmed voice call with an agent ("Agent talk with Atlas"). */
 .tag.is-talk { border-color: var(--lake); color: var(--lake); background: var(--white); }
 

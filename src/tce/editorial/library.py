@@ -962,6 +962,9 @@ async def list_library(
 
     # 26-Sep: the posts for each edited video, and whether they went out.
     pubs = await db.execute(select(VideoPublication).where(VideoPublication.workspace_id == ws))
+    from tce.hooks import opening_readback
+
+    instagram_results = opening_readback.for_library(ws)
     pubs_by_upload: dict[uuid.UUID, dict[str, VideoPublication]] = {}
     for pub in pubs.scalars().all():
         pubs_by_upload.setdefault(pub.upload_id, {})[pub.platform] = pub
@@ -1105,6 +1108,7 @@ async def list_library(
                 "render_ref": upload.render_ref if upload.edited_path else None,
                 "speed": _speed(upload),
                 "publishing": _publishing_json(pubs_by_upload.get(upload.id, {})),
+                "instagram_result": instagram_results.get(str(upload.id)),
                 # 9-Nov: where a tap on Write the posts stands, so the card says it
                 # after he leaves and comes back (writing, waiting, or why it failed).
                 "posts_writing": _publishing_module().write_state(upload.id),

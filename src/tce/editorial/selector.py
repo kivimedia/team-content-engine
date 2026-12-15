@@ -57,6 +57,7 @@ from tce.editorial.common import (
 )
 from tce.editorial.dedupe import find_duplicate
 from tce.editorial.feedback import summarize_feedback
+from tce.evidence.moments import QUESTION_PREFIX, WENT_WRONG_PREFIX
 from tce.llm import LLMRequest, LLMUnavailable
 from tce.models.editorial import (
     REJECTION_GATES,
@@ -201,7 +202,17 @@ OWNER_SYSTEM_PROMPT = _SYSTEM_TEMPLATE.format(
         "demonstration.\n"
         "- For a sourced AI release, identify what changed and a test the viewer could run. "
         "For copy, use an evidenced wording decision, its reader and the promise it makes. "
-        "Keep useful coaching ideas. Apply the same citation and claim gates to every idea."
+        "Keep useful coaching ideas. Apply the same citation and claim gates to every idea.\n"
+        "- CLIENT QUESTIONS (15-Dec): a moment whose lesson_summary starts with \"Client "
+        "question:\" is something an owner really asked him. These make his clearest videos: "
+        "one question, answered. Prefer it over a general lesson of equal strength. Cite the "
+        "question moment AND at least one moment of his own that answers it. When several "
+        "moments ask the same thing, cite them all: that is how often it comes up. Title the "
+        "idea with the problem in plain general words, never the asker's words.\n"
+        "- WENT WRONG (15-Dec): a moment whose lesson_summary starts with \"Went wrong:\" is a "
+        "bad moment of his own and what he did. Owners rarely hear those, so it can carry a "
+        "video by itself. Keep it his story: what happened, what he did, what he does now. "
+        "Never blame or describe a client."
     ),
 )
 OWNER_AUDIENCE = "builders_operators"
@@ -1222,6 +1233,28 @@ def _primary_source_kind(
     return None, None
 
 
+SHAPE_BONUS = 0.05
+
+
+def _is_question(pm: PoolMoment) -> bool:
+    return (pm.moment.lesson_summary or "").startswith(QUESTION_PREFIX)
+
+
+def topic_shape(cited: list[PoolMoment]) -> tuple[str | None, int]:
+    """(client_question | went_wrong | None, how many calls asked it), from the evidence.
+
+    Read from the moments' own labels and the calls they came from, never from what the
+    selecting model says about its idea. Owner workspaces only."""
+    if not cited or not news_rules.owner_policy(cited[0].source.workspace_id):
+        return None, 0
+    asked = {str(pm.source.id) for pm in cited if _is_question(pm)}
+    if asked:
+        return "client_question", len(asked)
+    if any((pm.moment.lesson_summary or "").startswith(WENT_WRONG_PREFIX) for pm in cited):
+        return "went_wrong", 0
+    return None, 0
+
+
 def enforce_candidates(
     raw_candidates: list[Any],
     pool: list[PoolMoment],
@@ -1310,6 +1343,19 @@ def enforce_candidates(
             continue
 
         cited = [by_id[i] for i in ids]
+
+        shape, asked_on = topic_shape(cited)
+        if shape == "client_question" and all(_is_question(pm) for pm in cited):
+            rejected.append(
+                _reject(
+                    raw,
+                    ids,
+                    "concrete_supported_substance",
+                    "question_without_answer",
+                    "this cites what a client asked and nothing Ziv answered",
+                )
+            )
+            continue
 
         lane_key = None
         if profile is not None:
@@ -1446,6 +1492,12 @@ def enforce_candidates(
                 "rank_score": round(rank_score, 4),
                 "citations_private": [_citation(pm) for pm in cited],
             }
+        if shape:
+            out["gates"]["_topic_shape"] = shape
+            if asked_on:
+                out["gates"]["_asked_on_calls"] = asked_on
+            # A small push, like freshness: enough to win a tie, never to pass a weak idea.
+            out["rank_score"] = round(out["rank_score"] + SHAPE_BONUS * (1 + min(asked_on, 3) / 3), 4)
         if cited and news_rules.owner_policy(cited[0].source.workspace_id) and isinstance(raw.get("copywriting_lesson"), bool):
             out["gates"]["_copywriting_lesson"] = raw["copywriting_lesson"]
         if cited and news_rules.owner_policy(cited[0].source.workspace_id) and primary_kind:

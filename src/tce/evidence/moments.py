@@ -72,6 +72,57 @@ Rules:
   personal, legal that apply to the excerpt.
 Return JSON matching the schema, nothing else."""
 
+# Two kinds of call moment the owner's videos need and the rules above throw away
+# (Ziv, 15-Dec-2026). The first words of lesson_summary say which one it is, so the
+# topic selector never has to take a later model's word for it.
+QUESTION_PREFIX = "Client question:"
+WENT_WRONG_PREFIX = "Went wrong:"
+_OWNER_NAME = re.compile(r"\bziv\b|\bזיו\b", re.IGNORECASE)
+
+OWNER_MEETING_RULES = """
+
+Two additions for this meeting, besides Ziv's own teaching above:
+1. CLIENT QUESTIONS. When another person asks Ziv a real question about running or
+   selling their business, and he answers it in this transcript, extract the question
+   as its own moment. speaker is the person who asked and the span covers the question.
+   claim_type is "paraphrased". sensitivity_flags includes "customer_words".
+   lesson_summary starts exactly with "Client question: " followed by the question any
+   small service-business owner could ask, in plain general words: no names, no
+   business, no numbers, nothing that points at who asked. Extract Ziv's answer as a
+   separate moment under the normal rules. Skip questions about this meeting, logins,
+   invoices, scheduling, the weather or a task for his team.
+2. WENT WRONG. When Ziv tells about something that went wrong in his OWN work or
+   business and what he did about it, lesson_summary starts exactly with "Went wrong: "
+   followed by what happened and what he did, in general words. Only his own mistake or
+   bad moment. Never a client's failure, never a complaint about a person, never
+   something still open between him and a client.
+Both are rare. Returning none of either is correct."""
+
+
+def system_for(source: EvidenceSource) -> str:
+    """The owner's calls also give questions and went-wrong stories; nothing else changes."""
+    if source.source_kind == FATHOM_KIND and owner_policy(source.workspace_id):
+        return SYSTEM_PROMPT + OWNER_MEETING_RULES
+    return SYSTEM_PROMPT
+
+
+def topic_shape_error(fields: dict[str, Any]) -> str | None:
+    """A question must come from somebody else, and a went-wrong story from him."""
+    lesson = fields.get("lesson_summary") or ""
+    his = bool(_OWNER_NAME.search(fields.get("speaker") or ""))
+    if lesson.startswith(QUESTION_PREFIX):
+        if his:
+            return "a client question must be asked by someone other than Ziv"
+        if not lesson[len(QUESTION_PREFIX):].strip():
+            return "empty client question"
+        if "customer_words" not in fields["sensitivity_flags"]:
+            fields["sensitivity_flags"].append("customer_words")
+    elif lesson.startswith(WENT_WRONG_PREFIX):
+        if not his:
+            return "a went-wrong story must be Ziv's own"
+    return None
+
+
 _MOMENT_COMMON = {
     "excerpt_private": {"type": "string"},
     "context_private": {"type": ["string", "null"]},
@@ -617,7 +668,7 @@ async def extract_moments(
                 req = llm.LLMRequest(
                     job_type=JOB_TYPE,
                     agent_name=AGENT_NAME,
-                    system=SYSTEM_PROMPT,
+                    system=system_for(source),
                     messages=[{"role": "user", "content": message}],
                     output_schema=schema,
                     max_tokens=8000,
@@ -701,6 +752,8 @@ async def _store_moments(
         for i, raw in enumerate(raw_moments):
             if source.source_kind == FATHOM_KIND:
                 fields, reason = validate_meeting_moment(raw, turns)
+                if fields is not None and (bad := topic_shape_error(fields)):
+                    fields, reason = None, bad
             else:
                 fields, reason = validate_commit_moment(raw, payload)
             if fields is None:

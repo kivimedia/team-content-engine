@@ -16,9 +16,9 @@ def options():
 def test_three_openings_follow_their_words_across_selection():
     items = options()
     spoken_hooks.assign_styles(items)
-    assert [h["opening_style"] for h in items] == ["Authority", "Curiosity", "Story"]
+    assert [h["opening_style"] for h in items] == ["Story", "Curiosity", "Authority"]
     clean = [{"text": i["text"], "id": i["id"]} for i in reversed(items)]
-    assert hook_scripts.keep_scripts(items, clean)[0]["opening_style"] == "Story"
+    assert hook_scripts.keep_scripts(items, clean)[0]["opening_style"] == "Authority"
     clean[0]["text"] = "My replacement."
     assert "opening_style" not in hook_scripts.keep_scripts(items, clean)[0]
     assert "opening_style" not in hook_scripts.keep_scripts(options(), clean)[1]
@@ -54,8 +54,8 @@ def test_take_and_cut_can_start_with_different_lines_and_ambiguity_gets_no_credi
     take = "CHECK the last reply first. Let me start over."
     cut = "Suppose a planner sends the quote twice. Then she calls."
     assert receipt(packet, take, cut, "medium") == {
-        "selected": "Curiosity", "picked": True, "recorded": "Authority",
-        "delivered": "Story", "length": "medium",
+        "selected": "Curiosity", "picked": True, "recorded": "Story",
+        "delivered": "Authority", "length": "medium",
     }
     items.append({"text": "Suppose a planner"})
     assert receipt(packet, "", cut, None)["delivered"] is None

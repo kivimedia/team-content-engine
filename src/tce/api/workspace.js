@@ -96,6 +96,7 @@
     else if (tags.length === 1 && tags[0] === "Clip") fallback = "From a clip";
     else if (tags.length === 1 && tags[0] === "Story") fallback = "From a story";
     var html = '<span class="tag is-src">' + esc(item.source_category_label || fallback) + "</span>";
+    if (item.topic_shape_label) html += '<span class="tag is-shape">' + esc(item.topic_shape_label) + "</span>";
     if (item.news_kind === "ai") html += '<span class="tag is-news-kind">AI news</span>';
     else if (item.news_kind === "software") html += '<span class="tag is-news-kind">Software news</span>';
     else if (item.news_kind === "other") html += '<span class="tag is-news-kind">Tool news</span>';
@@ -4314,6 +4315,13 @@
       if (p.status === "posted" && p.url) {
         html += '<p><a class="btn quiet" href="' + esc(p.url) + '" target="_blank" rel="noopener">See it on '
              + esc(p.label.split(" ")[0]) + " &#8599;</a></p>";
+      }
+      // 15-Dec: Instagram's own numbers, read once a week with the view report.
+      if (p.platform === "instagram" && p.status === "posted" && item.instagram_result) {
+        var ig = item.instagram_result;
+        html += '<p class="ig-result"><strong>' + esc(ig.skip_rate) + " of 100 people left in the first 3 seconds.</strong>"
+             + (ig.avg_watch_s ? " They watched " + esc(ig.avg_watch_s) + " seconds on average." : "")
+             + " " + esc(ig.reach) + " people saw it (read " + esc(ig.observed_on) + ").</p>";
       }
       if (p.status === "scheduled" && p.scheduled_for) {
         html += '<p class="source">Goes out ' + esc(pubWhenText(p.scheduled_for)) + "</p>";

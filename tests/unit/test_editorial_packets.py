@@ -423,7 +423,7 @@ async def test_choose_hook_remembers_the_opening_he_picked_himself(editorial_ses
     built = await packets.build_packet(editorial_sessionmaker, ws, candidate.id)
     original_id = uuid.UUID(built.packet["id"])
     assert not any(o.get("chosen_by") for o in built.packet["hook_options"])
-    assert [o["opening_style"] for o in built.packet["hook_options"]] == ["Authority", "Curiosity", "Story"]
+    assert [o["opening_style"] for o in built.packet["hook_options"]] == ["Story", "Curiosity", "Authority"]
     clone = await choose(editorial_sessionmaker, ws, original_id, "hook-2")
     assert clone.hook_options[1]["opening_style"] == "Curiosity"
     marked = {o["id"]: o.get("chosen_by") for o in clone.hook_options}

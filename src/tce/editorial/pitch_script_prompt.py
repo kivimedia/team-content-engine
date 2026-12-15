@@ -8,7 +8,7 @@ from typing import Any
 from tce.editorial import packets, pitch_prompt, solution_names
 from tce.editorial.recording_length import recording_length
 from tce.editorial.safety import scan_public_text
-from tce.hooks import edit_open, hook_number
+from tce.hooks import edit_open, hook_number, opening_readback
 from tce.editorial.spoken_hooks import STYLE_RULE
 from tce.llm import LLMRequest
 from tce.models.editorial import RecordingPacket, TopicCandidate
@@ -42,8 +42,8 @@ giveaway, comment keyword, sales pitch, long dash or double hyphen anywhere.
 Return only JSON. Supply sections in spoken order. Each bullet is a short walking cue.
 Each lines array contains only words to say, one natural breath per line, roughly
 3 to 12 words each. Use at least six spoken lines in total. No labels or markdown.
-Write exactly three distinct fresh openings, strongest first. Each is one short,
-plain statement about the mistake or disputed belief. No questions or suspense.
+Write exactly three distinct fresh openings in the style order below. Each is one
+short, calm, plain statement that names the problem. No questions or suspense.
 sections[0].lines[0] must equal openings[0] exactly, punctuation included.
 Each other opening must replace that one line without changing any following word.
 Keep all three about the same length. Count the full spoken words with each opening
@@ -134,6 +134,8 @@ def build_request(
     # strategy-session close, private source excerpts and export metadata.
     audience = load_strategy().partition("## WHO THIS CONTENT IS FOR")[2].partition("##")[0]
     guidance = [audience.strip(), load_voice_patterns(), _RULES, timing]
+    if measured := opening_readback.prompt_block(candidate.workspace_id):
+        guidance.append(measured)
     selected = next((
         row for row in packet.hook_options or []
         if isinstance(row, dict) and row.get("id") == packet.selected_hook_id
