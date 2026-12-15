@@ -970,11 +970,15 @@ async def list_library(
     # the topic, so choose one current take for that topic, never all of its recordings.
     # 11-Dec: a scheduled post has gone out as far as he is concerned - it moves to
     # Published, where its card says the date it goes (or went) out.
-    posted_ids = {uid for uid, platforms in pubs_by_upload.items()
-                  if any(p.status in ("posted", "scheduled") for p in platforms.values())}
+    delivered_ids = {uid for uid, platforms in pubs_by_upload.items()
+                     if any(p.status == "posted" for p in platforms.values())}
+    posted_ids = delivered_ids | {uid for uid, platforms in pubs_by_upload.items()
+                                  if any(p.status == "scheduled" for p in platforms.values())}
     scheduled_ids = {uid for uid, platforms in pubs_by_upload.items()
                      if any(p.status in ("scheduled", "posting") for p in platforms.values())}
-    published_topics = {u.candidate_id for u in uploads if u.id in posted_ids}
+    # 15-Dec: only a delivered post closes its topic. While one take is only scheduled, the
+    # topic's other takes stay on their own steps: the post can still be refused.
+    published_topics = {u.candidate_id for u in uploads if u.id in delivered_ids}
     manual_topics = out_candidates - published_topics
     # The date a hand-recorded publication went out, per topic (earliest receipt).
     receipt_dates: dict[uuid.UUID, datetime] = {}
