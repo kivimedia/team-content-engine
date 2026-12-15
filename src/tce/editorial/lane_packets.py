@@ -22,6 +22,8 @@ import json
 import re
 from typing import Any
 
+from tce.editorial.common import citation_moment_ids
+
 PROMPT_VERSION = "lane_packet.v1"
 SLOT = "[הסיפור שלך כאן]"
 MAX_WORDS_PER_LINE = 16
@@ -332,6 +334,16 @@ def build_prompt(cand: Any, lane: str, post_rules: str = "") -> str:
     for item, fallback in zip(evidence, allowed, strict=False):
         if not item["moment_id"]:
             item["moment_id"] = fallback
+    if not allowed:
+        # T-29312: no stored moment ids, so show each citation's own source reference
+        # rather than an empty id the writer would copy and the validator refuse.
+        refs = [
+            ref
+            for c, ref in zip(cand.citations_private or [], citation_moment_ids(cand), strict=False)
+            if isinstance(c, dict)
+        ]
+        for item, ref in zip(evidence, refs, strict=False):
+            item["moment_id"] = item["moment_id"] or ref
     parts = []
     if post_rules:
         parts.append("HIS POST RULES (they always win):\n" + post_rules)

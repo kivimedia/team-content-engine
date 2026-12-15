@@ -234,6 +234,49 @@ def job_can_requeue(job: Any) -> bool:
     return int((job.request_json or {}).get("requeue_count") or 0) < MAX_REQUEUES_OF_FAILED
 
 
+def _citation_ref(citation: Any) -> str:
+    # T-29312: a calibration or owner topic can carry a citation with a source and a
+    # span but no moment id. This names it the same way every time it is asked.
+    if not isinstance(citation, dict):
+        return ""
+    ref = str(citation.get("source_ref") or citation.get("source_id") or "").strip()
+    if not ref:
+        return ""
+    kind = str(citation.get("source_kind") or "source").strip()
+    span = str(citation.get("span") or "").strip()
+    return f"{kind}:{ref}" + (f"@{span}" if span else "")
+
+
+def citation_moment_ids(cand: Any) -> list[str]:
+    """One evidence id per entry of citations_private, in order, for the writer's prompt.
+
+    A topic with stored moment ids keeps today's fallback (the stored id in the same
+    position). A topic with none used to show the writer an empty id, which it copied,
+    and the validator then refused every hook (T-29312, 15-Dec-2026); it now gets the
+    citation's own source reference instead.
+    """
+    stored = [str(v) for v in (getattr(cand, "moment_ids", None) or []) if str(v)]
+    out: list[str] = []
+    for index, citation in enumerate(getattr(cand, "citations_private", None) or []):
+        own = str(citation.get("moment_id") or "") if isinstance(citation, dict) else ""
+        if own:
+            out.append(own)
+        elif stored:
+            out.append(stored[index] if index < len(stored) else "")
+        else:
+            out.append(_citation_ref(citation))
+    return out
+
+
+def evidence_moment_ids(cand: Any) -> list[str]:
+    """The ids a script's hooks may cite: the stored moment ids, or, for a topic that
+    has none, the ids its citations are shown to the writer under."""
+    stored = [str(v) for v in (getattr(cand, "moment_ids", None) or []) if str(v)]
+    if stored:
+        return stored
+    return list(dict.fromkeys(value for value in citation_moment_ids(cand) if value))
+
+
 def coerce_uuid(value: uuid.UUID | str) -> uuid.UUID:
     return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
 

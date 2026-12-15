@@ -23,7 +23,9 @@ from tce import llm as _llm
 from tce.editorial import hook_scripts, lineup, script_check, solution_names, voice_retrieval
 from tce.editorial.common import (
     SessionSource,
+    citation_moment_ids,
     coerce_uuid,
+    evidence_moment_ids,
     job_can_requeue,
     job_prompt_text,
     open_session,
@@ -757,10 +759,8 @@ def build_packet_prompt(
         }
         for c in (cand.citations_private or [])
     ]
-    allowed_ids = [str(value) for value in (cand.moment_ids or [])]
-    for item, fallback in zip(evidence, allowed_ids, strict=False):
-        if not item["moment_id"]:
-            item["moment_id"] = fallback
+    for item, shown in zip(evidence, citation_moment_ids(cand), strict=False):
+        item["moment_id"] = shown
     parts = ["STRATEGY:\n" + (strategy_text or "(none)")]
     if format_task := _format_prompt(length or _script_length(cand)):
         parts.append(format_task)
@@ -1024,7 +1024,7 @@ async def build_packet(
         cited_moments = {
             moment_id for option in clean["hook_options"] for moment_id in option["moment_ids"]
         }
-        if not cited_moments.issubset({str(value) for value in (cand.moment_ids or [])}):
+        if not cited_moments.issubset(set(evidence_moment_ids(cand))):
             return PacketOutcome(
                 status="failed",
                 job_id=llm.job_id,
@@ -1247,7 +1247,7 @@ async def save_reviewed_news_packet(
         data, news_terms=await news_terms_for(session, ws, candidate_id), forbid_asks=True,
     )
     cited = {m for h in clean["hook_options"] for m in h["moment_ids"]}
-    if not cited.issubset({str(m) for m in cand.moment_ids or []}):
+    if not cited.issubset(set(evidence_moment_ids(cand))):
         raise ValueError("A hook cites evidence outside the selected idea.")
     safety = await scan_packet_safety(session, ws, safety_fields(clean), candidate_id=candidate_id)
     safety["editor_review"] = {
@@ -1378,7 +1378,7 @@ def build_voice_pass_prompt(
     parts.append("THE OPENINGS TO JUDGE:\n" + json.dumps(openings, indent=1))
     parts.append(
         "EVIDENCE MOMENT IDS you may cite, copied verbatim:\n"
-        + json.dumps([str(m) for m in (cand.moment_ids or [])], indent=1)
+        + json.dumps(evidence_moment_ids(cand), indent=1)
     )
     return "\n\n".join(parts)
 
@@ -1468,6 +1468,8 @@ def build_more_hooks_prompt(
         }
         for c in (cand.citations_private or [])
     ]
+    for item, shown in zip(evidence, citation_moment_ids(cand), strict=False):
+        item["moment_id"] = shown
     sections = []
     if format_task := _format_prompt(_script_length(cand)):
         sections.append("Keep each new opening within this script budget. " + format_task)
@@ -1743,7 +1745,7 @@ async def _apply_more_hooks(
     fresh = (data or {}).get("hook_options")
     if not isinstance(fresh, list) or not fresh:
         return PacketOutcome(status="failed", job_id=job_id, detail="no usable opening came back")
-    allowed = {str(value) for value in (cand.moment_ids or [])}
+    allowed = set(evidence_moment_ids(cand))
     fresh = [
         option
         for option in fresh
@@ -2047,7 +2049,7 @@ async def _apply_voice_pass(
             detail=f"scored {score} out of 10 but sent no replacement openings",
             errors=violations,
         )
-    allowed = {str(value) for value in (cand.moment_ids or [])}
+    allowed = set(evidence_moment_ids(cand))
     fresh = [
         option
         for option in fresh
