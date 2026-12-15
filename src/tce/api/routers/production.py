@@ -1485,6 +1485,8 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
             row = await _load(s, upload_id, ws)
             src, plan, duration = Path(row.storage_path), dict(row.edit_plan or {}), row.duration_s
             candidate_id, packet_id = row.candidate_id, row.packet_id
+            from tce.hooks import spoken_results
+            spoken_packet = await spoken_results.source(s, ws, packet_id, candidate_id)
             packet_lines = None
             if packet_id and mode == "cut" and src.suffix.lower() not in media.AUDIO_EXTS:
                 packet_lines = await s.scalar(select(RecordingPacket.script_phrases).where(
@@ -1521,7 +1523,7 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
         # Keep the bytes of a Studio revision immutable even if a superseded attempt finishes late.
         from tce.hooks import format_edit
         fmt = format_edit.format_on(ws, candidate_id, packet_id, packet_lines) if mode == "cut" and not audio_only else None
-        studio_revision = bool(requested_opening.get("hook_id") or fmt or plan.get("studio_revisions"))
+        studio_revision = bool(spoken_packet or requested_opening.get("hook_id") or fmt or plan.get("studio_revisions"))
         file_tag = "-" + hashlib.sha256(attempt.encode()).hexdigest()[:14] if studio_revision else ""
         out = src.with_name(f"{src.stem}{file_tag}-edited.mp4")
         # TJ's look (28-Sep): the word being said on an orange box, when every caption
@@ -1739,7 +1741,14 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
             row.edit_plan = {**dict(row.edit_plan or {}), "rendered_speed": speed}
             actual_opening = montage_opening or (styled.cache.get("studio_receipt") if styled is not None else None) or {}
             revisions = dict((row.edit_plan or {}).get("studio_revisions") or {})
+            spoken_info = {}
+            if spoken_packet:
+                source_packet, source_length = spoken_packet
+                raw_line = " ".join(str(w.get("text") or "") for w in words if not w.get("sound"))
+                kept_line = publishing.spoken_text(words, row.rendered_keep, spoken if mode == "cut" else None) if not montage_opening else ""
+                spoken_info = spoken_results.receipt(source_packet, raw_line, kept_line, source_length)
             revisions[delivered_ref] = {
+                **({"spoken": spoken_info} if spoken_info else {}),
                 **requested_opening, "render_ref": delivered_ref, "requested_hook_id":requested_opening.get("hook_id"),
                 "rendered_at": _utcnow().isoformat(),
                 # Comparisons require the same source take, kept frames, captions, speed, style and format.

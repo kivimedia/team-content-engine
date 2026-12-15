@@ -53,7 +53,8 @@ _PROVENANCE = {"TCE publication receipt", "creator-confirmed version"}
 def _usable(pair: dict) -> bool:
     a, b = pair["first"], pair["second"]
     return (
-        pair["metric"] in _PRIORITY
+        all(r.get("hook_id") != "spoken-only" for r in (a, b))
+        and pair["metric"] in _PRIORITY
         and a.get("upload_id")
         and a.get("upload_id") == b.get("upload_id")
         and a.get("body_signature")
