@@ -452,6 +452,13 @@ def parse_loudnorm(stderr: str) -> dict[str, float] | None:
     return out
 
 
+def beside(path: str | Path) -> Path:
+    """The full path of a file to write, never followed when it is a link: an old edit is
+    a link to its copy on R2 (scripts/keep_on_r2.py), and a new render takes its place."""
+    p = Path(path)
+    return p.parent.resolve() / p.name
+
+
 def preview_path(edited: str | Path) -> Path:
     """The light copy the Library player streams, beside the edit."""
     p = Path(edited)
@@ -509,7 +516,7 @@ async def render_edit(
     if not keep:
         raise RuntimeError("Nothing to render: the edit plan keeps no ranges")
     src = Path(src).resolve()
-    out = Path(out_path).resolve()
+    out = beside(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     audio_only = src.suffix.lower() in AUDIO_EXTS
     captioned = ass_text is not None or srt_text is not None or bool(caption_band)
