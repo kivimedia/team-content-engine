@@ -70,7 +70,6 @@ main { width: min(100%, 980px); margin: 0 auto; }
 #hookPickSheet .visual-hook-swap-item .visual-hook-ready { min-height: 48px; padding: 0 16px; }
 #hookPickClip { height: min(32dvh, 280px); }
 #hookPickClip[hidden] { display: none; }
-#finishNext .record-facts { justify-content: center; }
 .idea-meta { margin-top: 12px; color: var(--lake); font-weight: 800; font-size: .9rem; }
 .empty { margin-top: 32px; border: 2px dashed var(--line); padding: 28px; text-align: center; }
 .ideas-section { margin-top: 38px; }
@@ -324,6 +323,11 @@ dialog h2 { font-family: Georgia, serif; margin-top: 0; }
 .finish-details[open] summary { margin-bottom: 6px; }
 .finish-next, .finish-retry, .finish-open { min-height: 48px; display: inline-flex; align-items: center; padding: 0 16px; border: 2px solid var(--ink); border-radius: 10px; font-weight: 800; font-size: 1rem; text-decoration: none; }
 .finish-next { background: var(--moss); color: white; text-align: start; padding-block: 8px; overflow-wrap: anywhere; }
+/* T-29305: the second and third choice sit under the first, quieter. */
+.finish-next-more { background: #fff; color: var(--ink); }
+/* The title reads on one line, its facts under it, not squeezed beside them. */
+.finish-status .finish-next { flex-wrap: wrap; width: 100%; }
+.finish-status .finish-next .record-facts { flex-basis: 100%; justify-content: flex-start; }
 .finish-retry { background: var(--moss); color: #fff; }
 .finish-open { background: #fff; color: var(--ink); }
 .dialog-actions { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; }

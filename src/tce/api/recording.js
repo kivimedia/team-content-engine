@@ -340,6 +340,7 @@ function rebindIdeas(ideas, next) {
     const next = batchNextItem();
     $("batchPanel").hidden = false;
     $("finishNext").hidden = true;
+    document.querySelectorAll(".finish-next-more").forEach(extra => extra.remove());
     $("finishStatusClose").hidden = !!pending;
     $("batchProgress").textContent = `${saved} of ${batch.items.length} videos saved`;
     $("batchEnd").textContent = saved === batch.items.length ? "Done" : "Finish here";
@@ -1431,19 +1432,39 @@ function rebindIdeas(ideas, next) {
     showNextScript();
   }
 
+  const FINISH_NEXT_MAX = 3;
+
   function showNextScript() {
     if (batch) { renderBatch(); return; }
     const button = $("finishNext");
     // 1-Dec (QC call): a video waiting to be finished is offered before a new script.
     const open = idea => idea.candidate_id !== state.finishedCandidate && idea.active_session_status !== "finalizing"
       && !idea.on_the_way;
-    const next = !window.TCE_SCOPED && state.finishedCandidate
-      && (state.continueItems.find(open) || state.ideas.find(open));
+    // 15-Dec (T-29305), Ziv: the box should give "a few options of what to record
+    // next", not one. Up to three, in the list's own order: videos to finish first,
+    // then this week's ready scripts.
+    const choices = !window.TCE_SCOPED && state.finishedCandidate
+      ? [...state.continueItems.filter(open), ...state.ideas.filter(open)].slice(0, FINISH_NEXT_MAX)
+      : [];
+    button.parentElement.querySelectorAll(".finish-next-more").forEach(extra => extra.remove());
+    const next = choices[0];
     button.hidden = !next;
     if (!next) return;
-    button.textContent = `Record next: ${next.title}`;
-    addRecordingFacts(button, next);
-    button.onclick = () => chooseIdea(next);
+    const paint = (host, idea) => {
+      host.textContent = `Record next: ${idea.title}`;
+      addRecordingFacts(host, idea);
+      host.onclick = () => chooseIdea(idea);
+    };
+    paint(button, next);
+    let after = button;
+    for (const idea of choices.slice(1)) {
+      const extra = document.createElement("button");
+      extra.type = "button";
+      extra.className = "finish-next finish-next-more";
+      paint(extra, idea);
+      after.after(extra);
+      after = extra;
+    }
   }
 
   async function loadQueue() {
