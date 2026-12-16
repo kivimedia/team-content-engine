@@ -20,8 +20,7 @@ from sqlalchemy import select
 from tce.api.private_access import require_private_access, require_private_workspace
 from tce.api.routers.editorial import get_editorial_sessionmaker
 from tce.editorial.common import open_session
-from tce.editorial.lineup import news_kind, source_category_label
-from tce.hooks import growth_experiment, hook_readbacks, library, opening_readback
+from tce.hooks import growth_experiment, growth_planner, hook_readbacks, library, opening_readback
 from tce.hooks.growth_creative import creative_kit
 from tce.models.editorial import RecordingPacket, RecordingUpload, TopicCandidate, VideoPublication
 
@@ -322,51 +321,9 @@ def _ident(value):
 
 async def _topics(sm, ws, pinned):
     async with open_session(sm) as db:
-        t = TopicCandidate
-        p, v = RecordingPacket, VideoPublication
-        ready = (
-            select(p.id)
-            .where(
-                p.workspace_id == ws, p.candidate_id == t.id, p.status.in_(["ready", "exported"])
-            )
-            .exists()
-        )
-        used = (
-            select(v.id)
-            .where(
-                v.workspace_id == ws,
-                v.candidate_id == t.id,
-                v.platform == "instagram",
-                v.status.in_(["queued", "posting", "scheduled", "posted", "publishing"]),
-            )
-            .exists()
-        )
-        recent = (
-            select(t, ready, used)
-            .where(
-                t.workspace_id == ws,
-                t.status.notin_(["rejected", "withdrawn"]),
-                ~t.title.ilike("technical validation%"),
-            )
-            .order_by(t.created_at.desc())
-        )
-        rows = (await db.execute(recent.limit(140))).all()
-        if pinned:
-            rows += (await db.execute(recent.where(t.id.in_(pinned)))).all()
-        by_id = {
-            str(x.id): {
-                "candidate_id": str(x.id),
-                "title": x.title,
-                "status": x.status,
-                "source": source_category_label(x) or "",
-                "news": bool(x.news_item_id) and news_kind(x) == "ai",
-                "origin": x.origin,
-                "prepared": bool(has_packet),
-                "used": bool(has_post),
-            }
-            for x, has_packet, has_post in rows
-        }
-        return list(by_id.values())
+        rows = await growth_planner.inventory(db, ws)
+        pins = {str(cid) for cid in pinned}
+        return [r for i, r in enumerate(rows) if i < 140 or r["candidate_id"] in pins]
 
 
 async def _matches(sm, ws, state, data):
@@ -444,7 +401,7 @@ async def overview(ws: uuid.UUID = Depends(owner), sm: Any = Depends(get_editori
     state, data = _read(ws), _summary()
     pinned = [_ident(a["candidate_id"]) for a in state["assignments"].values()]
     topics = await _topics(sm, ws, pinned)
-    result = {"state": state, "topics": topics, "report": None, "matches": []}
+    result = {"state": state, "topics": topics, "report": None, "matches": [], "readiness": {}}
     if not data:
         return result
     _check(state, data)
@@ -490,12 +447,59 @@ async def overview(ws: uuid.UUID = Depends(owner), sm: Any = Depends(get_editori
         )
     result.update(
         report=report,
+        readiness=growth_planner.readiness(
+            report.get("schedule", {}).get("slots", []),
+            {**state, "review": review_values},
+            topics,
+            datetime.fromisoformat(now),
+        ),
         matches=matches,
         updated_at=data.get("updated_at"),
         readings=data["daily"],
         username=data["username"],
     )
     return result
+
+
+@router.post("/plan")
+async def plan(
+    body: Change, ws: uuid.UUID = Depends(owner), sm: Any = Depends(get_editorial_sessionmaker)
+):
+    data, state = _summary(), _read(ws)
+    _check(state, data)
+    if state["revision"] != body.revision:
+        raise HTTPException(409, "Newer changes exist. Refresh before planning.")
+    if state["review"].get("paused"):
+        raise HTTPException(409, "Resume the campaign before adding lessons.")
+    slots = growth_experiment.build_schedule(data["day_zero"])["slots"]
+    async with open_session(sm) as db:
+        topics = await growth_planner.inventory(db, ws)
+        now = datetime.now(timezone.utc)
+        additions, unfilled = growth_planner.propose(slots, state, topics, now)
+        for key, row in additions.items():
+            Assign(
+                revision=body.revision,
+                slot_id=key,
+                **{k: v for k, v in row.items() if k != "assigned_at"},
+            )
+        result = {
+            "added": list(additions),
+            "unchanged": len(state["assignments"]),
+            "unfilled": unfilled,
+        }
+
+        def update(current):
+            _check(current, data)
+            _check(current, _summary())
+            if current["review"].get("paused") or any(
+                k in current["assignments"] or k in current["confirmed"] for k in additions
+            ):
+                raise HTTPException(409, "The campaign changed. Refresh before planning.")
+            current["assignments"].update(additions)
+
+        if not additions:
+            return {**result, "revision": body.revision}
+        return {**result, **_commit(ws, body.revision, update)}
 
 
 @router.post("/assign")

@@ -40,6 +40,7 @@
     topicLimit: 30,
     catFilter: "all",
     week: null,
+    weekGrowth: null,
     room: null,
     roomVoice: null,   // what the voice call changed on this topic, in the room's panel
     workshop: null,
@@ -1637,13 +1638,11 @@
     }
     if (!loading.isConnected || state.route !== "week") return;
     state.week = data;
+    state.weekGrowth = null;
     view.innerHTML = weekHtml(data);
-    if (!window.TCE_SCOPED) {
-      var weekHead = view.querySelector(".page-head") || view.firstElementChild;
-      if (weekHead) weekHead.insertAdjacentHTML("beforeend", '<p><a href="' + prefix + '/growth">Instagram growth and recording briefs</a></p>');
-    }
     state.painted = "week";
     status(weekStatus(data));
+    if (!window.TCE_SCOPED) paintWeekGrowth();
     paintWeekHooks();
     var news = $("weekNewsProgress");
     if (news) {
@@ -1651,6 +1650,43 @@
         if (news.isConnected) news.innerHTML = newsProgressPanel(progress);
       });
     }
+  }
+
+  // Campaign weeks can straddle two calendar weeks. Keep their dates and recording
+  // queue separate from the lineup, including when the owner reorders a card.
+  function paintWeekGrowth() {
+    var box = $("weekGrowth");
+    if (!box || window.TCE_SCOPED) return;
+    api("/hooks/growth", { retry: false, timeoutMs: 8000 }).then(function (data) {
+      if (!box.isConnected || state.route !== "week" || window.TCE_SCOPED) return;
+      var slots = data?.report?.schedule?.slots;
+      if (!Array.isArray(slots)) return;
+      var labels = Object.create(null);
+      var ready = [0, 0, 0, 0, 0];
+      slots.forEach(function (slot) {
+        var week = slot.week;
+        var id = data.state?.assignments?.[slot.slot_id]?.candidate_id;
+        if (!id || labels[id] || !Number.isInteger(week) || week < 1 || week > 4) return;
+        var day = new Date(slot.date + "T00:00:00Z");
+        if (isNaN(day.getTime())) return;
+        var date = day.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+        var arm = slot.arm === "story" ? "Story" : slot.arm === "curiosity" ? "Curiosity" : "";
+        labels[id] = '<a class="tag" href="' + prefix + '/growth#week' + week + '">Instagram week '
+          + week + " · " + esc(date) + (arm ? " · " + arm : "") + "</a>";
+        if (data.readiness?.[slot.slot_id]?.recordable === true) ready[week]++;
+      });
+      var next = ready.findIndex(function (count) { return count > 0; });
+      var panel = next > 0
+        ? '<div class="actions"><a class="btn" href="' + prefix + '/record?growthWeek=' + next
+          + '">Record ' + ready[next] + ' Instagram ' + plural(ready[next], "lesson") + '</a>'
+          + '<a href="' + prefix + '/growth#week' + next + '">View campaign week ' + next + '</a></div>'
+        : "";
+      state.weekGrowth = { labels: labels, panel: panel };
+      if (panel) box.innerHTML = panel;
+      $("view").querySelectorAll("[data-growth-label]").forEach(function (line) {
+        line.innerHTML = labels[line.dataset.growthLabel] || "";
+      });
+    }).catch(function () { /* The ordinary campaign link stays available. */ });
   }
 
   // A filmed topic stays on the list but its script is used: "ready" counts
@@ -1677,6 +1713,10 @@
       : primary.length + " of " + usual + " " + plural(usual, "video") + " planned.";
     html += '<p class="lede">' + lede + (data.mix ? " " + esc(data.mix) + "." : "")
          + ' <a href="settings" data-go="/settings">Change how many a week</a></p></div>';
+    if (!window.TCE_SCOPED) {
+      html += '<div id="weekGrowth" class="week-hooks" aria-live="polite">'
+        + (state.weekGrowth?.panel || '<a href="' + prefix + '/growth">Instagram growth and recording briefs</a>') + '</div>';
+    }
     html += formatPanel(data);
     if (!window.TCE_SCOPED || window.TCE_STUDIO_PILOT) html += '<div id="weekHooks" class="week-hooks hooks-entry"></div>';
 
@@ -1734,6 +1774,10 @@
     var html = '<article class="card week-card">';
     html += '<div class="card-title-row"><span class="rank">' + (item.rank || index + 1) + "</span>";
     html += "<h3>" + esc(item.title) + "</h3></div>";
+    if (controls && !window.TCE_SCOPED && item.candidate_id) {
+      html += '<span data-growth-label="' + esc(item.candidate_id) + '">'
+        + (state.weekGrowth?.labels[item.candidate_id] || "") + '</span>';
+    }
     // Older and client payloads still use the weekly assignments endpoint.
     html += videoFacts(item) || '<p class="hook-on hooks-entry" data-hook-on="' + esc(item.candidate_id) + '" hidden></p>';
     html += suggestedTitle(item);

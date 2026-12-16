@@ -321,8 +321,13 @@ function rebindIdeas(ideas, next) {
   };
   const pathPrefix = window.location.pathname.startsWith("/tce/") ? "/tce" : "";
   const apiV1 = `${pathPrefix}/api/v1`;
-  const batchKey = "tce-batch" + pathPrefix;
-  const batch = readBatch();
+  // A campaign link works in a new tab. Keep Today's batch and its saves separate.
+  const weekParam = new URLSearchParams(location.search).get("growthWeek");
+  const growthWeek = !window.TCE_SCOPED && /^[1-4]$/.test(weekParam) ? weekParam : "";
+  const batchKey = "tce-batch" + pathPrefix + (growthWeek ? "-growth-" + growthWeek : "");
+  const batch = growthWeek ? { id: "", items: [] } : readBatch();
+  let growthRead = 0;
+  let growthNote = "Checking this week's Instagram scripts";
   let batchQueueReady = false;
 
   function readBatch() {
@@ -365,6 +370,15 @@ function rebindIdeas(ideas, next) {
 
   function renderBatch() {
     if (!batch) return;
+    if (growthWeek && (!batchQueueReady || !batch.items.length)) {
+      $("batchPanel").hidden = false;
+      $("batchProgress").textContent = growthNote;
+      $("batchList").replaceChildren();
+      $("batchNext").hidden = true;
+      $("batchRefresh").hidden = false;
+      $("batchEnd").textContent = "Back to Today";
+      return;
+    }
     const saved = batch.items.filter(item => item.saved).length;
     const pending = batch.items.find(item => item.session && !item.saved);
     const next = batchNextItem();
@@ -376,7 +390,7 @@ function rebindIdeas(ideas, next) {
     $("batchEnd").textContent = saved === batch.items.length ? "Done" : "Finish here";
     $("batchList").replaceChildren(...batch.items.map(item => {
       const li = document.createElement("li");
-      const status = item.saved ? "Saved" : item.session ? "Awaiting save" :
+      const status = item.saved ? "Saved" : item.session ? "Awaiting save" : item.reason ||
         (batchQueueReady && !batchIdea(item) ? "Currently unavailable" : "");
       li.textContent = item.title + (status ? " · " + status : "");
       if (batchQueueReady && !status) addRecordingFacts(li, batchIdea(item));
@@ -384,6 +398,7 @@ function rebindIdeas(ideas, next) {
     }));
     const button = $("batchNext");
     $("batchRefresh").hidden = !!(next || pending || saved === batch.items.length);
+    if (growthWeek && batch.items.some(item => item.reason)) $("batchRefresh").hidden = false;
     button.hidden = !next;
     if (next) {
       button.textContent = "Record next: " + next.title;
@@ -616,6 +631,7 @@ function rebindIdeas(ideas, next) {
         if (fresh.packet_id !== idea.packet_id) state.session = null;
         Object.assign(idea, fresh);
         state.ideas = rebindIdeas(state.ideas, idea);
+        refreshBatchOffers(data.ideas);
         renderQueue();
         paintVisualHook(idea);
         const verdict = ideaVerdict(idea);
@@ -882,7 +898,7 @@ function rebindIdeas(ideas, next) {
      pick goes on that video the same way as the Hook Studio (the opening is rewritten
      for it), and the list shows the hook. Nothing here opens the recording. */
   function hookPickerAllowed(idea) {
-    return hookOfferAllowed(idea) && !idea.on_the_way && !idea.active_session_id
+    return !idea.outsideWeek && hookOfferAllowed(idea) && !idea.on_the_way && !idea.active_session_id
       && !idea.continue_upload_id && idea.active_session_status !== "finalizing";
   }
 
@@ -1502,14 +1518,93 @@ function rebindIdeas(ideas, next) {
     }
   }
 
+  // The normal queue covers this week's primary scripts. A named read also returns
+  // one ready script outside the Week. Keep its complete native packet and hooks.
+  async function growthQueue(data, read) {
+    const growth = await answer(await fetch(apiV1 + "/hooks/growth", {
+      credentials: "same-origin", cache: "no-store",
+    }));
+    const plan = growth.state;
+    if (!growth.username || !Array.isArray(plan?.campaign) || !Array.isArray(growth.topics)) {
+      throw new Error("The owner campaign is unavailable. Check scripts again.");
+    }
+    const id = JSON.stringify([plan.campaign, growthWeek]);
+    let previous = batch;
+    if (previous.id !== id) {
+      try { previous = JSON.parse(sessionStorage.getItem(batchKey)); }
+      catch { previous = null; }
+    }
+    const prior = previous?.id === id && Array.isArray(previous.items) ? previous.items : [];
+    const topics = new Map(growth.topics.map(topic => [topic.candidate_id, topic]));
+    const available = new Map((data.ideas || []).map(idea => [idea.candidate_id, idea]));
+    const items = [];
+    for (let n = 1; n <= 5; n++) {
+      const slot = "w" + growthWeek + "-" + n;
+      const cid = plan.assignments?.[slot]?.candidate_id;
+      if (!cid || items.some(item => item.id === cid)) continue;
+      const topic = topics.get(cid);
+      const check = growth.readiness?.[slot];
+      const old = prior.find(item => item?.id === cid);
+      const item = { id: cid, title: topic?.title || "Lesson " + n };
+      if (old?.session) {
+        item.session = old.session;
+        item.saved = old.saved === true;
+      } else if (!check || check.candidate_id !== cid) item.reason = "Check this assignment again";
+      else if (check.recordable !== true) item.reason = check.reason || "This lesson is unavailable";
+      else if (!topic?.prepared || !check.packet_id || check.packet_id !== topic.packet_id) {
+        item.reason = "Check the current script again";
+      }
+      else if (topic.used || plan.confirmed?.[slot]) item.reason = "Already scheduled or posted";
+      else if (["recorded", "published"].includes(topic.status)) item.reason = "Already recorded";
+      items.push(item);
+    }
+    const scripts = await Promise.all(items.map(async item => {
+      if (item.reason || item.session) return null;
+      let idea = available.get(item.id);
+      if (!idea) {
+        try {
+          const named = await api("/recording-queue?candidate=" + encodeURIComponent(item.id), { timeoutMs: 15000 });
+          idea = named.ideas?.find(row => row.candidate_id === item.id);
+          // The visual library can only assign a pick to a current Week entry.
+          if (idea) idea = { ...idea, outsideWeek: true };
+        } catch {
+          item.reason = "Check this script again";
+          return null;
+        }
+      }
+      if (!idea?.packet_id || !ideaVerdict(idea).recordable) item.reason = "Script unavailable";
+      else if (idea.packet_id !== topics.get(item.id).packet_id) item.reason = "Script changed. Check again";
+      else if (idea.on_the_way || idea.active_session_status === "finalizing") item.reason = "Already sending";
+      if (item.reason) return null;
+      item.title = idea.title;
+      return idea;
+    }));
+    if (read !== growthRead) return;
+    // The background saver may have finished while the named reads were in flight.
+    for (const item of items) {
+      const current = prior.find(old => old?.id === item.id);
+      if (current?.session) {
+        item.session = current.session;
+        item.saved = current.saved === true;
+      }
+    }
+    batch.id = id;
+    batch.items = items;
+    growthNote = "No lessons assigned to Instagram week " + growthWeek + " yet.";
+    return scripts.filter(Boolean);
+  }
+
   async function loadQueue() {
+    const read = growthWeek ? ++growthRead : 0;
     try {
       // The list is what he has still to film. A topic named in the link ("Record
       // it again", "Start recording" in the topic room) is asked for by name, so
       // the server adds it even when he filmed it already (28-Sep review).
-      const named = new URLSearchParams(window.location.search).get("candidate");
+      const named = !growthWeek && new URLSearchParams(window.location.search).get("candidate");
       const data = await earlyOrAsk("/recording-queue" + (named ? `?candidate=${encodeURIComponent(named)}` : ""));
-      state.ideas = data.ideas || [];
+      const ideas = growthWeek ? await growthQueue(data, read) : data.ideas;
+      if (growthWeek && read !== growthRead) return;
+      state.ideas = ideas || [];
       // 1-Dec (QC call): a batch can hold videos to finish, so it keeps this list too
       // (its tabs stay hidden in a batch). Outside a batch, the first visit opens on
       // the videos to finish: they come before new scripts.
@@ -1520,8 +1615,11 @@ function rebindIdeas(ideas, next) {
       state.continueLabel = data.continue_label;
       batchQueueReady = true;
       renderQueue();
+      if (growthWeek && firstLoad) resumeSaves();
       $("syncState").textContent = `${state.ideas.length} ready script${state.ideas.length === 1 ? "" : "s"}`;
     } catch (error) {
+      if (growthWeek && read !== growthRead) return;
+      if (growthWeek) growthNote = "Could not load the Instagram batch. Check scripts again.";
       $("syncState").textContent = "Could not load scripts";
       if (batch) { batchQueueReady = false; renderBatch(); }
       showNotice(error.message);
@@ -2193,8 +2291,26 @@ function rebindIdeas(ideas, next) {
     }
     Object.assign(idea, fresh);
     state.ideas = rebindIdeas(state.ideas, idea);
+    refreshBatchOffers(data.ideas);
     state.hookOffer = null;
     status.textContent = "";
+  }
+
+  // A pick changes which visual is recommended on the next video. The queue
+  // we just read includes those offers. Leave explicit choices and scripts alone.
+  function refreshBatchOffers(rows) {
+    if (!batch) return;
+    for (const item of batch.items) {
+      if (item.saved || item.session || item.continue) continue;
+      const idea = state.ideas.find(row => batchMatch(item, row));
+      if (!idea?.visual_hook_offer || idea === state.idea || idea.visual_hooks?.length
+          || idea.no_visual_hook || idea.active_session_id) continue;
+      const fresh = rows.find(row => batchMatch(item, row) && row.packet_id === idea.packet_id);
+      if (!fresh) continue;
+      idea.visual_hook_offer = fresh.visual_hook_offer || null;
+      if (fresh.visual_hooks?.length) idea.visual_hooks = fresh.visual_hooks;
+      if (fresh.no_visual_hook) idea.no_visual_hook = true;
+    }
   }
 
   async function applyHookChoice(hookId) {
@@ -3776,7 +3892,7 @@ function rebindIdeas(ideas, next) {
   function openFromQuery() {
     var params = new URLSearchParams(window.location.search);
     if (batch) {
-      if (params.has("start") && batchQueueReady) {
+      if (!growthWeek && params.has("start") && batchQueueReady) {
         params.delete("start");
         history.replaceState({}, "", location.pathname + "?" + params.toString());
         const first = batch.items.find(item => !item.session && batchIdea(item));
@@ -3815,7 +3931,11 @@ function rebindIdeas(ideas, next) {
 
   if (batch) {
     document.body.classList.add("batch-session");
-    $("studioName").textContent = "Recording batch";
+    if (growthWeek) {
+      // Keep the primary action visible above the five script cards on phones.
+      $("batchList").before($("batchNext"));
+    }
+    $("studioName").textContent = growthWeek ? "Instagram week " + growthWeek : "Recording batch";
     $("queueView").setAttribute("aria-labelledby", "batchProgress");
     $("batchRefresh").onclick = async () => {
       $("batchRefresh").disabled = true;
@@ -3824,7 +3944,9 @@ function rebindIdeas(ideas, next) {
       $("batchRefresh").disabled = false;
     };
     $("batchEnd").onclick = () => {
-      try { sessionStorage.removeItem(batchKey); } catch { /* videos are already kept separately */ }
+      if (!growthWeek) {
+        try { sessionStorage.removeItem(batchKey); } catch { /* videos are already kept separately */ }
+      }
       location.replace(pathPrefix + "/today");
     };
     renderBatch();
@@ -3836,11 +3958,14 @@ function rebindIdeas(ideas, next) {
     try { openFromQuery(); } catch (error) { /* the list still works */ }
   });
   // Back on the page after sending a take: its progress is still at the top.
-  const lastSent = readTracked();
-  const awaitingSave = batch?.items.find(item => item.session && !item.saved);
-  if (awaitingSave && !window.TCEResume.owes(awaitingSave.session)) {
-    trackFinish({ candidateId: awaitingSave.id, title: awaitingSave.title, sessionId: awaitingSave.session, at: Date.now() });
-  } else if (lastSent && !awaitingSave) trackFinish(lastSent);
+  function resumeSaves() {
+    const lastSent = readTracked();
+    const awaitingSave = batch?.items.find(item => item.session && !item.saved);
+    if (awaitingSave && !window.TCEResume.owes(awaitingSave.session)) {
+      trackFinish({ candidateId: awaitingSave.id, title: awaitingSave.title, sessionId: awaitingSave.session, at: Date.now() });
+    } else if (lastSent && !awaitingSave) trackFinish(lastSent);
+  }
+  if (!growthWeek) resumeSaves();
   // A take left on its way from an earlier visit is sent from here too.
   window.TCEResume.drain();
 })();

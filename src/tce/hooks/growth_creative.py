@@ -54,6 +54,41 @@ def _style(name: Any) -> str:
 # Use the same picture for both openings of a comparison.
 _SHOTS = (
     (
+        r"\b(?:they still don.t buy|warm lead|still (?:a )?maybe later)\b",
+        "Open on a sample quote with no decision beside it.",
+        "Set a blank quote next to three cards marked Me, You and The service.",
+        "Slide an hour blocked out on a paper calendar under Me.",
+        "Point to each card as you explain time, trust and whether coaching will help.",
+    ),
+    (
+        r"\b(?:payment terms|deposit reserve|deposit line)\b",
+        "Hold a paper calendar with one circled date beside a blank deposit line.",
+        "Set a sample agreement between two chairs with the date visible.",
+        "Underline what is reserved and when the balance is due. Leave amounts blank.",
+        "Move a risk card from one side of the table to the other as you compare terms.",
+    ),
+    (
+        r"\b(?:contradicts? themselves|conflicting instructions|blue linens)\b",
+        "Show both notes at once. Monday says blue and Thursday says white.",
+        "Lay out blue and white swatches beside their dated notes.",
+        "Point to each date in order as you read back both instructions.",
+        "Move blue beside Cocktails and white beside Dinner. Leave approval unchecked.",
+    ),
+    (
+        r"\b(?:handoff to a human|buyer asked for a call)\b",
+        "Open on a sample request for a morning callback next to a clock showing four.",
+        "Show a demo lead card in the sales queue with no owner or callback time.",
+        "Zoom in on the two blank fields for the rep and the first reply.",
+        "Add a fictional rep and a due time. Hold on both fields together.",
+    ),
+    (
+        r"\b(?:assistant answers your clients|which messages are yours|ai never answer)\b",
+        "Put a session time question beside a request for an exception.",
+        "Use two paper messages and two headings, Draft and Ask the coach.",
+        "Point to the confirmed time on a sample calendar, then the exception request.",
+        "Sort the messages. Cover the calendar and move the time question to review too.",
+    ),
+    (
         r"\b(?:proposal|packages?|extras?|add[ -]?ons?|included|pick one)\b",
         "Start overhead with a sample package and its optional extras in one pile.",
         "Place three paper headings across the desk for included items, choices and extras.",

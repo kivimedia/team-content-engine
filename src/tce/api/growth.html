@@ -69,6 +69,21 @@ function learn(r){
 }
 function topicName(x){return [x.source,x.prepared?'Script ready':'',x.title].filter(Boolean).join(' · ')}
 const themes=[['follow-up','A quote without a next step','demo'],['pricing','What the package includes','demo'],['delivery','A handoff that stalled','walk'],['automation','One task AI helps you check','demo'],['news','A verified change you can show','demo']];
+function planCard(sch,state){
+  const ready=data.readiness||{},a=state.assignments;
+  const count=sch.slots.filter(x=>a[x.slot_id]).length;
+  const next=sch.slots.find(x=>a[x.slot_id]&&ready[x.slot_id]?.recordable);
+  const open=sch.slots.filter(x=>!a[x.slot_id]&&x.date>=localDay()).length;
+  let out='<section id="recordingPlan"><p class="kicker">Your Instagram plan · '+count+' of '+sch.slots.length+' assigned</p>';
+  if(next){
+    const week=sch.slots.filter(x=>x.week===next.week);
+    const n=week.filter(x=>ready[x.slot_id]?.recordable).length;
+    out+='<h2>Week '+next.week+' · '+n+' ready to record</h2><p class="sub">The dates are for publication. Record early and keep each finished cut in Library until you choose to publish it.</p><div class="bar"><a class="button" href="record?growthWeek='+next.week+'">Record week '+next.week+' batch</a><a href="#week'+next.week+'">Review these lessons</a></div>';
+  }else if(!count)out+='<h2>Plan your first four weeks</h2>';
+  else out+='<h2>Check your recording progress</h2><p>Open a week to see which lessons have already been filmed or need attention.</p>';
+  if(open)out+='<form data-save="plan"><p>TCE will pair eligible scripts by topic, format and length. Your existing choices stay in place. Slots without a suitable script stay open.</p>'+submit('Plan '+open+' open '+(open===1?'slot':'slots'))+'</form>';
+  return out+'<p class="sub">Your regular Week is unchanged. If the same topic appears in both places, record it once. No automatic posting.</p></section>';
+}
 function render(){
   const s=data.state,r=data.report,a=s.assignments,t=data.topics,v=s.review||{};
   const choose='<section><h2>Prepare a recording</h2><form id="preview">'+pick('cid','Choose a lesson',[['','Select a topic'],...t.map(x=>[x.candidate_id,topicName(x)])],selected)+submit('Open brief')+'</form></section>';
@@ -83,9 +98,9 @@ function render(){
     '<p>Baseline '+esc(sch.day_zero)+' to '+esc(sch.baseline_end)+' · Growth check '+esc(sch.campaign_end)+' · Final review '+esc(sch.review_on)+'</p>'+
     '<div class="tiles">'+tile(last?.followers,'Last daily count')+tile(g.campaign_net,'Net new followers')+tile(g.extra,'Above baseline pace')+tile(o.valid_pairs+' / '+o.required_pairs,'Usable pairs / needed')+'</div></header>';
   const activity=s.activity[today]||{};
-  let html='<section><h2>Your next move</h2><p>'+esc((r.reasons||[]).join(' '))+'</p>'+
+  let html=planCard(sch,s)+'<section><h2>Your next move</h2><p>'+esc((r.reasons||[]).join(' '))+'</p>'+
     '<p class="sub">Daily boundary at 09:00 Israel time. The latest daily total is '+(last?'from '+esc(last.date):'pending')+'. A missing value stays unknown.</p>'+
-    '<div class="bar"><a href="#slots">Plan four weeks</a><a href="#score">See results</a><a href="#review">Review audience fit</a></div>'+
+    '<div class="bar"><a href="#slots">All four weeks</a><a href="#score">See results</a><a href="#review">Review audience fit</a></div>'+
     '<p>Keep your routine steady during baseline. Read the full posts from your morning list and leave only comments you stand behind. No automatic replies.</p>';
   if(today>=sch.day_zero)html+='<form data-save="activity"><div class="cols"><label>Activity date<input name="date" type="date" min="'+esc(sch.day_zero)+'" max="'+today+'" value="'+today+'" required></label>'+num('minutes','Minutes spent',activity.minutes,1440,true)+num('comments','Comments you posted',activity.comments,1000,true)+'</div>'+submit('Save daily activity')+'</form>';
   html+='</section>'+choose;
@@ -94,13 +109,21 @@ function render(){
     const slots=sch.slots.filter(x=>x.week===w);
     const count=slots.filter(x=>a[x.slot_id]).length;
     html+='<details id="week'+w+'"><summary>Week '+w+' · '+esc(slots[0].date)+' · '+count+' of 5 assigned</summary>';
+    const total=slots.filter(x=>data.readiness?.[x.slot_id]?.recordable).length;
+    const firstReady=sch.slots.find(x=>data.readiness?.[x.slot_id]?.recordable);
+    if(total&&firstReady?.week!==w)html+='<p><a class="button" href="record?growthWeek='+w+'">Record week '+w+' batch · '+total+' ready</a></p>';
     for(const x of slots){
       const h=a[x.slot_id]||{}, pair=sch.slots.find(y=>y.pair_id===x.pair_id&&x.slot_id!==y.slot_id),other=a[pair.slot_id]||{};
       const [category,prompt,format]=themes[Number(x.slot_id.slice(-1))-1];
       const lesson=t.find(y=>y.candidate_id===h.candidate_id);
       html+='<article id="'+esc(x.slot_id)+'"><span class="kicker">'+esc(x.date)+' · '+esc(x.scheduled_at.slice(11,16))+' · '+(x.arm==='story'?'Open with a scene':'Open with curiosity')+'</span>'+
         '<h3>'+esc(lesson?.title||prompt)+'</h3><p class="sub">Match '+esc(pair.date)+' with a different lesson in the same category, format and length.</p>';
-      if(lesson)html+='<div class="bar">'+link(h.candidate_id)+'<a href="topics/'+esc(h.candidate_id)+'">Review topic</a></div>';
+      if(lesson){
+        const check=data.readiness?.[x.slot_id];
+        const record=check?.recordable?'<a class="button" href="record?candidate='+esc(h.candidate_id)+'">Record this Reel</a>':'';
+        if(check&&!check.recordable&&check.reason)html+='<p class="sub">'+esc(check.reason)+'</p>';
+        html+='<div class="bar">'+record+link(h.candidate_id)+'<a href="topics/'+esc(h.candidate_id)+'">Review topic</a></div>';
+      }
       if(!s.confirmed[x.slot_id]&&x.date>=today){
         const base=lesson?h:{topic:category,format:format,...other};
         html+='<details><summary>'+(lesson?'Change assignment':'Assign an original')+'</summary><form data-save="assign">'+hidden('slot_id',x.slot_id)+
@@ -285,15 +308,27 @@ document.addEventListener('submit',async e=>{
   let saved=false;
   try{
     message('Saving your '+kind+' changes…');
-    await request('/'+kind,{...body,revision:data.state.revision});saved=true;
+    if(kind==='plan')message('Checking available scripts, recordings and matched weeks…');
+    const result=await request('/'+kind,{...body,revision:data.state.revision});saved=true;
     message('Checking the saved campaign…');await load();
     if(body.slot_id&&$(body.slot_id)){$(body.slot_id).closest('details').open=true;$(body.slot_id).scrollIntoView({block:'center'})}
     else if(kind==='footage')$('kit').scrollIntoView();
-    message('Saved and verified.',true);
+    if(kind==='plan'){
+      if(data.state.revision<result.revision||result.added.some(k=>!data.state.assignments[k]))throw Error('The plan changed. Reopen the campaign.');
+      const gaps=Object.entries(result.unfilled||{});
+      if(gaps.length){
+        const panel=document.createElement('details');panel.open=true;
+        panel.innerHTML='<summary>Slots to review</summary>'+list(gaps.map(([id,why])=>id+' · '+why));
+        $('recordingPlan').append(panel);
+      }
+      $('recordingPlan').scrollIntoView();
+      message(result.added.length+' assigned. '+gaps.length+' still open.',true);
+    } else message('Saved and verified.',true);
   }catch(err){message((saved?'Saved. Refresh to verify. ':'')+err.message)}
   finally{button.disabled=false;delete form.dataset.busy}
 });
 const params=new URLSearchParams(location.search);
+window.addEventListener('hashchange',expand);
 selected=params.get('topic')||'';upload=params.get('upload')||'';
 load().then(()=>{if(selected)$('kit').scrollIntoView();else expand()}).catch(e=>message(e.message));
 </script></body></html>

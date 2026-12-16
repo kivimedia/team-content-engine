@@ -342,9 +342,18 @@ async def test_owner_link_fills_only_a_gap_then_needs_confirmation(files, editor
     first.render_ref = "cut-2"
     await db.commit()
 
-    def report(day_zero, matches, daily, *, as_of, paused):
-        assert paused and matches == []
-        return {"reasons": []}
+    # Exercise the report after the fixture's publication even on an earlier test day.
+    class AfterPublication(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 16, 11, tzinfo=tz)
+
+    monkeypatch.setattr(api, "datetime", AfterPublication)
+    evaluate = api.growth_experiment.evaluate_experiment
+
+    def report(day_zero, matches, daily, *, as_of, paused, flags):
+        assert paused and matches == [] and flags == ["outside_post"]
+        return evaluate(day_zero, matches, daily, as_of=as_of, paused=paused, flags=flags)
 
     monkeypatch.setattr(api.growth_experiment, "evaluate_experiment", report)
     page = await api.overview(ws=OWNER, sm=db)
