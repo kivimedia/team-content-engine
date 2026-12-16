@@ -349,3 +349,15 @@ def test_ten_minute_timeout_missing_or_superseded_never_ready(page):
             });
     }""")
     assert result == [False, False, False, False, True]
+
+
+def test_punch_studio_matches_the_spoken_zoom_and_allows_correction(page):
+    page.evaluate("""() => {
+        const old=env.api;
+        env.api=async (path, opts)=>path.endsWith('/brief')?
+          {title:'Focus', first_line:'What if everything you knew about success was wrong?'}:old(path, opts);
+        return start('upload=A');
+    }""")
+    assert page.locator("[name=keyword]").input_value() == "success"
+    page.locator("[data-trigger-word]").first.click()
+    assert page.locator("[name=keyword]").input_value() == "What"

@@ -36,4 +36,7 @@ def test_outline_does_not_cross_centered_speakers_mouth_or_the_caption():
     painter = opening.OpeningRenderer(plan, SIZE, lambda t: LIVE, lambda t: mask, {})
     frame = painter.draw(LIVE, 0.2)
     box = ImageChops.difference(frame.convert("RGB"), LIVE.convert("RGB")).getbbox()
-    assert box and 0.52 * SIZE[1] <= box[1] < box[3] < 0.69 * SIZE[1]
+    # The previous band crossed the lower lip and chin on close-ups.
+    # The outline now sits over the hairline with clear top padding.
+    assert box and 0.02 * SIZE[1] <= box[1] < box[3] < 0.13 * SIZE[1]
+    assert box[2] - box[0] > 0.75 * SIZE[0]

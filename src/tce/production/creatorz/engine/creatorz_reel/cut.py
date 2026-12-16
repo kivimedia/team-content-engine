@@ -299,8 +299,20 @@ def solid_face(f):
 
 def frame_shots(shots, faces, scales, fps, plan, target_luma):
     """Scale, crop, face-follow, brightness match and slow push for every shot, from its face. Pure."""
+    opening = plan.get('studio_opening') or {}
+    # A/B evidence may touch either edge. Zooming into the detected speaker
+    # would crop its other half and displace the divider before compositing.
+    if opening.get('id') == 'blind-ab' and opening.get('state') == 'ready':
+        scales = [1.0] * len(shots)
+        plan = dict(plan, push=False)
     for s, f, sc in zip(shots, faces, scales):
         solid = solid_face(f)                  # a weak glimpse places the text only (14-Dec, T-29120)
+        # The hook owns the zoom until its last frame. A punchline pick
+        # inside it would otherwise add a second, unrelated close-up.
+        one_punch = (opening.get("id") == "punch-in" and opening.get("state") == "ready"
+                     and s.get("out_in", 0) < opening.get("end_s", 3.0))
+        if one_punch:
+            sc = 1.0
         s['scale'] = sc
         s['crop'] = layout.crop_for(sc, solid)
         fo = layout.to_out(f, s['crop'])
@@ -312,7 +324,7 @@ def frame_shots(shots, faces, scales, fps, plan, target_luma):
         steady = bool(solid) and plan.get('steady', True) and room >= 6
         s['follow'] = layout.smooth_track(solid['track'], frames, min(room, FOLLOW_MAX)) if steady else []
         d = s['src_out'] - s['src_in']
-        s['push'] = round(min(PUSH_MAX, PUSH_PER_S * d), 4) if (plan.get('push', True) and d >= 0.8) else 0.0
+        s['push'] = round(min(PUSH_MAX, PUSH_PER_S * d), 4) if (not one_punch and plan.get('push', True) and d >= 0.8) else 0.0
     return shots
 
 

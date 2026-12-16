@@ -279,7 +279,13 @@ def _ease(value):
 
 
 def title_captions(plan, cues):
-    """Let the outline title speak only for its own first delivery."""
+    """Keep the spoken opening legible, including across a short last edit."""
+    if plan.get("state") == "ready" and plan.get("id") == "window-grow" and cues:
+        # The alignment may end at the last transcribed pick while the next
+        # short pick contains the audible tail of the word.
+        duration = plan.get("duration", 0)
+        if 0 < duration - cues[-1]["t1"] <= 0.8:
+            return [*cues[:-1], dict(cues[-1], t1=duration)]
     if plan.get("id") != "outline-behind-title" or plan.get("state") != "ready":
         return cues
     words = plan.get("words") or []
@@ -356,6 +362,47 @@ def _same_view(a, b):
     return max(stats.mean) < 3.0 and max(extent[1] for extent in stats.extrema) < 28
 
 
+def _has_ab_divider(image):
+    """Look for a narrow, uniform full-height separator, not a bright background."""
+    w, h = image.size
+    mid = w // 2
+    reach = max(1, round(w * .008))
+    gap = max(4, round(w * .03))
+    strip = image.crop((mid - gap, 0, mid + gap + 1, h)).convert("L")
+
+    def column(x):
+        return ImageStat.Stat(strip.crop((x, 0, x + 1, h)))
+
+    sides = [column(x).mean[0] for x in (0, gap * 2)]
+    for x in range(gap - reach, gap + reach + 1):
+        values = column(x)
+        light = values.mean[0]
+        if (light >= 205 or light <= 25) and values.stddev[0] < 24 and all(
+            abs(light - side) >= 38 for side in sides
+        ):
+            return True
+    return False
+
+
+def _live_ab_badges(frame, winner, accent):
+    w, h = frame.size
+    pen = ImageDraw.Draw(frame)
+    y = h * .112
+    for label, x in (("A", w * .25), ("B", w * .75)):
+        chosen = label == winner
+        r = w * (.105 if chosen else .073)
+        pen.rounded_rectangle((x - r, y - w * .061, x + r, y + w * .061),
+                              radius=max(2, round(w * .031)),
+                              fill="white" if chosen else "#142436",
+                              outline=accent if chosen else "#142436", width=max(1, round(w * .006)))
+        _text(frame, label, (x - w * .036 if chosen else x, y),
+              w * .082, "#142436" if chosen else "white", stroke=0)
+        if chosen:
+            pen.line([(x + w * .012, y), (x + w * .032, y + w * .02),
+                      (x + w * .073, y - w * .025)], fill="#087250",
+                     width=max(2, round(w * .012)), joint="curve")
+
+
 class OpeningRenderer:
     def __init__(self, recipe, size, get_frame, get_mask, pictures, accent=None):
         self.plan = dict(recipe or {})
@@ -374,6 +421,7 @@ class OpeningRenderer:
         self.background = self.last_matte = None
         self.last_matte_t = -1
         self.views_checked = False
+        self.live_ab = None
         if self.id == "word-by-word":
             self.word_font, self.word_groups = _word_groups(self.plan["words"], self.w)
         self.word_headroom = False
@@ -479,6 +527,41 @@ class OpeningRenderer:
         canvas.alpha_composite(picture, ((w - picture.width) // 2, split))
         return canvas
 
+    def _blue_screen(self, frame, matte):
+        """Recover holes and half-covered hairs near a matte on a uniform blue wall."""
+        small = (80, max(1, round(80 * self.h / self.w)))
+        mask = matte.resize(small)
+        outside = mask.point(lambda v: 255 if v < 24 else 0)
+        rgb = frame.resize(small, Image.Resampling.NEAREST).convert("RGB")
+        if outside.histogram()[255] < small[0] * small[1] * 0.05:
+            return None
+        wall = tuple(ImageStat.Stat(rgb, outside).median)
+        red, green, blue = wall
+        if blue - red < 80 or blue - green < 32:
+            return None
+        delta = ImageChops.difference(rgb, Image.new("RGB", small, wall))
+        r, g, b = delta.split()
+        distance = ImageChops.lighter(ImageChops.lighter(r, g), b)
+        hist = distance.histogram(outside)
+        if sum(hist[:36]) < 0.90 * sum(hist):
+            return None
+
+        # Limit the key to the edge region. An interior blue shirt detail stays
+        # opaque, even if it has exactly the same hue as the wall.
+        rim = ImageOps.invert(mask).filter(ImageFilter.MaxFilter(19)).resize(self.size)
+        r, g, b, a = frame.split()
+        key = ImageChops.darker(
+            ImageChops.subtract(b, r).point(lambda d: 255 * (d - 5) / (blue - red - 5)),
+            ImageChops.subtract(b, g).point(lambda d: 380 * d / (blue - green)),
+        )
+        # The camera already mixed the strands with the wall. Remove that
+        # contribution before adding the new plate, avoiding a second matte.
+        mix = Image.composite(self.background, Image.new("RGBA", self.size, wall), key)
+        channels = [ImageChops.add(c, m, offset=-v) for c, m, v in zip((r, g, b), mix.split(), wall)]
+        corrected = Image.merge("RGBA", [*channels, a])
+        clear = key.point(lambda d: (d - 207) * 8)
+        return Image.composite(self.background, corrected, clear), rim
+
     def _background(self, frame, mask, t, cue):
         # Smooth only small fluctuations in the matte. A moving fingertip must
         # use the current frame, never a blended image from the previous pose.
@@ -490,8 +573,68 @@ class OpeningRenderer:
             matte = Image.composite(self.last_matte, matte, stable)
         self.last_matte, self.last_matte_t = matte, t
         alpha = _ease(min(t - cue, self.plan["end_s"] - t) / 0.16)
+        keyed = self._blue_screen(frame, matte)
+        if keyed is not None:
+            corrected, rim = keyed
+            return Image.composite(corrected, frame, rim.point(lambda v: round(v * alpha)))
         opacity = ImageOps.invert(matte).point(lambda v: round(v * alpha))
         return Image.composite(self.background, frame, opacity)
+
+    def _framing_backdrop(self, frame):
+        """Extend the take's colors into the margins without duplicating its subject."""
+        # Work on a thumbnail so blurring the background stays cheap on camera originals.
+        sample = frame.convert("RGBA").resize((18, 32), Image.Resampling.BILINEAR)
+        blur = sample.filter(ImageFilter.GaussianBlur(3))
+        tint = Image.blend(blur, Image.new("RGBA", sample.size, "#0c1220"), 0.58)
+        return tint.resize(self.size, Image.Resampling.BILINEAR)
+
+    def _proof_pop(self, frame, t, cue):
+        """Fit both complete sources and leave a clear caption band below them."""
+        w, h = self.size
+        if not hasattr(self, "_proof_panel"):
+            # Many attached phone screenshots have a transparent border. Only trim
+            # invisible pixels. Letters or other evidence can sit on any visible edge.
+            box = self.image.getchannel("A").getbbox()
+            if not box:
+                self.reason = "The selected proof is blank. Choose a visible picture."
+                return frame
+            image = self.image.crop(box)
+            upright = image.height > image.width
+            if upright:
+                # A tall phone is more legible offset below the presenter than
+                # squeezed into a shallow strip beneath a cropped talking head.
+                bounds = (round(w * 0.61), round(h * 0.51))
+                proof = ImageOps.contain(image, bounds, method=RESAMPLE)
+                inset_w = min(round(w * 0.48), round(w * 0.948) - proof.width)
+                inset_h = round(h * 0.51)
+                inset_x = round(w * 0.982) - inset_w
+                inset_y = round(h * 0.145)
+                proof_x = (inset_x - proof.width) // 2
+                proof_y = round(h * 0.5) - proof.height // 2
+            else:
+                # A wide result belongs underneath the lifted camera at full width.
+                bounds = (round(w * 0.94), round(h * 0.30))
+                proof = ImageOps.contain(image, bounds, method=RESAMPLE)
+                proof_x, proof_y = (w - proof.width) // 2, round(h * 0.75) - proof.height
+                inset_y = round(h * 0.045)
+                inset_h = proof_y - inset_y - round(h * 0.012)
+                inset_w = max(1, round(w * inset_h / h))
+                inset_x = (w - inset_w) // 2
+            self._proof_panel = proof, proof_x, proof_y, inset_x, inset_y, inset_w, inset_h
+        proof, x, y, left, top, width, height = self._proof_panel
+        progress = _ease(min(1.0, (t - cue) / 0.15, (self.plan["end_s"] - t) / 0.15))
+        canvas = self._framing_backdrop(frame)
+        pop = 0.86 + 0.14 * progress
+        image = proof if progress >= 1 else proof.resize(
+            (max(1, round(proof.width * pop)), max(1, round(proof.height * pop))), RESAMPLE
+        )
+        canvas.alpha_composite(image, (x + (proof.width - image.width) // 2,
+                                       y + (proof.height - image.height) // 2))
+        # Keep the presenter's forehead, hands and phone throughout the lift.
+        box = (max(1, round(w + (width - w) * progress)), max(1, round(h + (height - h) * progress)))
+        inset = ImageOps.contain(frame, box, method=RESAMPLE)
+        canvas.paste(inset, (round(left * progress), round(top * progress)))
+        return canvas
 
     def _clock(self, frame, t):
         w, h = self.size
@@ -505,15 +648,15 @@ class OpeningRenderer:
             remaining = 0.0
         ratio = max(0, min(1, 1 - remaining / (end - start)))
         pen = ImageDraw.Draw(frame)
-        pen.rounded_rectangle((w * 0.055, h * 0.073, w * 0.91, h * 0.192),
+        pen.rounded_rectangle((w * 0.055, h * 0.026, w * 0.91, h * 0.132),
                               radius=round(w * 0.027), fill="#142436")
-        _text(frame, self.plan["target"], (w * 0.39, h * 0.121), w * 0.055, max_width=0.59, stroke=0)
+        _text(frame, self.plan["target"], (w * 0.39, h * 0.068), w * 0.055, max_width=0.59, stroke=0)
         label = f"{math.ceil(remaining)} s"
-        _text(frame, label, (w * 0.79, h * 0.121), w * 0.083, self.accent, max_width=0.18, stroke=0)
+        _text(frame, label, (w * 0.79, h * 0.068), w * 0.083, self.accent, max_width=0.18, stroke=0)
         x0, x1 = w * 0.089, w * 0.876
-        pen.rectangle((x0, h * 0.16, x1, h * 0.171), fill="#526478")
+        pen.rectangle((x0, h * 0.105, x1, h * 0.116), fill="#526478")
         if ratio:
-            pen.rectangle((x0, h * 0.16, x0 + ratio * (x1 - x0), h * 0.171), fill=self.accent)
+            pen.rectangle((x0, h * 0.105, x0 + ratio * (x1 - x0), h * 0.116), fill=self.accent)
 
     def draw(self, base, t):
         frame = base.convert("RGBA")
@@ -548,9 +691,9 @@ class OpeningRenderer:
                     if hid == "outline-behind-title"
                     else word.upper()
                 )
-                # Place the two-word outline between the mouth of a centered
-                # close-up and the regular caption baseline at 73 percent.
-                y = h * 0.575
+                # Keep the outlined title on the hairline. A tight shot has
+                # no safe strip between the speaker's chin and captions.
+                y = h * 0.076
                 if hid == "word-behind":
                     if not self.word_headroom:
                         preferred = max(h * 0.17, min(h * 0.36, bounds[1] + h * 0.046))
@@ -572,6 +715,7 @@ class OpeningRenderer:
                 _text(back, title, (w * 0.5, y), w * 0.175, self.accent, stroke=3)
                 front = Image.composite(frame, back, mask)
                 if hid == "outline-behind-title":
+                    # Keep the outline legible against both bare skin and dark clothing.
                     layer = Image.new("RGBA", self.size)
                     pen = ImageDraw.Draw(layer)
                     f = _font(w * 0.175, any("\u0590" <= c <= "\u05ff" for c in title))
@@ -581,9 +725,9 @@ class OpeningRenderer:
                             w * 0.175 * w * 0.89 / width,
                             any("\u0590" <= c <= "\u05ff" for c in title),
                         )
-                    stroke = max(1, round(w * 0.0045))
+                    stroke = max(1, round(w * 0.0055))
                     for width, color in ((stroke + max(1, round(w * 0.004)), "#401a31"),
-                                         (stroke, "#ffc1dc")):
+                                         (stroke, "#fff2f9")):
                         pen.text(
                             (w * 0.50, y), title, font=f, anchor="mm", fill=(0, 0, 0, 0),
                             stroke_width=width, stroke_fill=color,
@@ -610,18 +754,7 @@ class OpeningRenderer:
         elif hid == "proof-pop":
             if t < cue:
                 return frame
-            ratio = min(1, (t - cue) * 8)
-            lifted = Image.new("RGBA", self.size, "#141a26")
-            upper = ImageOps.fit(
-                frame, (w, round(h * 0.54)), method=RESAMPLE, centering=(0.5, 0.31)
-            )
-            lifted.paste(upper, (0, 0))
-            pw, ph = max(1, round(w * (0.78 + 0.12 * ratio))), max(1, round(h * 0.37))
-            pic = ImageOps.contain(self.image, (pw, ph), method=RESAMPLE)
-            lifted.alpha_composite(
-                pic, ((w - pic.width) // 2, round(h * 0.56) + (ph - pic.height) // 2)
-            )
-            frame = lifted
+            frame = self._proof_pop(frame, t, cue)
         elif hid == "punch-in":
             delta = t - cue
             if not 0 <= delta <= 0.67:
@@ -674,7 +807,8 @@ class OpeningRenderer:
             out = Image.new("RGBA", self.size, "black")
             out.paste(inset, ((w - rw) // 2, min(h - rh, round(h * 0.57 - rh / 2))), alpha)
             for i, line in enumerate(_wrap(p.get("title", ""), 17)[:2]):
-                _text(out, line, (w / 2, h * (0.10 + i * 0.07)), w * 0.087, self.accent)
+                if h * (0.15 + i * 0.07) < (h - rh) / 2:
+                    _text(out, line, (w / 2, h * (0.10 + i * 0.07)), w * 0.087, self.accent)
             frame = out
         elif hid in {"split-screen", "blind-ab"}:
             ka, kb = ("before_s", "after_s") if hid == "split-screen" else ("a_s", "b_s")
@@ -698,6 +832,17 @@ class OpeningRenderer:
             comparing = t < min(1.75, display * 0.63)
             if hid == "blind-ab":
                 winner = p.get("winner", "B")
+                if self.live_ab is None:
+                    self.live_ab = _has_ab_divider(a) and _has_ab_divider(b)
+                if self.live_ab:
+                    # These are already two synchronized views. Draw directly
+                    # on this frame so the speaking side stays on its own clock.
+                    reveal = p.get("ab_reveal_s", min(1.75, display * .63))
+                    _live_ab_badges(frame, winner if t >= reveal else None, self.accent)
+                    self.frames += 1
+                    return frame
+                if t >= 3.0:
+                    return frame
                 panels = [(a, "A"), (b, "B")] if comparing else [(a if winner == "A" else b, winner)]
                 # A baked caption or the actual evidence may sit against either
                 # edge. Fit each full source frame and put its label outside it.
@@ -712,15 +857,21 @@ class OpeningRenderer:
                     _text(frame, label, (x + width / 2, top + header / 2), w * 0.085, self.accent)
                     frame.paste(panel, (x + (width - panel.width) // 2, top + header))
             elif comparing:
-                frame = Image.new("RGBA", self.size, "#142435")
                 gap = max(2, round(w * 0.012))
-                width = (w - 3 * gap) // 2
+                width = max(1, (w - 3 * gap) // 2)
+                # Center both stills with their labels as one unit during a
+                # quiet lead. Leave space below if speech starts on the board.
+                quiet = not words or words[0]["s"] >= min(1.75, display * 0.63)
+                canvas_h = h if quiet else round(h * 0.79)
+                header = round(h * 0.09)
+                frame = self._framing_backdrop(a)
                 for i, (view, label) in enumerate(((a, "Before"), (b, "After"))):
                     panel = ImageOps.contain(view, (width, round(h * 0.5)), method=RESAMPLE)
                     x = gap + i * (width + gap)
-                    _text(frame, label, (x + width / 2, h * 0.13), w * 0.077,
+                    y = (canvas_h - panel.height + header) // 2
+                    _text(frame, label, (x + width / 2, y - header / 2), w * 0.077,
                           self.accent, max_width=0.42, stroke=0)
-                    frame.paste(panel, (x + (width - panel.width) // 2, round(h * 0.175)))
+                    frame.paste(panel, (x + (width - panel.width) // 2, y))
             else:
                 frame = b.copy()
         elif hid == "comment-answer":
@@ -731,7 +882,7 @@ class OpeningRenderer:
             if frame is None:
                 return base.convert("RGBA")
             frame = frame.copy()
-            self._card(frame, "Result" if t < replay.RESULT_END else "Rewind", 0.16)
+            self._card(frame, "Result" if t < replay.RESULT_END else "Rewind", 0.086)
         elif hid == "mistake-replay":
             pos = replay.source_time(p, t)
             freeze = p["mistake_s"] + max(0, replay.mistake_end(p) - 0.04)

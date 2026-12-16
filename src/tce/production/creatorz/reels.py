@@ -275,6 +275,44 @@ def moments_key(
     return hashlib.sha256(body.encode()).hexdigest()[:20]
 
 
+def _opening_moments(opening, keep, moments):
+    """Keep a saved decorative headline from replacing the selected hook and its speech."""
+    if not opening or opening.get("state") != "ready" or opening.get("id") not in {
+        "punch-in", "big-number", "window-grow", "comment-answer", "outline-behind-title",
+    }:
+        return moments
+    starts, elapsed = [], 0.0
+    for a, b in keep:
+        starts.append(elapsed)
+        elapsed += b - a
+    omit = set()
+    for i, m in enumerate(moments):
+        if m.get("type") != "headline" or any(m.get(k) for k in (
+            "trend_cue", "beat_grid", "book_title", "price_picture", "price_image",
+        )) or m.get("text") in (opening.get("format_labels") or ()):
+            continue
+        at = m.get("at")
+        pick = at.get("pick") if isinstance(at, dict) else None
+        if isinstance(pick, int) and 0 <= pick < len(starts):
+            stop = 4.0 if opening["id"] == "big-number" else min(opening.get("end_s", 3.0), 4.0)
+            if starts[pick] >= stop:
+                continue
+            # Do not suppress a later headline in a long unbroken shot.
+            if starts[pick] + keep[pick][1] - keep[pick][0] > stop:
+                token = str(at.get("word", "")).casefold().strip(".,!?")
+                if not any(starts[pick] <= w["s"] < stop and
+                           w["text"].casefold().strip(".,!?") == token for w in opening.get("words", [])):
+                    continue
+            omit.add(i)
+    if not omit:
+        return moments
+    omit.update(i for i, m in enumerate(moments) if m.get("type") == "strike" and m.get("target") in omit)
+    retained = {i: m for i, m in enumerate(moments) if i not in omit}
+    index = {old: new for new, old in enumerate(retained)}
+    return [dict(m, target=index[m["target"]]) if m.get("type") == "strike" and m.get("target") in index
+            else m for m in retained.values()]
+
+
 def reel_plan(
     *, src: Path, words_path: Path, keep: list[list[float]], lang: str, work: Path,
     moments: list[dict[str, Any]], punchline: int | None, bed: str | Path | None,
@@ -302,7 +340,7 @@ def reel_plan(
         "work": str(work),
         "out": str(Path(work) / "reel.mp4"),
         "picks": [{"span": [s, e]} for s, e in keep],
-        "moments": moments,
+        "moments": _opening_moments(studio_opening, keep, moments),
         "punchline": punchline,
         "bed": str(bed) if bed else None,
         "length_range": [5, 3600],  # a full edit, not a 40 second reel
