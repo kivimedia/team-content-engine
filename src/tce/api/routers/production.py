@@ -4500,6 +4500,7 @@ async def auto_edit(upload_id: uuid.UUID, ws: uuid.UUID) -> None:
         return
     _auto_editing.add(upload_id)
     review_state = "skipped"
+    cut_short = False
     try:
         async with session_factory()() as s:
             row = await _load(s, upload_id, ws)
@@ -4529,15 +4530,22 @@ async def auto_edit(upload_id: uuid.UUID, ws: uuid.UUID) -> None:
             start_draft_posts(upload_id, ws)
     except Exception as exc:  # noqa: BLE001 - lands on the row
         await _note(upload_id, ws, "failed", f"Automatic edit stopped: {str(exc)[:300]}. The recording is safe.")
+    except asyncio.CancelledError:
+        # 16-Dec (T-29665): a release restart cancels this edit on its way down. The
+        # mark stays so the restart's resume carries the edit on; clearing it here left
+        # a just-recorded take with no words, and it was offered for recording again.
+        cut_short = True
+        raise
     finally:
         # Let go of the video in this process before its mark is cleared: a start that
         # finds no mark then never finds this edit still holding it (it would skip, and
         # leave the mark it just wrote with nothing running).
         _auto_editing.discard(upload_id)
-        async with session_factory()() as s:
-            row = await _load(s, upload_id, ws)
-            row.job_ids = [j for j in row.job_ids or [] if j != AUTO_MARK]
-            await s.commit()
+        if not cut_short:
+            async with session_factory()() as s:
+                row = await _load(s, upload_id, ws)
+                row.job_ids = [j for j in row.job_ids or [] if j != AUTO_MARK]
+                await s.commit()
     if review_state == "waiting":
         _spawn(_await_review(upload_id, ws))
 
