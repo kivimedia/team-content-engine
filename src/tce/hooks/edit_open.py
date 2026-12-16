@@ -15,7 +15,7 @@ from tce.hooks.hook_number import _clean
 from tce.hooks.catalog import BY_ID, Hook
 
 DRAWN = tuple(BY_ID)
-RECIPE_VERSION = 4
+RECIPE_VERSION = 5
 OPENING_S = 4.0
 EARLY_LINES = 3
 _NUMBER_UNITS = set((
@@ -223,6 +223,21 @@ def _replay_marks(words, mistake, correction):
     return start, end - start, resume
 
 
+def _spoken_ab_reveal(words, winner):
+    """Time a confirmed choice without treating an ordinal or article as a vote."""
+    options = {"A": {"a", "first"}, "B": {"b", "second"}}
+    tokens = [_clean(w["text"]).casefold() for w in words]
+    for i, word in enumerate(tokens):
+        if word not in options[winner]:
+            continue
+        lead = " ".join(tokens[max(0, i - 5):i])
+        if re.search(r"\b(?:winner is|prefer|pick|picked|choose|chose)(?: the)?(?: option)?$", lead):
+            if word == "a" and not (lead.endswith("option") or words[i]["text"].strip(".,!?") == "A"):
+                continue
+            return words[i]["s"]
+    return None
+
+
 def recipe(hook: Hook, shots, pictures=(), inputs=None):
     """Build an output-timeline opening. Only the creator's words, pictures and marked beats are used."""
     from tce.hooks.auto_inputs import prepare
@@ -234,9 +249,19 @@ def recipe(hook: Hook, shots, pictures=(), inputs=None):
     end = min(3.0, duration)
     title = str(inputs.get("title") or "").strip()[:90]
     tokens = [w["text"] for w in words]
-    if not title:
+    if not title and hook.id != "window-grow":
         title = " ".join(tokens[:5])
     keywords = [w for w in words[:8] if len(_clean(w["text"])) >= 4]
+    # A question often opens with several long filler words. Keep the
+    # recorder and render fallback on a concrete word when one is available.
+    if hook.id == "punch-in":
+        filler = {
+            "what", "when", "which", "would", "have", "your", "that", "this",
+            "everything", "anything", "something", "knew", "about", "could",
+            "should", "really", "with", "from", "here", "there", "these",
+        }
+        keywords = [w for w in keywords if _clean(w["text"]) not in filler
+                    and duration - w["s"] >= 0.25] or keywords
     key = next((w for w in words if _clean(w["text"]) == _clean(inputs.get("keyword", ""))), None)
     key = key or (keywords[0] if keywords else (words[0] if words else {}))
     out = {
@@ -347,6 +372,9 @@ def recipe(hook: Hook, shots, pictures=(), inputs=None):
         if winner not in {"A", "B"}:
             return need("Choose the actual result, A or B.")
         out["winner"] = winner
+        reveal = _spoken_ab_reveal(all_words, winner)
+        if reveal is not None:
+            out.update(ab_reveal_s=reveal, end_s=min(duration, max(end, reveal + 2.25)))
     if hid == "hands-sound-first" and inputs.get("original_action_audio") is not True:
         return need("Confirm the take contains the original sound of the action.")
     cue_fields = {

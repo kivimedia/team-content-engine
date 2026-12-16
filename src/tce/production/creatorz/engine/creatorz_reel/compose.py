@@ -338,6 +338,9 @@ def run(plan, stills=None):
         return cap_cache[key]
 
     def cap_line(t):
+        if (opening_plan.get('id') == 'proof-pop' and opening_plan.get('state') == 'ready'
+                and opening_plan['cue_s'] <= t < opening_plan['end_s']):
+            return H * .81
         return next((y for a, b, y in spec['cap_lines'] if a <= t < b), layout.CAP_Y)
 
     def paint_caption(frame, t, scene):
@@ -586,7 +589,7 @@ def run(plan, stills=None):
                 for it in active_labels:
                     for img, cx, cy, e0, en in parts(it, t):
                         place(frame, img, cx, cy, t, e0, en)
-                if not active_labels and opener.id not in {'hands-sound-first', 'word-by-word', 'proof-pop'}:
+                if not active_labels and opener.id not in {'hands-sound-first', 'word-by-word'}:
                     paint_caption(frame, t, scene)
                 if question:
                     frame = opener.draw(frame, t)

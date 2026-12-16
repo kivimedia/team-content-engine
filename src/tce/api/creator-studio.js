@@ -229,6 +229,11 @@
     const plain=take.length?take.map(w=>w.text):String(ctx.brief?.first_line||'').split(/\s+/).filter(Boolean).slice(0,14);
     const words=plain.map(trimWord);
     let index=words.slice(0,8).findIndex(w=>w.length>=4);
+    if(id==='punch-in' && !ctx.inputs.keyword){
+      const filler=new Set("what when which would have your that this everything anything something knew about could should really with from here there these".split(" "));
+      const focus=words.slice(0,8).findIndex(w=>w.length>=4 && !filler.has(w.toLowerCase()));
+      if(focus>=0)index=focus;
+    }
     if(index<0&&words.length)index=0;
     if(id==='bw-to-color' && index===0 && (take[0]?.time ?? 0)<0.2){
       const later=take.length?take.findIndex(w=>w.time>=0.2):1;

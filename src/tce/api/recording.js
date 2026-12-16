@@ -513,6 +513,11 @@ function rebindIdeas(ideas, next) {
     if(!["punch-in","freeze-stamp","bw-to-color","background-jump"].includes(hook?.id))return null;
     const first=String(idea.script_phrases?.[0]||"").split(/\s+/).map(word=>word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu,"")).filter(Boolean);
     let i=first.slice(0,8).findIndex(w=>w.length>=4);
+    if(hook.id==="punch-in" && !hook.inputs?.keyword){
+      const filler=new Set("what when which would have your that this everything anything something knew about could should really with from here there these".split(" "));
+      const focus=first.slice(0,8).findIndex(w=>w.length>=4 && !filler.has(w.toLowerCase()));
+      if(focus>=0)i=focus;
+    }
     if(i<0)i=0;
     if(hook.id==="bw-to-color" && i===0 && first.length>1)i=1;
     const word=hook.inputs?.keyword || first[i];
