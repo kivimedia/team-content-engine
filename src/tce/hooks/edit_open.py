@@ -175,6 +175,54 @@ def clock_suggestion(words, duration):
     return {"challenge_start_s": 0, "challenge_end_s": seconds, "target": task[:1].upper() + task[1:60]}
 
 
+def _replay_marks(words, mistake, correction):
+    """Replay one complete speech group, then keep the explanation intact.
+
+    Saved marks may land mid-syllable or in the silence after an exclamation.
+    Use the nearest phrase and a little real air on both sides of the cut.
+    A genuinely visual mistake keeps its original marker.
+    """
+    fallback = (mistake, min(correction - mistake, 0.65), correction)
+    if not words:
+        return fallback
+    breaks = [0]
+    for i, (left, right) in enumerate(zip(words, words[1:]), 1):
+        pause = right["s"] - left["e"]
+        if pause >= 0.42 or re.search(r"[.!?][\x22'\u2019\u201d]*$", left["text"]):
+            breaks.append(i)
+    breaks.append(len(words))
+    candidates = [
+        (max(0.0, words[a]["s"] - mistake, mistake - words[b - 1]["e"]), a, b)
+        for a, b in zip(breaks, breaks[1:]) if words[a]["s"] < correction
+    ]
+    if not candidates:
+        return fallback
+    distance, first, stop = min(candidates)
+    if distance > 0.45:
+        return fallback
+    # If both marks belong to one continuous sentence, split at the
+    # correction word. A later correction never discards an intervening line.
+    split = next((i for i, w in enumerate(words) if w["e"] > correction), len(words))
+    stop = min(stop, split)
+    if stop <= first:
+        return mistake, 0.0, correction
+    start = max(0, words[first]["s"] - 0.15)
+    if first:
+        start = max(words[first - 1]["e"], start)
+    elif words[first]["s"] <= 0.25:
+        start = 0.0
+    end = words[stop - 1]["e"]
+    if stop < len(words):
+        following = words[stop]["s"]
+        air = max(0.0, following - end) / 2
+        end = min(end + min(0.18, air), following)
+        resume = following - min(0.15, air)
+    else:
+        end = min(correction, end + 0.18)
+        resume = correction
+    return start, end - start, resume
+
+
 def recipe(hook: Hook, shots, pictures=(), inputs=None):
     """Build an output-timeline opening. Only the creator's words, pictures and marked beats are used."""
     from tce.hooks.auto_inputs import prepare
@@ -234,6 +282,10 @@ def recipe(hook: Hook, shots, pictures=(), inputs=None):
             key = next((w for w in words if w["s"] >= 0.2), key)
             occurrence = sum(_clean(w["text"]) == _clean(key["text"]) and w["s"] <= key["s"] for w in words)
         cue = max(0.0, float(key.get("s", 0.35)))
+        if hid == "freeze-stamp" and not explicit:
+            # Give the expression a moment to settle. Stay inside the same
+            # spoken word with room to return smoothly to the moving take.
+            cue += max(0.0, min(0.18, key["e"] - cue - 1/30, duration - cue - 0.75))
         if hid == "bw-to-color" and cue < 0.06:
             return need("Choose a later word so the black and white lead is visible.")
         if duration - cue < (0.75 if hid == "freeze-stamp" else 0.2):
@@ -361,16 +413,10 @@ def recipe(hook: Hook, shots, pictures=(), inputs=None):
             return need("Name the task the viewer will see before the timer runs out.")
         out.update(target=target[:60], end_s=min(duration, stop + 0.75))
     if hid == "mistake-replay":
-        # Use the entire marked phrase including real pauses. A mark inside a
-        # word moves back to its start so the voice never begins mid-syllable.
-        for field in ("mistake_s", "correction_s"):
-            out[field] = next((w["s"] for w in all_words if w["s"] < out[field] < w["e"]), out[field])
-        start, correction = out["mistake_s"], out["correction_s"]
-        if correction - start < 0.15:
+        start, length, resume = _replay_marks(all_words, out["mistake_s"], out["correction_s"])
+        if length < 0.15 or resume - start < 0.15:
             return need("Mark the mistake and correction in two separate phrases.")
-        spoken = [w for w in all_words if start <= w["s"] < correction]
-        last = min(correction, spoken[-1]["e"] + 0.06) if spoken else min(correction, start + 0.65)
-        out["mistake_length"] = last - start
+        out.update(mistake_s=start, correction_s=resume, mistake_length=length)
     if hid == "payoff-rewind":
         if abs(out["result_s"] - out["setup_s"]) < 0.1:
             return need("Choose a separate view of the finished result and the first step.")

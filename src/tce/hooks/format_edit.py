@@ -170,7 +170,9 @@ def finishing(fmt: Format, shots: list[dict[str, Any]], pictures: list[dict[str,
     end = shots[-1]["out_out"]
     for n, word in enumerate(timeline, 1):
         if (approved and n >= len(approved)) or (not approved and n > 1 and str(word["text"]).endswith((".", "?", "!"))):
-            end = min(end, float(word["e"]) + 0.2)
+            # Do not jump to a full-size presenter just for a short camera-stop tail.
+            if n < len(timeline) or end - float(word["e"]) > 1.5:
+                end = min(end, float(word["e"]) + 0.2)
             break
     read_time = max(2.5, len(credit.split()) / 3, len(credit) / 16)
     if shots[-1]["out_out"] - start < read_time - 0.03:
@@ -390,8 +392,10 @@ def ensure_beats(
         after = cursor
     if fmt.id in _DYNAMIC:
         beats, missing = _dynamic_beats(fmt, shots)
-    if fmt.id == "beat-montage":
-        for beat in beats:
+    for beat in beats:
+        if fmt.id != "book-alphabet":
+            beat["trend_cue"] = "value" if fmt.id in _DYNAMIC else "step"
+        if fmt.id == "beat-montage":
             beat.update(beat_grid=120, gain=-22)
     if approved:
         # A creative writer's incidental headline cannot stand in for an unanchored approved step.

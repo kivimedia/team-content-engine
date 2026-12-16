@@ -158,3 +158,50 @@ def test_short_or_missing_source_credit_requires_another_take():
     extra, instruction = format_edit.finishing(fmt, shots, [{"id": "cleared"}], moments)
     assert not extra and "credit" in instruction
     assert format_edit.receipt(fmt, shots, moments)["state"] == "needs_input"
+
+
+def test_credited_reaction_keeps_a_short_tail_through_the_last_caption():
+    fmt = replace(formats.BY_ID["sourced-reaction"], asset_mode="owned", source_credit="Studio test")
+    shots = _shots("Source. A fired sample.", "Take a closer look.")
+    shots[-1]["out_out"] += 0.8  # phone stops after the final phrase
+    beats, _, _ = format_edit.ensure_beats([], shots, fmt)
+    inserts, _ = format_edit.finishing(fmt, shots, [{"id": "credited"}], beats)
+    spec = compose_plan.build({"moments": inserts, "caption_gap_s": 0.75},
+                              {"shots": shots, "duration": shots[-1]["out_out"]})
+    assert spec["items"][0]["windows"] == [(0, shots[-1]["out_out"])]
+    assert spec["captions"][-1]["t1"] == shots[-1]["out_out"]
+
+
+@pytest.mark.parametrize(("slug", "speech", "phrase"), [
+    ("progress-series", "Day one. Choose a cup finish.", "DAY one."),
+    ("comment-test", "Test the glaze on a sample.", "TEST the glaze"),
+    ("search-demo", "Try two fired test tiles.", "TRY two fired"),
+    ("never-again", "Three. Choosing before I see the cup.", "THREE"),
+])
+def test_a_spoken_cue_keeps_its_phrase_and_does_not_swallow_the_next_chunk(slug, speech, phrase):
+    shots = _shots(speech)
+    beats, _, _ = format_edit.ensure_beats([], shots, formats.BY_ID[slug])
+    checked, reasons = reels.clean_moments(beats, shots, "en")
+    assert not reasons
+    spec = compose_plan.build({"moments": checked}, {"shots": shots, "duration": shots[-1]["out_out"]})
+    first = spec["items"][0]
+    assert first["m"]["text"] == phrase
+    assert first["t1"] <= spec["captions"][1]["t0"]
+    assert not any(a <= spec["captions"][1]["t0"] < b for a, b in spec["hide_cap"])
+
+
+@pytest.mark.parametrize(("slug", "speech", "remaining"), [
+    ("blind-comparison", "A. The dark cup has a satin finish.", "The dark cup"),
+    ("day-in-the-life", "At 8:30 am we shape the first cup.", "we shape"),
+])
+def test_short_label_and_time_leave_the_following_caption_visible(slug, speech, remaining):
+    shots = _shots(speech)
+    if slug == "day-in-the-life":
+        for w in shots[0]["owords"]:
+            w["s"] *= 0.7
+            w["e"] *= 0.7
+    moments, _, _ = format_edit.ensure_beats([], shots, formats.BY_ID[slug])
+    spec = compose_plan.build({"moments": moments}, {"shots": shots, "duration": shots[-1]["out_out"]})
+    cap = next(c for c in spec["captions"] if remaining in c["text"])
+    active = [it for it in spec["items"] if it["t0"] <= cap["t0"] < it["t1"]]
+    assert not active or any(remaining in item["m"]["text"] for item in active)

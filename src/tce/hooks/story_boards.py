@@ -247,11 +247,13 @@ def _bracket(b, lines, i, t):
     b.title("?", y=395, w=188)
 
 
-def _duo(b, style, lines, i, original):
+def _duo(b, style, lines, i, original, t):
     if style == "guess-a-b":
         pair = [re.sub(r"^[AB][.:]?\s*", "", s) if n < i else "" for n, s in enumerate(lines[1:3])]
         winner = re.search(r"\b([AB])\b", lines[3])
         active = (ord(winner[1]) - 65 if winner else -1) if i == 3 else i - 1
+        if i == 2 and t >= 1.0:  # The silent guess follows B, before either answer wins.
+            active = -1
         if original:
             pair = ["Starts at 4:00" if i else "", "Seated by 3:50" if i >= 2 else ""]
         b.columns(["A", "B"], [_short(x) for x in pair], active)
@@ -357,7 +359,7 @@ def draw(fmt, i, t, caption="", mode="line"):
     elif style == "three-roles":
         b.columns(["Playlist", "DJ", "Host"] if original else ["A", "B", "C"], active=i - 1)
     elif style in {"guess-a-b", "input-result", "parallel-plans", "two-solutions"}:
-        _duo(b, style, lines, i, original)
+        _duo(b, style, lines, i, original, t)
     elif style == "deny-the-action":
         if i == 0:
             caption = ""
@@ -439,8 +441,6 @@ def draw(fmt, i, t, caption="", mode="line"):
     elif style == "mystery-pockets":
         if i == 3 and t >= 0.49:
             b.title("Host’s emergency kit" if original else _short(line.rstrip(".").split(".")[-1]))
-    elif style == "doorway" and i == 3:
-        caption = ""
     if caption:
         b.caption(caption)
     return b.image

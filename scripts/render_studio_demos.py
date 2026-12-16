@@ -257,7 +257,13 @@ def render(selected=()):
         renderer = OpeningRenderer(plan, SIZE, scene.frame, scene.mask, pictures, "#ffe593")
         captions = []
         if hook.id == "big-number":
-            captions = compose_plan.captions(number_caption_shots(plan, shots), gap_s=0.24)
+            # The three spoken phrases in words.json start with capitals.
+            # Removing the number must not pull "One" into "folded blades".
+            anchors = [
+                {"text": word["text"], "from_edit_s": word["s"], "edit_s": word["s"]}
+                for word in words if word["text"][:1].isupper()
+            ]
+            captions = compose_plan.captions(number_caption_shots(plan, shots), gap_s=0.24, anchors=anchors)
         if replay.active(plan) or hook.id in {"outline-behind-title", "split-screen"}:
             grouped = replay.split_shots(plan, shots) if replay.active(plan) else shots
             captions = title_captions(plan, compose_plan.captions(grouped, gap_s=0.24))

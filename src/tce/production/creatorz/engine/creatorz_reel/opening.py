@@ -684,7 +684,16 @@ class OpeningRenderer:
                 if _same_view(a, b):
                     self.reason = "Both views show the same frame. Pick a different After or record just that view."
                     return frame
-            comparing = t < min(1.75, p["end_s"] * 0.63)
+            display = p["end_s"]
+            if hid == "split-screen" and words:
+                # If the camera has a quiet lead, fit the two stills into that
+                # lead. A frozen After must not mouth the live introduction.
+                voice_at = words[0]["s"]
+                if 1.35 <= voice_at < display:
+                    display = voice_at
+                    if t >= display:
+                        return frame
+            comparing = t < min(1.75, display * 0.63)
             if hid == "blind-ab":
                 winner = p.get("winner", "B")
                 panels = [(a, "A"), (b, "B")] if comparing else [(a if winner == "A" else b, winner)]

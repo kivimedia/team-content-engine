@@ -717,10 +717,10 @@ SOURCED_REACTION = Format(
     steps=(
         Step("open", "The source", "Begin with Source and name the creator or publication and the specific claim.",
              ("Record yourself beside space for the source.", "Attach one cleared picture. With multiple pictures, match its note to the source credit exactly."),
-             screen="Your image and credit open on Source.", word="source"),
+             screen="Your image and credit open on SOURCE.", word="source"),
         Step("response", "Your reading", "Begin with Take and explain the part you can verify.",
              ("Say the detail as written; the edit holds the source beside you.", "Keep your eyes on the lens."),
-             screen="Your response plays beside the credited source.", word="take"),
+             screen="On TAKE, your response plays beside the credited source.", word="take"),
         Step("close", "The takeaway", "Say what the viewer should check next.",
              ("Show your own example.", "Keep the source credit legible."),
              screen="Your words as captions."),

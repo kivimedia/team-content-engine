@@ -68,8 +68,11 @@ def test_comparison_preserves_edges_rejects_duplicate_and_reveals_full_after():
     good = render(p, lambda t: before if t < 2 else after)
     pair = good.draw(BASE, 0.5)
     assert good.receipt()["state"] == "applied"
-    assert (0, 255, 0, 255) in pair.crop((0, 0, 135, 480)).get_flattened_data()
-    assert (255, 0, 255, 255) in pair.crop((135, 0, 270, 480)).get_flattened_data()
+    def colors(box):
+        return {pixel for _, pixel in pair.crop(box).getcolors(SIZE[0] * SIZE[1])}
+
+    assert (0, 255, 0, 255) in colors((0, 0, 135, 480))
+    assert (255, 0, 255, 255) in colors((135, 0, 270, 480))
     assert good.draw(BASE, 2.5).getpixel((261, 200)) == after.getpixel((261, 200))
 
 
@@ -260,3 +263,73 @@ def test_replay_measurement_follows_final_voice_and_actual_duration():
     assert duration == emitted and duration != 8
     assert "atrim=start=4.75000000" in voice
     assert measure.voice_timeline(p, {}, 8) == (8, "")
+
+
+def test_automatic_freeze_uses_a_settled_frame_inside_the_spoken_word():
+    auto = recipe("freeze-stamp", "Balance the light", (0.1, 0.35, 0.65))
+    explicit = recipe("freeze-stamp", "Balance the light", (0.1, 0.35, 0.65), keyword="balance")
+    assert 0.1 < auto["cue_s"] < auto["words"][0]["e"]
+    assert auto["cue_s"] - 0.1 <= 0.181
+    assert explicit["cue_s"] == 0.1
+
+
+@pytest.mark.parametrize("marker", [0.55, 1.0])
+def test_replay_reanchors_mid_word_and_pause_without_repeating_the_explanation(marker):
+    from tce.production.creatorz.engine.creatorz_reel import compose_plan
+
+    # A short spoken reaction, a pause, the cause, then the actual fix.
+    # Old cuts left two saved markers inside the pause and a later word.
+    text = "Ah! The lid leaks. Instead, close it slowly."
+    words = [
+        {"text": word, "s": start, "e": end}
+        for word, (start, end) in zip(text.split(), [
+            (0.21, 0.86), (1.5, 1.75), (1.75, 2), (2, 2.7),
+            (4, 4.35), (4.7, 4.9), (4.9, 5.4), (5.4, 6),
+        ])
+    ]
+    shots = [{"out_in": 0, "out_out": 7, "owords": words, "text": text}]
+    p = edit_open.recipe(BY_ID["mistake-replay"], shots, inputs={"mistake_s": marker, "correction_s": 5})
+    assert p["mistake_s"] == 0
+    assert 1 <= p["mistake_length"] <= 1.10
+    assert 1.3 <= p["correction_s"] <= 1.4
+    caps = compose_plan.captions(replay.split_shots(p, shots), gap_s=0.25)
+    mapped = replay.captions(p, replay.output_duration(p), [(c["t0"], c["t1"], c["text"]) for c in caps])
+    assert " ".join(t for _, _, t in mapped) == "Ah! " + text
+    assert replay.source_time(p, replay.prefix_end(p)) == p["correction_s"]
+
+
+def test_mux_keeps_terminal_countdown_frames_and_recorded_tail(tmp_path):
+    """A 79-frame H.264 overlay and 126398 samples used to lose two frames at AAC mux."""
+    import json
+    import shutil
+    import subprocess
+    from tce.production.creatorz.engine.creatorz_reel import mix
+
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg and ffprobe required")
+
+    def run(*args):
+        return subprocess.check_output(["ffmpeg", "-v", "error", "-nostdin", *map(str, args)])
+
+    overlay = tmp_path / "overlay.mp4"
+    voice = tmp_path / "mix.wav"
+    final = tmp_path / "final.mp4"
+    run("-f", "lavfi", "-i", "testsrc2=size=96x160:rate=30",
+        "-vf", "drawbox=0:0:96:50:color=white:t=fill:enable='gte(n,77)'",
+        "-frames:v", 79, "-c:v", "libx264", "-threads", 1, "-pix_fmt", "yuv420p", overlay)
+    run("-f", "lavfi", "-i", "sine=frequency=410:sample_rate=48000",
+        "-af", "atrim=end_sample=126398", "-c:a", "pcm_s16le", voice)
+    subprocess.run(mix.final_cmd(str(overlay), str(voice), str(final)), check=True,
+                   capture_output=True, stdin=subprocess.DEVNULL)
+
+    def raw(file):
+        return run("-i", file, "-an", "-f", "rawvideo", "-pix_fmt", "rgb24", "-threads", 1, "-")
+
+    before, after = raw(overlay), raw(final)
+    assert len(after) == len(before) == 79 * 96 * 160 * 3
+    assert before == after
+    streams = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "json", str(final)
+    ]))["streams"]
+    assert {s["codec_type"] for s in streams} == {"audio", "video"}
+    assert all(abs(float(s["duration"]) - 79/30) < 0.003 for s in streams)

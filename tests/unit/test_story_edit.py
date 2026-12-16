@@ -46,6 +46,34 @@ def test_roles_record_in_blocks_but_cut_in_dialogue_order():
     assert all(len(s.views) == 3 for s in roles)
 
 
+def test_doorway_captions_narration_then_holds_clear_view():
+    fmt = _fmt("doorway")
+    clips = _clips(fmt)
+    reveal = editor._timeline(fmt, clips)[-1]
+    assert reveal.voice == "line-4"
+    assert reveal.seconds - clips[reveal.voice].duration >= 0.8
+    for fraction, phrase in boards.caption_pages(fmt["lines"][reveal.line]):
+        frame = boards.draw(fmt, reveal.line, fraction, phrase)
+        bounds = frame.getbbox()
+        assert bounds and bounds[1] > frame.height // 2, phrase
+    assert boards.draw(fmt, reveal.line, 1.0, "").getbbox() is None
+
+
+def test_guess_a_b_hold_gives_neither_option_away():
+    fmt = _fmt("guess-a-b")
+    speaking = boards.draw(fmt, 2, 0.5, "B.")
+    hold = boards.draw(fmt, 2, 1.0, "")
+    reveal = boards.draw(fmt, 3, 0, "I choose B.")
+    # Check the fill of both headers and answers, away from the glyphs.
+    for y in (198, 288):
+        left, right = (85, y), (565, y)
+        assert speaking.getpixel(left) != speaking.getpixel(right)
+        assert hold.getpixel(left) == hold.getpixel(right) == speaking.getpixel(left)
+        assert reveal.getpixel(right) == speaking.getpixel(right)
+    assert hold.getpixel((700, 337))[3] == 0
+    assert reveal.getpixel((700, 337))[3] > 0
+
+
 def test_actual_sound_before_every_answer_and_no_music():
     fmt = _fmt("guess-by-sound")
     scenes = editor._timeline(fmt, _clips(fmt))

@@ -1502,7 +1502,7 @@ async def _render_creatorz(
     if fmt is not None:  # T-25834: so does a trend format
         # Distinct approved packet versions can share footage and have different spoken anchors.
         anchors = hashlib.sha256(repr((getattr(fmt, "approved_lines", ()), getattr(fmt,"asset_mode",None), getattr(fmt,"source_credit",None))).encode()).hexdigest()[:12]
-        key = f"{key}-{fmt.id}-studio5-{anchors}"
+        key = f"{key}-{fmt.id}-studio6-{anchors}"
 
     async def ask(prompt: str, system: str, schema: dict[str, Any], try_no: int) -> dict[str, Any]:
         try:

@@ -312,7 +312,7 @@ def reel_plan(
 # ---------------------------------------------------------------- the moments
 _COMMON = {"at", "until", "sound", "gain"}
 _ALLOWED: dict[str, set[str]] = {
-    "headline": _COMMON | {"text", "color", "look", "place", "size", "check", "book_title", "beat_grid"},
+    "headline": _COMMON | {"text", "color", "look", "place", "size", "check", "book_title", "beat_grid", "trend_cue"},
     "strike": {"target", "at", "until", "sound", "gain"},
     "pair": _COMMON | {"light", "bold", "color", "size", "bold_at"},
     "badge": _COMMON | {"text", "color", "side"},
@@ -640,6 +640,7 @@ async def get_moments(
             if now <= was:
                 moments, answer = better, second
     for moment in moments:
+        moment.pop("trend_cue", None)
         moment.pop("beat_grid", None)
         moment.pop("book_title", None)
         moment.pop("response_at", None)

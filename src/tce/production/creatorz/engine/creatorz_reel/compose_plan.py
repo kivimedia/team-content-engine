@@ -178,6 +178,44 @@ def face_union(shots):
             'eye_y': min(f['eye_y'] for f in fs), 'fh': max(f['fh'] for f in fs), 'fw': max(f['fw'] for f in fs)}
 
 
+def _spoken_phrase(it, caps):
+    """A label may replace its own spoken phrase, never the following caption."""
+    m, start = it['m'], it['t0']
+    index = next((i for i, c in enumerate(caps) if c['t0'] <= start < c['t1']), None)
+    if index is None:
+        return
+    cap = caps[index]
+    end = cap['t1']
+    label = m['text']
+    words = cap['text'].split()
+    cue = bare(str(m['at'].get('word', ''))) if isinstance(m.get('at'), dict) else ''
+    keys = [bare(word) for word in words]
+    # A and B are often transcribed as their own very short sentence. Pair each
+    # with its immediate description instead of flashing a single letter.
+    if (len(label) == 1 and len(words) == 1 and end - start < 0.45 and index+1 < len(caps)
+            and caps[index+1]['t0'] <= end+0.04 and caps[index+1]['t0'] < it['t1']):
+        following = caps[index+1]
+        label += '. ' + following['text']
+        end = following['t1']
+    elif cue in keys:
+        # Preserve the words after the label in the same spoken chunk, e.g.
+        # "DAY one." and "TEST the glaze". Amounts and times can span words.
+        pos = keys.index(cue) + 1
+        if m['trend_cue'] == 'value':
+            value = [bare(word) for word in label.split()]
+            if cue in value:
+                for word in value[value.index(cue)+1:]:
+                    if pos >= len(keys) or keys[pos] != word:
+                        break
+                    pos += 1
+        if pos < len(words):
+            label += ' ' + ' '.join(words[pos:])
+    it['m'] = {**m, 'text': label}
+    it['t1'] = min(it['t1'], end)
+    if it['t1'] - start < 1.0:
+        it['entry'] = 1
+
+
 def apply_slot(it, spec):
     """A front headline takes its slot. One that has to take the caption line holds it for a beat, captions off."""
     if it['slot'][0] == 'swap':
@@ -244,6 +282,8 @@ def build(plan, edit):
         it['face'], it['cap_y'] = face_union(sel), line_for(sel)
         snd, gain = m.get('sound', 'whoosh'), m.get('gain', -6)
         if kind == 'headline':
+            if m.get('trend_cue'):
+                _spoken_phrase(it, caps)
             if m.get('book_title'):
                 it['entry'] = 1
             place = m.get('place', 'sky')
@@ -308,6 +348,10 @@ def build(plan, edit):
                 if m.get('source_credit') and m.get('response_at') and 'until' in m:
                     hold = it['t1'] - it['t0']
                     it['entry'] = 0
+                    # The last caption stays in its source column through the camera-stop pause.
+                    if (caps and it['t1'] >= shots[-1]['out_out'] - 0.001
+                            and caps[-1]['t0'] >= it['t0'] and 0 < it['t1'] - caps[-1]['t1'] <= 1.5):
+                        caps[-1]['t1'] = it['t1']
                 else:
                     hold = min(INSERT_MAX, it['t1'] - it['t0']) if 'until' in m else m.get('hold', INSERT_HOLD)
                 it['windows'] = [(it['t0'], round(min(it['t1'], it['t0'] + hold), 3))]
