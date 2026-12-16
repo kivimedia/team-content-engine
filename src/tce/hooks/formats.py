@@ -264,7 +264,7 @@ BOOK_ALPHABET = Format(
         "what you have read without saying you are well read, and every book is a reason to comment.",
     example_query="book for every letter of the alphabet",
     song="No song needed. A light beat under it helps the pace, never over your words.",
-    edit="The edit puts each letter and the book's title on screen as you say it.",
+    edit="Each approved letter and title appears together while you say it, even across cuts.",
     real=(
         Example(
             "CbLcktSjfNE", "@LillianGraceReads", "Seeing if I have a book for all the letters of the alphabet!",
@@ -293,18 +293,18 @@ BOOK_ALPHABET = Format(
         ),
         Step(
             "first", "The first letters",
-            "Letter, then the book, then three or four words on why, for the first few letters. Use only books "
-            "named in the topic or script; where none are named, write the letter with a blank for you to fill.",
+            "Say one pair as A for followed by the full title. End the sentence. "
+            "Give your reason in a separate sentence. Use only books named in the topic or script.",
             (
                 "Hold each book up to the lens as you name it, then put it down.",
-                "Keep the pace quick: one breath for each letter.",
+                "Hold one book still for two seconds while you read its title.",
                 "Eyes back on the lens between books.",
             ),
             screen="The letter and the book's title, one at a time.",
         ),
         Step(
             "middle", "The middle letters",
-            "Same pace for the next letters. One of them gets a little more: the book you would give a client.",
+            "Say the next letter, then for, then one complete title. Pause before your reason.",
             (
                 "Lean in a little for the one that matters most.",
                 "Hold it up a beat longer than the others.",
@@ -315,7 +315,7 @@ BOOK_ALPHABET = Format(
         ),
         Step(
             "last", "The last letter",
-            "The last letter you get to, and the book you would read again first.",
+            "Say the last letter, then for, then one full title. Say why in a separate sentence.",
             (
                 "Slow down for the last one.",
                 "Hold the book next to your face, looking into the lens.",
@@ -713,14 +713,14 @@ SOURCED_REACTION = Format(
     why="A viewer sees the source and can distinguish what it shows from your interpretation.",
     example_query="green screen reaction creator clip",
     song="Record your own voice. Use platform audio only in its native editor.",
-    edit="SOURCE and TAKE label the commentary. A selected creator-owned picture can be inserted at the source cue. Finish a platform-only remix in its native editor.",
+    edit="Show the cleared image and credit from Source through your response. Finish platform-only remixes in the native editor.",
     steps=(
         Step("open", "The source", "Begin with Source and name the creator or publication and the specific claim.",
-             ("Record yourself beside space for the source.", "Use your own image or one cleared for reuse."),
-             screen="SOURCE on your spoken cue.", word="source"),
+             ("Record yourself beside space for the source.", "Attach one cleared picture. With multiple pictures, match its note to the source credit exactly."),
+             screen="Your image and credit open on Source.", word="source"),
         Step("response", "Your reading", "Begin with Take and explain the part you can verify.",
              ("Say the detail as written; the edit holds the source beside you.", "Keep your eyes on the lens."),
-             screen="TAKE on your spoken cue.", word="take"),
+             screen="Your response plays beside the credited source.", word="take"),
         Step("close", "The takeaway", "Say what the viewer should check next.",
              ("Show your own example.", "Keep the source credit legible."),
              screen="Your words as captions."),
@@ -740,17 +740,17 @@ BEAT_MONTAGE = Format(
     what="Capture three distinct views of one transformation and cut between them on a repeating beat.",
     why="The repeated rhythm makes each visual change easy to anticipate.",
     example_query="beat sync photo montage transitions",
-    song="TCE adds its own timed ticks. Add platform-licensed music in that platform's editor.",
-    edit="Timed transitions and original ticks mark the beat grid in the edit.",
+    song="TCE adds an original 120 BPM rhythm. Add platform music in its native editor.",
+    edit="TCE cuts distinct views on half-second beats and keeps your whole spoken line.",
     steps=(
         Step("open", "The starting shot", "Show the starting state and say Before.",
-             ("Hold the subject still.", "Record a little lead-in."),
+             ("Start with a wide shot of one action.", "Pause for half a second after your line."),
              screen="BEFORE on your spoken cue.", word="before"),
         Step("process", "The change", "Say Change and show the action from a different angle.",
-             ("Fill the frame with the moving detail.", "Let each shot last several beats."),
+             ("Move closer so the action fills the frame.", "Pause for half a second after your line."),
              screen="CHANGE on your spoken cue.", word="change"),
         Step("close", "The reveal", "Say After, then hold the final result.",
-             ("Match the first framing.", "Leave enough time for the final beat."),
+             ("Switch to a third view and show the result.", "Hold for two seconds so the reveal stays readable."),
              screen="AFTER on your spoken cue.", word="after"),
     ),
     real=(

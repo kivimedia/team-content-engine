@@ -293,13 +293,37 @@
   const safe = v => typeof v === 'string' && /^https:\/\//.test(v);
   const interval = ms => new Promise(done=>setTimeout(done,ms));
 
-  window.tceBusinessTrends = function (root,{api,esc,prefix}) {
+  window.tceBusinessTrends = function (root,{api,esc,prefix,scope}) {
     const ready=root.querySelector('[data-ready]'), result=root.querySelector('[data-measure]'),
           research=root.querySelector('[data-weekly]');
     const say = (node,msg)=>{const line=node.querySelector('[role=status]');if(line)line.textContent=msg;};
     const btn=(action,text,extra='')=>'<button type="button" class="btn '+extra+'" data-business="'+action+'">'+esc(text)+'</button>';
     const status='<p class="business-status" role="status"></p>';
     let scripts=[],index=0,drafts={},busy=false,writing=false,clock=0,entered=performance.now(),visible=!document.hidden;
+    let book,confirmations={},editing=null,older={};
+    function restore(saved) {
+      const selected=scripts.findIndex(s=>s.id===saved.selected);
+      if(selected>=0)index=selected;
+      drafts=saved.drafts || {};
+      confirmations=saved.confirmations || {};
+      older=saved.older || {};
+      editing=saved.editing;
+      paint();
+      if(editing?.id===scripts[index]?.id)edit(editing.lines);
+    }
+    function save(lazy=false){
+      const s=scripts[index];if(!s || !book)return;
+      const lines=[...ready.querySelectorAll('.read-lines textarea')].map(e=>e.value);
+      const confirmation=ready.querySelector('[data-confirm-fact]');
+      if(confirmation)confirmations[s.id]=confirmation.checked;
+      editing=lines.length?{id:s.id,lines}:null;
+      const labels={...older};
+      for(const script of scripts)if(drafts[script.id] || editing?.id===script.id)labels[script.id]=script.title || script.kind;
+      return book.save({selected:s.id, drafts, editing, confirmations,older:labels},lazy);
+    }
+    ready.addEventListener('input',e=>{
+      if(e.target.matches('.read-lines textarea,[data-confirm-fact]'))save(true);
+    });
     const tick=()=>{
       let now=performance.now();
       if(visible && ready.getBoundingClientRect().bottom>0 && ready.getBoundingClientRect().top<innerHeight)
@@ -320,11 +344,21 @@
         (s.confirmation?'<label class="business-check"><input type="checkbox" data-confirm-fact> '+esc(s.confirmation)+'</label>':'')+
         '<div class="business-actions">'+btn('record','Record this script','primary')+btn('edit','Edit words','quiet')+
         btn('refresh','Write three new scripts','quiet')+'</div>'+status;
+      const confirmation=ready.querySelector('[data-confirm-fact]');
+      if(confirmation)confirmation.checked=!!confirmations[s.id];
+      for(const id of Object.keys(older)){
+        if(scripts.some(item=>item.id===id))continue;
+        const old=editing?.id===id ? editing.lines : drafts[id];
+        if(!Array.isArray(old))continue;
+        ready.insertAdjacentHTML('beforeend','<details><summary>Previous draft · '+esc(older[id])+'</summary><p>These words belong to an earlier script. Review and copy any lines you want to keep.</p>'+
+          old.map(line=>'<p><q>'+esc(line)+'</q></p>').join('')+'</details>');
+      }
+      if(book)book.mount();
       ready.querySelector('[data-business=refresh]').disabled=writing;
       if(writing)say(ready,'Writing from your workspace sources. You can still record this version.');
     }
-    function edit(){
-      const script=scripts[index],lines=drafts[script.id]||script.lines;
+    function edit(working){
+      const script=scripts[index],lines=working || drafts[script.id]||script.lines;
       ready.querySelector('.read-lines').innerHTML=lines.map((l,n)=>'<label>Line '+(n+1)+
         '<textarea dir="auto" maxlength="600" rows="2">'+esc(l)+'</textarea></label>').join('');
       ready.querySelector('.business-actions').innerHTML=btn('keep','Use these words','primary')+btn('cancel','Cancel');
@@ -335,7 +369,12 @@
       try {
         const data=await api('/hooks/business/scripts');
         if(!root.isConnected)return;
-        scripts=data.scripts || []; index=0; paint();
+        scripts=data.scripts || []; index=0;
+        let applied=false;
+        book=await window.TCEStudio.rehearsal(api,scope,'pilot-scripts',ready,saved=>{applied=true;restore(saved);});
+        if(!root.isConnected)return;
+        if(!applied)paint();
+        book.mount();
         if(data.writer?.state==='writing'&&!writing)void refresh(true);
       }catch(e){ready.innerHTML='<p>'+esc(e.message || 'Could not read the scripts.')+'</p>'+btn('load','Retry scripts')+status;}
     }
@@ -363,6 +402,7 @@
     async function record(){
       const s=scripts[index], check=ready.querySelector('[data-confirm-fact]');
       if(busy||!s)return;
+      if(book?.conflict)return say(ready,'Compare the two drafts before recording.');
       if(check&&!check.checked){say(ready,'Check the detail above before recording.');check.focus();return;}
       busy=true;tick(); const controls=[...ready.querySelectorAll('button:not(:disabled)')];
       controls.forEach(b=>b.disabled=true);say(ready,'Checking the script and preparing your reader.');
@@ -382,17 +422,17 @@
     }
     ready.addEventListener('click',e=>{
       const b=e.target.closest('button'); if(!b||b.disabled||busy)return;
-      if(b.hasAttribute('data-index')){if(ready.querySelector('textarea'))return say(ready,'Keep or cancel your changes first.');index=Number(b.dataset.index);paint();return;}
+      if(b.hasAttribute('data-index')){if(ready.querySelector('textarea'))return say(ready,'Keep or cancel your changes first.');index=Number(b.dataset.index);paint();save();return;}
       switch(b.dataset.business){
         case 'load': drafts={};void load();break;
         case 'refresh':void refresh(false);break;
         case 'record':void record();break;
         case 'edit':edit();break;
-        case 'cancel':paint();break;
+        case 'cancel':paint();save();break;
         case 'keep': {
           const lines=[...ready.querySelectorAll('textarea')].map(t=>t.value.trim());
           if(lines.some(l=>!l))return say(ready,'Each spoken line needs words.');
-          drafts[scripts[index].id]=lines; paint(); break;
+          drafts[scripts[index].id]=lines; confirmations[scripts[index].id]=false;paint();save(); break;
         }
       }
     });

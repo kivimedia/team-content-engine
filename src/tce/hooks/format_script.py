@@ -186,9 +186,11 @@ async def fill(sm: Any, ws: uuid.UUID, week: str, format_id: str, candidate_id: 
     if fmt is None:
         return {"state": "failed", "detail": "That format is not in the studio."}
 
+    request_id = (format_library.current(ws,week,format_id) or {}).get("request_id")
+
     async def say(state: str, detail: str, **extra: Any) -> dict[str, Any]:
         script = {"state": state, "detail": detail, **extra}
-        await format_library.set_script(ws, week, format_id, candidate_id, script)
+        await format_library.set_script(ws, week, format_id, candidate_id, script, **({"expected_request":request_id} if request_id else {}))
         return script
 
     await say("writing", f"Writing the {fmt.name} script from this video's topic.")

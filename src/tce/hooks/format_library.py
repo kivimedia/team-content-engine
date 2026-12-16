@@ -59,13 +59,16 @@ def _place(videos: list[dict[str, Any]], taken: set[str]) -> tuple[str | None, s
 
 
 async def pick(
-    ws: uuid.UUID, week: str, format_id: str, lineup: dict[str, Any], candidate_id: str | None = None
+    ws: uuid.UUID, week: str, format_id: str, lineup: dict[str, Any], candidate_id: str | None = None, request_id: str | None = None
 ) -> dict[str, Any]:
     """Put a format on one video of this week. TCE chooses the video unless he names one."""
     _get(format_id)
     videos = library.week_videos(lineup)
     async with library._LOCK:
         data = library.read_store(ws)
+        previous = next((p for p in _picks(data,week) if p.get("format_id")==format_id), {})
+        if library.intent(data, request_id, ["format", week, format_id, candidate_id], previous.get("request_id")==request_id):
+            return {**previous, "replayed":True}
         picks = [p for p in _picks(data, week) if p.get("format_id") != format_id]
         if candidate_id is not None:
             if candidate_id not in {v["candidate_id"] for v in videos}:
@@ -76,6 +79,10 @@ async def pick(
             chosen, why = _place(videos, taken)
             by = "tce"
         entry = {"format_id": format_id, "candidate_id": chosen, "why": why, "chosen_by": by, "at": library._now()}
+        if request_id:
+            entry["request_id"] = request_id
+            if chosen:
+                entry["script"] = {"state":"writing","at":library._now(),"detail":"Preparing the selected script."}
         picks.append(entry)
         _put(data, week, picks)
         library.write_store(ws, data)
@@ -95,7 +102,7 @@ def current(ws: uuid.UUID, week: str, format_id: str) -> dict[str, Any] | None:
 
 
 async def set_script(
-    ws: uuid.UUID, week: str, format_id: str, candidate_id: str, script: dict[str, Any]
+    ws: uuid.UUID, week: str, format_id: str, candidate_id: str, script: dict[str, Any], *, expected_request=None
 ) -> bool:
     """Write the script on the pick that is still on that video: a pick moved
     meanwhile is not overwritten by a stale writer."""
@@ -104,6 +111,8 @@ async def set_script(
         picks = _picks(data, week)
         for entry in picks:
             if entry.get("format_id") == format_id and entry.get("candidate_id") == candidate_id:
+                if expected_request and expected_request != entry.get("request_id"):
+                    return False
                 entry["script"] = {**script, "at": library._now()}
                 _put(data, week, picks)
                 library.write_store(ws, data)
@@ -273,6 +282,7 @@ async def page(ws: uuid.UUID, week: str, videos: list[dict[str, Any]]) -> list[d
             "steps": _steps(fmt, ""),
             "examples": (seen.get("videos") or [])[:6],
             "real": _real(fmt),
+            "request_id": (wants.get(fmt.id) or {}).get("request_id"),
             "decision": (wants.get(fmt.id) or {}).get("choice") if isinstance(wants.get(fmt.id), dict) else None,
             "decided_at": (wants.get(fmt.id) or {}).get("at") if isinstance(wants.get(fmt.id), dict) else None,
             "pick": None if entry is None else {
@@ -281,6 +291,7 @@ async def page(ws: uuid.UUID, week: str, videos: list[dict[str, Any]]) -> list[d
                 "why": entry.get("why", ""),
                 "chosen_by": entry.get("chosen_by", "tce"),
                 "script": _script_view(fmt, entry.get("script")),
+                "request_id": entry.get("request_id"),
             },
         })
     return out
@@ -374,7 +385,7 @@ def names_for_week(ws: uuid.UUID, week: str) -> dict[str, list[str]]:
 CHOICES = ("want", "pass")
 
 
-async def decide(ws: uuid.UUID, format_id: str, choice: str | None) -> dict[str, Any] | None:
+async def decide(ws: uuid.UUID, format_id: str, choice: str | None, request_id: str | None = None) -> dict[str, Any] | None:
     """His yes ("want": it goes on his big ideas list) or no ("pass") on a trend.
     None takes the decision back. Returns what is kept now."""
     _get(format_id)
@@ -383,13 +394,21 @@ async def decide(ws: uuid.UUID, format_id: str, choice: str | None) -> dict[str,
     async with library._LOCK:
         data = library.read_store(ws)
         wants = data.get("format_wants") if isinstance(data.get("format_wants"), dict) else {}
+        same = (wants.get(format_id) or {}).get("request_id")==request_id if choice else format_id not in wants
+        if library.intent(data, request_id, ["decide", format_id, choice], same):
+            return wants.get(format_id)
         if choice and (wants.get(format_id) or {}).get("choice") == choice:
+            if request_id:
+                wants[format_id]["request_id"] = request_id
+                library.write_store(ws, data)
             return wants[format_id]
         if choice is None:
             wants.pop(format_id, None)
             kept = None
         else:
             kept = {"choice": choice, "at": library._now()}
+            if request_id:
+                kept["request_id"] = request_id
             wants[format_id] = kept
         data["format_wants"] = wants
         library.write_store(ws, data)

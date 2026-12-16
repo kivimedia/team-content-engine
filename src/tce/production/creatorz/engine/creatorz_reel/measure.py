@@ -5,6 +5,8 @@ import os
 import re
 import subprocess
 
+from . import replay
+
 
 def verdicts(x):
     """x: measured numbers. Returns [(PASS|FAIL, name, detail)]."""
@@ -81,20 +83,34 @@ def _pauses(sd, voices):
     return out
 
 
+def voice_timeline(opening, events, duration):
+    """Measure the same voice spans and final duration used in the finished mix."""
+    receipt = events.get("studio_opening") or {}
+    if not replay.active(opening) or receipt.get("state") != "applied" or receipt.get("id") != opening["id"]:
+        return duration, ""
+    final = events.get("duration", replay.output_duration(opening))
+    return final, replay.audio_filter(opening, final, [(0, duration)], "[0:a]")
+
+
 def run(plan):
     import numpy as np
     work = plan['work']
     edit = json.load(open(os.path.join(work, 'edit.json'), encoding='utf8'))
     ev = json.load(open(os.path.join(work, 'events.json'), encoding='utf8'))
-    dur = edit['duration']
-    pcm = subprocess.run(['ffmpeg', '-v', 'error', '-i', os.path.join(work, 'voice.wav'), '-f', 's16le', '-ac', '1', '-ar', '48000', '-'],
+    opening = plan.get('studio_opening') or {}
+    dur, graph = voice_timeline(opening, ev, edit['duration'])
+    voice = ['-i', os.path.join(work, 'voice.wav')]
+    mapped = ['-filter_complex', graph, '-map', '[replayvoice]'] if graph else []
+    pcm = subprocess.run(['ffmpeg', '-v', 'error', *voice, *mapped, '-f', 's16le', '-ac', '1', '-ar', '48000', '-'],
                          capture_output=True, check=True).stdout
     a = np.frombuffer(pcm, np.int16).astype(np.float32) / 32768
     hop = 480
     n = len(a) // hop
     db = 20 * np.log10(np.sqrt((a[:n * hop].reshape(n, hop) ** 2).mean(1)) + 1e-12)
     on = np.where(db > plan.get('thr_db', -40))[0]
-    sd = subprocess.run(['ffmpeg', '-i', os.path.join(work, 'voice.wav'), '-af', 'silencedetect=noise=-35dB:d=0.3', '-f', 'null', '-'],
+    detect = 'silencedetect=noise=-35dB:d=0.3'
+    silence = ['-filter_complex', graph + ';[replayvoice]' + detect] if graph else ['-af', detect]
+    sd = subprocess.run(['ffmpeg', *voice, *silence, '-f', 'null', '-'],
                         capture_output=True, text=True).stderr
     ln = subprocess.run(['ffmpeg', '-i', plan['out'], '-af', 'loudnorm=I=-14:TP=-1:print_format=json', '-f', 'null', '-'],
                         capture_output=True, text=True).stderr
@@ -103,9 +119,12 @@ def run(plan):
                          '-of', 'csv=p=0', plan['out']], capture_output=True, text=True).stdout.strip()
     pops = ev['moments']
     cues = [t for t, _, _ in ev['sfx']]
+    changes = [s['out_in'] for s in edit['shots']]
+    if graph:
+        changes = [replay.prefix_end(opening)] + [t for t, in replay.events(opening, [(t,) for t in changes])]
     x = {'duration': dur, 'first_word': on[0] * 0.01 if len(on) else 9.9, 'tail': dur - (on[-1] + 1) * 0.01 if len(on) else 9.9,
          'pauses': _pauses(sd, ev.get('voices') or []),
-         'still_max': gaps([s['out_in'] for s in edit['shots']] + pops + ev['flashes'], dur),
+         'still_max': gaps(changes + pops + ev['flashes'], dur),
          'text_gap_max': gaps(pops + ev.get('ticks', []), dur),
          'scales': [s['scale'] for s in edit['shots']], 'lufs': float(m['input_i']), 'tp': float(m['input_tp']), 'video': pr,
          'silent_pops': [t for t in pops if not any(abs(t - c) <= 0.12 for c in cues)], 'sky': ev.get('sky', []),
@@ -113,6 +132,10 @@ def run(plan):
          'length_range': tuple(plan.get('length_range', (20, 90))), 'fps': plan.get('fps', 25)}
     res = verdicts(x)
     words = sum(len(s['owords']) for s in edit['shots'])
+    if graph:
+        words = sum(source <= w['s'] < source + end - start
+                    for start, end, source in replay.segments(opening, dur) if source is not None
+                    for shot in edit['shots'] for w in shot['owords'])
     res.append(('INFO', 'pace', f'{words / dur * 60:.0f} words/min'))
     json.dump(res, open(os.path.join(work, 'checklist.json'), 'w', encoding='utf8'), indent=1, ensure_ascii=False)
     for v in res:

@@ -58,8 +58,7 @@
     "The practice clip could not load. Try again.": "Le clip d'entraînement n'a pas pu se charger. Réessayez.",
     "Watch TCE edit the practice clip": "Voir TCE monter le clip d'entraînement",
     "Watch TCE edit this format": "Voir TCE monter ce format",
-    "Studio example made with original ceramic images and synthetic audio.":
-      "Exemple du studio réalisé avec des images originales de céramique et un son de synthèse.",
+    "Studio illustration with original animation and synthetic audio. Your edit uses your recording.": "Illustration du studio avec animation originale et audio de synthèse. Votre montage utilise votre enregistrement.",
     "Finish as a credited remix in the original platform": "Terminer en remix crédité sur la plateforme d'origine",
     "Finish this remix in the original app.": "Terminez ce remix dans l'application d'origine.",
     "What makes a paper pinwheel spin?": "Qu'est-ce qui fait tourner un moulin à vent en papier ?",

@@ -49,6 +49,38 @@ _writers: dict[uuid.UUID, asyncio.Task] = {}
 _states: dict[uuid.UUID, dict] = {}
 
 
+def _writer_state(ws):
+    import json
+    try:
+        return json.loads((library.store_path(ws).parent / "business-writer.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return _states.get(ws, {"state":"idle"})
+
+
+def _save_writer(ws, state):
+    import json
+    from datetime import UTC, datetime
+    path = library.store_path(ws).parent / "business-writer.json"
+    path.parent.mkdir(parents=True,exist_ok=True)
+    state = {**state, "at":datetime.now(UTC).isoformat()}
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(state),encoding="utf-8")
+    temp.replace(path)
+    _states[ws] = state
+
+
+def recover_writer(sm, ws, cutoff):
+    from datetime import datetime
+    saved = _writer_state(ws)
+    if ws in _writers or saved.get("state") != "writing":
+        return
+    age = (cutoff - datetime.fromisoformat(saved["at"])).total_seconds()
+    if 0 < age < 300:
+        _writers[ws] = asyncio.create_task(_write(sm, ws))
+    elif age >= 300:
+        _save_writer(ws, {"state":"failed","message":"Script writing was interrupted. Retry with your saved choices."})
+
+
 async def _write(sm, ws):
     try:
         await asyncio.wait_for(ready_scripts.refresh(sm, ws), timeout=270)
@@ -62,7 +94,7 @@ async def _write(sm, ws):
         }
     finally:
         _writers.pop(ws, None)
-    _states[ws] = state
+    _save_writer(ws, state)
 
 
 async def start(sm, ws, body: Start):
@@ -121,7 +153,7 @@ def routes(access):
         try:
             return {
                 **await ready_scripts.page(sm, ws),
-                "writer": _states.get(ws, {"state": "idle"}),
+                "writer": _writer_state(ws),
             }
         except library.HookError as exc:
             raise _error(exc) from None
@@ -131,16 +163,16 @@ def routes(access):
         ws: uuid.UUID = Depends(access), sm: Any = Depends(get_editorial_sessionmaker)
     ):
         if ws not in _writers:
-            _states[ws] = {
+            _save_writer(ws, {
                 "state": "writing",
                 "message": "Writing three scripts using your workspace sources.",
-            }
+            })
             _writers[ws] = asyncio.create_task(_write(sm, ws))
         return _states[ws]
 
     @router.get("/writer")
     async def writer(ws: uuid.UUID = Depends(access)):
-        return _states.get(ws, {"state": "idle"})
+        return _writer_state(ws)
 
     @router.post("/record")
     async def record(

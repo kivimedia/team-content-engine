@@ -6,7 +6,7 @@ from . import layout
 from .plan import resolve, cue_pick, CueError
 
 W, H = layout.W, layout.H
-CAP_Y = layout.CAP_Y              # C1 captions with no face found: chest height, 62% of 1920
+CAP_Y = layout.CAP_Y              # low caption baseline, still inside the safe area
 SCENES = ('card_grid', 'card_list', 'card_stat', 'insert')   # full-screen cutaways
 SWAP_MAX = 1.2                    # a headline that takes the caption line holds it for one beat
 PRE_ROLL = 0.4                    # a caption may show this long before its first word is said
@@ -181,7 +181,9 @@ def face_union(shots):
 def apply_slot(it, spec):
     """A front headline takes its slot. One that has to take the caption line holds it for a beat, captions off."""
     if it['slot'][0] == 'swap':
-        it['t1'] = round(min(it['t1'], it['t0'] + SWAP_MAX), 3)
+        # A book takes the place of all its spoken title words, including across a cut.
+        if not it['m'].get('book_title'):
+            it['t1'] = round(min(it['t1'], it['t0'] + SWAP_MAX), 3)
         spec['hide_cap'].append((it['t0'], it['t1']))
 
 
@@ -230,6 +232,8 @@ def build(plan, edit):
                 sound(t - 0.08, m.get('sound', 'whoosh'), m.get('gain', -3))
                 continue
             t0 = resolve(m['at'], shots)
+            if kind == "insert" and m.get("source_credit") and m.get("response_at") and t0 <= PRE_ROLL:
+                t0 = 0.0
             t1 = _until(m, shots, t0)
         except CueError as e:
             raise CueError(f'moment {i} ({kind}): {e}')
@@ -240,6 +244,8 @@ def build(plan, edit):
         it['face'], it['cap_y'] = face_union(sel), line_for(sel)
         snd, gain = m.get('sound', 'whoosh'), m.get('gain', -6)
         if kind == 'headline':
+            if m.get('book_title'):
+                it['entry'] = 1
             place = m.get('place', 'sky')
             it['slot'] = layout.headline_slot(it['face'], it['cap_y'], place)
             # behind the head only where there is sky to stand in: on a tight selfie the head would hide it all
@@ -298,9 +304,16 @@ def build(plan, edit):
             elif kind == 'card_stat':
                 it['windows'] = [(it['t0'], round(min(it['t1'], it['t0'] + m.get('hold', STAT_HOLD)), 3))]
             else:
-                hold = min(INSERT_MAX, it['t1'] - it['t0']) if 'until' in m else m.get('hold', INSERT_HOLD)
+                # Only the cleared source can follow its claim across the next take.
+                if m.get('source_credit') and m.get('response_at') and 'until' in m:
+                    hold = it['t1'] - it['t0']
+                    it['entry'] = 0
+                else:
+                    hold = min(INSERT_MAX, it['t1'] - it['t0']) if 'until' in m else m.get('hold', INSERT_HOLD)
                 it['windows'] = [(it['t0'], round(min(it['t1'], it['t0'] + hold), 3))]
             for k, (a, _b) in enumerate(it['windows']):         # the first cut to a scene flashes; a return is a plain
+                if m.get('source_credit'):
+                    continue  # the source needs to be readable on its first frame
                 if k == 0:                                        # cut with a soft whoosh (four flashes in ten seconds
                     flashes.append(a)                             # were part of "it transitions too fast", 11-Nov)
                     sound(a, 'flash', m.get('flash_gain', -8))

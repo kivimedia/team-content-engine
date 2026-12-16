@@ -32,7 +32,7 @@ _preview_slot = asyncio.Semaphore(1)
 
 class AuditionRequest(BaseModel):
     hook_id: str = Field(min_length=1, max_length=64)
-    inputs: dict[str, str | bool | float] = Field(default_factory=dict, max_length=20)
+    inputs: dict[str, str | bool | int | float] = Field(default_factory=dict, max_length=20)
 
 
 @router.get("/clips")
@@ -145,7 +145,12 @@ async def audition(upload_id: uuid.UUID, body: AuditionRequest, ws: uuid.UUID = 
     approved = auto_inputs.studio_proof(ws, row.candidate_id, hook.id, body.inputs, pictures, preview=True)
     if approved:
         pictures = [*pictures, {"id":approved.stem, "file":approved.name, "_approved":approved}]
-    renderer_version = 8
+    from tce.api.routers.hooks import _opening_inputs
+    from tce.api.routers.production import edit_revision, studio_ranges
+    revision = edit_revision(row)
+    body.inputs = _opening_inputs(hook.id, body.inputs)
+    plan = studio_ranges(plan, hook.id, duration)
+    renderer_version = 10
     identity = [renderer_version, row.sha256, hook.id, body.inputs, plan.get("keep"), plan.get("words"), transcript,
                 reels.pictures_seen(pictures), (plan.get("overrides") or {}).get("accent")]
     ref = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:24]
@@ -161,7 +166,7 @@ async def audition(upload_id: uuid.UUID, body: AuditionRequest, ws: uuid.UUID = 
                                             transcript, pictures, baseline)
                 except ValueError as exc:
                     raise HTTPException(409, str(exc)) from None
-    return {"ref": ref, "url": f"hooks/studio/clips/{upload_id}/auditions/{ref}",
+    return {"edit_revision":revision, "ref": ref, "url": f"hooks/studio/clips/{upload_id}/auditions/{ref}",
             "original_url": f"hooks/studio/clips/{upload_id}/auditions/{base_ref}"}
 
 
@@ -203,6 +208,12 @@ async def keep_cut(upload_id: uuid.UUID, ref: str, ws: uuid.UUID = Depends(requi
         raise HTTPException(404, "Cut not found")
     folder = _kept_dir(row)
     target = folder / ref
+    from tce.api.routers.production import studio_verdict
+    if row.render_ref != ref:
+        raise HTTPException(409, "A newer version is available. Review it first.")
+    ready, detail = studio_verdict(row)
+    if not ready:
+        raise HTTPException(409, detail)
     if (target / "cut.json").is_file():
         return json.loads((target / "cut.json").read_text("utf-8"))
     if row.render_ref != ref or not row.edited_path:
@@ -228,6 +239,9 @@ async def keep_cut(upload_id: uuid.UUID, ref: str, ws: uuid.UUID = Depends(requi
             copy.stat().st_size != sidecar.get("file_size") or after.st_mtime_ns != sidecar.get("file_mtime_ns")
         ):
             raise HTTPException(409, "A newer edit arrived. Review it before keeping the file.")
+        await db.refresh(row, with_for_update=True)
+        if row.render_ref != ref or not studio_verdict(row)[0]:
+            raise HTTPException(409, "The recording changed. Review the latest cut.")
         (completed / "cut.json").write_text(json.dumps(info), encoding="utf-8")
         try:
             os.rename(completed, target)

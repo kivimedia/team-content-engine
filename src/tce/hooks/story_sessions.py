@@ -62,9 +62,23 @@ def _load(folder):
 
 
 def _view(data):
-    return {
-        key: value for key, value in data.items() if key not in {"workspace", "process", "revision"}
+    previous = _folder(data["workspace"], data["id"]) / "last-good.mp4"
+    result = {
+        key: value for key, value in data.items() if key not in {"workspace", "process", "revision", "take_requests", "latest_take"}
     }
+    if previous.is_file():
+        result["last_good_url"] = f"/api/v1/hooks/business/storytelling/sessions/{data['id']}/previous"
+    return result
+
+
+def previous_output(ws, session_id):
+    with _LOCK:
+        folder = _folder(ws, session_id)
+        data = _load(folder)
+        path = folder / "last-good.mp4"
+        if not path.is_file():
+            raise Problem("No earlier edit available.", 404)
+        return path, data["format_id"]
 
 
 def read(ws, session_id):
@@ -133,7 +147,7 @@ def prepare(ws, session_id, step_id):
         return folder / f".{uuid.uuid4().hex}.upload", step, data["revision"]
 
 
-def accept(path, step, revision):
+def accept(path, step, revision, request_id=None):
     # Safari can send fragmented MP4. Chrome often sends WebM without a duration.
     with path.open("rb") as stream:
         head = stream.read(12)
@@ -148,6 +162,19 @@ def accept(path, step, revision):
     folder = path.parent
     with _LOCK:
         data = _load(folder)
+        key = step["id"]
+        if request_id:
+            import hashlib
+            with path.open("rb") as fh:
+                digest = hashlib.file_digest(fh, "sha256").hexdigest()
+            receipts = data.setdefault("take_requests", {})
+            if request_id in receipts:
+                saved = receipts[request_id]
+                if saved != [key, digest] or data.get("latest_take", {}).get(key) != request_id:
+                    raise Problem("This take changed. Reopen it before replacing it.", 409)
+                return _view(data)
+            receipts[request_id] = [key, digest]
+        data.setdefault("latest_take", {})[key] = request_id
         if data["revision"] != revision or data["status"] in ("queued", "editing"):
             raise Problem("The session changed during upload. Reopen it and try again.", 409)
         key = step["id"]
@@ -163,8 +190,22 @@ def accept(path, step, revision):
             message="Take saved.",
         )
         dest = folder / (key + ".take")
+        prior = folder / f"{key}.previous"
+        if dest.is_file():
+            prior.unlink(missing_ok=True)
+            os.link(dest, prior)
+        last = folder / "story.mp4"
+        if last.is_file() and not (folder / "last-good.mp4").exists():
+            os.link(last, folder / "last-good.mp4")
         os.replace(path, dest)
-        _save(folder, data)
+        try:
+            _save(folder, data)
+        except BaseException:
+            if prior.is_file():
+                os.replace(prior, dest)
+            else:
+                dest.unlink(missing_ok=True)
+            raise
         return _view(data)
 
 
@@ -185,6 +226,7 @@ def _render(folder):
         fmt = story_catalog.story(data["format_id"], data["lines"])
         clips = {key: folder / (key + ".take") for key in data["recorded"]}
         warnings = story_edit.render_story(fmt, clips, folder / "story.mp4", progress)
+        (folder / "last-good.mp4").unlink(missing_ok=True)
         mark(
             status="ready",
             progress=100,

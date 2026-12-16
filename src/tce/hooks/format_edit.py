@@ -141,30 +141,43 @@ def finishing(fmt: Format, shots: list[dict[str, Any]], pictures: list[dict[str,
               checked: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str]:
     """Explicit permissions and deterministic effects live outside the subscription writer."""
     if fmt.id == "beat-montage" and shots:
-        end = float(shots[-1].get("out_out", 0))
-        moments = []
-        for n in range(1, min(int(end * 2), 120)):
-            if n % 4 == 0:
-                moments.append({"type": "whip", "at": n / 2, "sound": "tick", "gain": -13})
-            else:
-                moments.append({"type": "sound", "at": n / 2, "name": "tick", "gain": -18})
-        return moments, "Original 120 BPM beat grid. Add platform-only music in the native editor."
+        return [], "Original 120 BPM rhythm under your voice. Add platform music in the native editor."
     if fmt.id != "sourced-reaction":
         return [], ""
     native = "Native finish required: add the original in the platform's Remix editor."
     if fmt.asset_mode != "owned":
         return [], native
-    if not pictures:
-        return [], "Source image missing: attach your cleared source image and render again."
+    credit = fmt.source_credit.strip()
+    candidates = [p for p in pictures if p.get("id")]
+    if len(candidates) > 1:
+        candidates = [p for p in candidates
+                      if str(p.get("note") or "").strip().casefold() == credit.casefold()]
+    if len(candidates) != 1 or not credit:
+        return [], "Attach one cleared image, or match its picture note to the source credit exactly."
     if not shots:
         return [], "Source image waiting for an editable take."
     source = next((m["at"] for m in checked if _is_beat(m, "SOURCE")), None)
-    if source is None:
-        return [], "Source image waiting: say Source where it belongs and render again."
-    insert = {"type": "insert", "at": source, "picture": str(pictures[0]["id"]), "source_credit": fmt.source_credit}
     take = next((m["at"] for m in checked if _is_beat(m, "TAKE")), None)
-    if isinstance(source, dict) and isinstance(take, dict) and source.get("pick") == take.get("pick"):
-        insert["until"] = take
+    if not source or not take:
+        return [], "Say the source and your response, in that order, then render again."
+
+    from tce.production.creatorz.engine.creatorz_reel.plan import resolve
+
+    start, response = resolve(source, shots), resolve(take, shots)
+    timeline = [word for shot in shots for word in shot["owords"] if word["s"] >= response - 0.001]
+    # Keep every word of the approved response, even when recorded in another take.
+    approved = dict(fmt.approved_lines).get("response", "").split()
+    end = shots[-1]["out_out"]
+    for n, word in enumerate(timeline, 1):
+        if (approved and n >= len(approved)) or (not approved and n > 1 and str(word["text"]).endswith((".", "?", "!"))):
+            end = min(end, float(word["e"]) + 0.2)
+            break
+    read_time = max(2.5, len(credit.split()) / 3, len(credit) / 16)
+    if shots[-1]["out_out"] - start < read_time - 0.03:
+        return [], "Hold the source longer so the full credit can be read, or shorten the credit."
+    until = round(min(shots[-1]["out_out"], max(end, start + read_time)), 3)
+    insert = {"type": "insert", "at": source, "until": until, "response_at": take,
+              "picture": str(candidates[0]["id"]), "source_credit": credit}
     return [insert], "Source picture and credit requested."
 
 
@@ -173,14 +186,82 @@ _TIME = re.compile(rf"\b(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*[ap]\.?m\.?)?\b|\b{_HOUR
 _NUMBER_WORD = r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)"
 _AMOUNT = rf"(?:\d[\d,]*(?:\.\d{{1,2}})?|{_NUMBER_WORD}(?:[- ](?:and )?{_NUMBER_WORD})*)"
 _COST = re.compile(rf"(?:[$€£₪]\s?\d[\d,]*(?:\.\d{{1,2}})?|\b{_AMOUNT}\s*(?:dollars?|euros?|pounds?|shekels?|USD|EUR|GBP|ILS|שקלים|שקל|דולר|דולרים)\b)", re.I)
-_BOOK = re.compile(r"(?<!\w)([A-Zא-ת])(?!\w)\s*(?:[:,-]\s*|(?:is\s+)?for\s+|as in\s+|is\s+)([^.!?;,]+?)(?=\s+(?:because|which|is about|[A-Z]\s+(?:is\s+)?for)\b|[.!?;,]|$)", re.I)
+_BOOK = re.compile(
+    r"(?<!\w)([A-Z\u05d0-\u05ea])(?!\w)\s*(?:[:,-]\s*|(?:is\s+)?for\s+|as in\s+|is\s+)"
+    r"([^.!?;]+?)(?=,?\s+(?:because|which|is about|[A-Z]\s+(?:is\s+)?for)\b|[.!?;]|$)", re.I,
+)
 _TOTAL = re.compile(r"(?:total(?:led|ed|s)?|altogether|in all|בסך הכל|סך הכל|סה\"כ)\s*(?:is|was|comes to|of|הוא)?\s*[:=]?\s*$", re.I)
 _DYNAMIC = {"book-alphabet": (_BOOK, "letters and book titles"), "day-in-the-life": (_TIME, "clock times"),
             "what-it-costs": (_COST, "prices and total")}
 
 
+def _books(fmt, shots):
+    """Build an independent manifest from the reviewed script, never from what happened to match."""
+    tokens = [(i, j, word) for i, shot in enumerate(shots)
+              for j, word in enumerate(str(shot.get("text") or "").split())]
+    speech = " ".join(raw for _, _, raw in tokens)
+    positions = list(re.finditer(r"\S+", speech))
+    actual = list(_BOOK.finditer(speech))
+    planned, missing = [], []
+    for step, line in fmt.approved_lines:
+        if step in ("open", "close"):
+            continue
+        entries = list(_BOOK.finditer(line))
+        if not entries:
+            missing.append(f"the letter and title in {step}")
+        planned.extend(entries)
+    if not fmt.approved_lines:
+        planned = actual
+    if not planned and not missing:
+        missing.append("letters and book titles")
+
+    beats = []
+    seen = set()
+    after = -1
+    for entry in planned:
+        letter, title = entry[1].upper(), entry[2].strip()
+        label = f"{letter}: {title}"
+        matches = [m for m in actual if letter == m[1].upper()]
+        if letter in seen or len(matches) > 1:
+            missing.append(f"one reading of {label}")
+            continue
+        seen.add(letter)
+        if not title or len(label) > 120 or not matches or matches[0].start() <= after:
+            missing.append(label)
+            continue
+        found = matches[0]
+        start = next(n for n, tok in enumerate(positions) if tok.end() > found.start())
+        # ASR often drops punctuation between the title and the following explanation.
+        # Find the exact end of the reviewed title at a token boundary, across cuts.
+        target = _phrase_word(title)
+        stop = next((n for n, tok in enumerate(positions) if tok.end() > found.start(2)
+                     and tok.start() < found.end(2)
+                     and _phrase_word(speech[found.start(2):tok.end()]) == target), None)
+        if not target or stop is None:
+            missing.append(label)
+            continue
+        after = found.start()
+        at = _word_cue(shots, *tokens[start])
+        until = {**_word_cue(shots, *tokens[stop]), "edge": "end"}
+        # Keep the pair through the pause. Capping at the next word preserves the reason or next letter.
+        if shots and shots[-1].get("out_out") and all("owords" in shot for shot in shots):
+            from tce.production.creatorz.engine.creatorz_reel.plan import resolve
+
+            start_time = resolve(at, shots)
+            next_word = resolve(_word_cue(shots, *tokens[stop+1]), shots) if stop+1 < len(tokens) else shots[-1]["out_out"]
+            until = min(next_word, max(resolve(until, shots), start_time + max(2.0, len(title)/16)))
+        beats.append({"type": "headline", "text": label, "color": "white", "place": "chest",
+                      "book_title": True, "at": at, "until": until})
+    missing.extend(f"unplanned letter {m[1].upper()}" for m in actual if m[1].upper() not in seen)
+    if beats:
+        beats[-1]["color"] = "accent"
+    return beats, missing
+
+
 def _dynamic_beats(fmt: Format, shots: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
     """Map the actual transcript, across shot boundaries, back to the engine's word anchors."""
+    if fmt.id == "book-alphabet":
+        return _books(fmt, shots)
     pattern, description = _DYNAMIC[fmt.id]
     tokens = [(i, j, word) for i, shot in enumerate(shots)
               for j, word in enumerate(str(shot.get("text") or "").split())]
@@ -193,12 +274,7 @@ def _dynamic_beats(fmt: Format, shots: list[dict[str, Any]]) -> tuple[list[dict[
             continue
         i, j, word = tokens[pos]
         label = match.group().strip()
-        if fmt.id == "book-alphabet":
-            title = match.group(2).strip()
-            if not title or len(title.split()) > 12:
-                continue
-            label = f"{match.group(1).upper()}: {title}"
-        elif fmt.id == "what-it-costs" and _TOTAL.search(transcript[max(0, match.start() - 32):match.start()]):
+        if fmt.id == "what-it-costs" and _TOTAL.search(transcript[max(0, match.start() - 32):match.start()]):
             label = "TOTAL " + label
         elif fmt.id == "day-in-the-life":
             label = re.sub(r"\s*([AP])\.?M\.?$", r" \1M", label.upper())
@@ -314,6 +390,9 @@ def ensure_beats(
         after = cursor
     if fmt.id in _DYNAMIC:
         beats, missing = _dynamic_beats(fmt, shots)
+    if fmt.id == "beat-montage":
+        for beat in beats:
+            beat.update(beat_grid=120, gain=-22)
     if approved:
         # A creative writer's incidental headline cannot stand in for an unanchored approved step.
         moments = [m for m in moments if not any(_is_beat(m, label) for label in missing)]
@@ -321,7 +400,7 @@ def ensure_beats(
         return moments, said(fmt, [], missing), []
     # A fast speaker may reach the next cue before the first headline's default hold expires.
     for current, following in zip(beats, beats[1:]):
-        if current["at"]["pick"] == following["at"]["pick"] and current["at"] != following["at"]:
+        if "until" not in current and current["at"]["pick"] == following["at"]["pick"] and current["at"] != following["at"]:
             current["until"] = following["at"]
     first = moments[0] if keep_first and moments else None
     rest = [
@@ -391,12 +470,14 @@ def receipt(fmt: Format, shots: list[dict[str, Any]], moments: list[dict[str, An
         missing = []
     # The approved source cutaway prints "Source: <credit>" in its own band.
     source_credited = fmt.id == "sourced-reaction" and any(
-        m.get("type") == "insert" and m.get("source_credit") for m in moments
+        m.get("type") == "insert" and m.get("source_credit") == fmt.source_credit.strip()
+        and m.get("response_at") and m.get("until") and m.get("picture") for m in moments
     )
     verified, _, _ = ensure_beats([], shots, fmt)
     labels = [label for label in expected if any(_is_beat(beat, label) and any(
         m.get("at") == beat["at"] and (_is_beat(m, label) or
         (label == "SOURCE" and source_credited and m.get("type") == "insert" and m.get("source_credit")))
+        or (label == "TAKE" and source_credited and m.get("response_at") == beat["at"])
         for m in moments) for beat in verified)]
     if fmt.rounds:
         # A word said once per round is counted per round, so a lost BEST in round 2 shows.
@@ -427,11 +508,12 @@ def receipt(fmt: Format, shots: list[dict[str, Any]], moments: list[dict[str, An
             details.append("Your cleared source image and credit are on screen.")
         else:
             result["state"] = "needs_input"
-            details.append("Attach your cleared source image, say Source at the insert, and render again.")
+            details.append("Attach one cleared image or match its note to the credit. "
+                           "Leave time to read the credit and say both approved lines.")
     elif fmt.id == "beat-montage":
-        if any(m.get("sound") == "tick" or m.get("name") == "tick" for m in moments):
+        if any(m.get("beat_grid") == 120 for m in moments):
             details.append("Cut to the original 120 BPM rhythm.")
         else:
             result["state"] = "needs_input"
-            details.append("A longer take is needed to place the original rhythm.")
+            details.append("Record each action in a different shot. Leave half a second at each cut.")
     return {**result, "detail": " ".join(details)}

@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -14,10 +15,17 @@ from tce.hooks.hook_number import _clean
 from tce.hooks.catalog import BY_ID, Hook
 
 DRAWN = tuple(BY_ID)
-RECIPE_VERSION = 3
+RECIPE_VERSION = 4
 OPENING_S = 4.0
 EARLY_LINES = 3
+_NUMBER_UNITS = set((
+    "second seconds minute minutes hour hours day days week weeks month months year years "
+    "dollar dollars cent cents pound pounds euro euros shekel shekels mile miles metre metres "
+    "meter meters km kilogram kilograms kg gram grams ounce ounces liter liters litre litres "
+    "point points degree degrees time times"
+).split())
 SPEECH_OPTIONAL = {
+    "word-behind",
     "split-screen",
     "proof-pop",
     "background-jump",
@@ -142,13 +150,38 @@ def _timed_words(shots):
     ]
 
 
+def clock_suggestion(words, duration):
+    """Suggest only an unambiguous spoken deadline. Never infer a win."""
+    line = " ".join(w["text"] for w in words[:28])
+    found = list(re.finditer(r"\b(seconds?|secs?|minutes?|mins?)\b", line, re.I))
+    if len(found) != 1:
+        return {}
+    unit = found[0]
+    before = line[:unit.start()].split()
+    seconds = None
+    for n in range(min(len(before), 3), 0, -1):
+        phrase = before[-n:]
+        value, idx = hook_number.display_number(phrase)
+        if idx == 0 and value and value.isdigit() and all(
+            item.isdigit() or hook_number._is_number_word(item) for item in phrase
+        ):
+            seconds = int(value) * (60 if unit.group(0).lower().startswith("m") else 1)
+            break
+    if not seconds:
+        return {}
+    task = " ".join(before[:-n]).strip(" !?,.")
+    task = re.sub(r"(?i)^(?:can|could|will) (?:i|we|you) ", "", task)
+    task = re.sub(r"(?i)\s+(?:in|within|under|before)(?: just| only)?$", "", task)
+    return {"challenge_start_s": 0, "challenge_end_s": seconds, "target": task[:1].upper() + task[1:60]}
+
+
 def recipe(hook: Hook, shots, pictures=(), inputs=None):
     """Build an output-timeline opening. Only the creator's words, pictures and marked beats are used."""
     from tce.hooks.auto_inputs import prepare
 
     inputs = prepare(hook.id, shots, pictures, inputs)
     all_words = _timed_words(shots)
-    words = [w for w in all_words if w["s"] < OPENING_S][:14]
+    words = [w for w in all_words if 0 <= w["s"] < OPENING_S]
     duration = max((float(s.get("out_out", 0)) for s in shots), default=0.0)
     end = min(3.0, duration)
     title = str(inputs.get("title") or "").strip()[:90]
@@ -177,8 +210,37 @@ def recipe(hook: Hook, shots, pictures=(), inputs=None):
     if end < 0.4:
         return need("Add at least half a second of kept footage.")
     hid = hook.id
+    if hid == "word-behind" and not words and not title:
+        return need("Type one title word for this silent shot.")
     if hid not in SPEECH_OPTIONAL and not words:
         return need("Transcribe the opening so the effect can follow the spoken words.")
+    if hid in {"punch-in", "bw-to-color", "freeze-stamp", "background-jump"}:
+        # Anchor the selected occurrence to this take, never to a previous timestamp.
+        explicit = _clean(inputs.get("keyword") or "")
+        occurrence = 1
+        if explicit:
+            matches = [w for w in words if _clean(w["text"]) == explicit]
+            if len(matches) > 1 and not inputs.get("keyword_occurrence"):
+                return need("That word appears twice or more. Select which one to emphasize.")
+            try:
+                occurrence = int(inputs.get("keyword_occurrence", 1))
+            except (TypeError, ValueError):
+                occurrence = 0
+            if not 1 <= occurrence <= len(matches):
+                return need("Select a word heard in the first four seconds of this take.")
+            key = matches[occurrence - 1]
+        elif key and hid == "bw-to-color" and key["s"] < 0.2:
+            # Leave a visible monochrome lead when the creator has not selected a cue.
+            key = next((w for w in words if w["s"] >= 0.2), key)
+            occurrence = sum(_clean(w["text"]) == _clean(key["text"]) and w["s"] <= key["s"] for w in words)
+        cue = max(0.0, float(key.get("s", 0.35)))
+        if hid == "bw-to-color" and cue < 0.06:
+            return need("Choose a later word so the black and white lead is visible.")
+        if duration - cue < (0.75 if hid == "freeze-stamp" else 0.2):
+            return need("Choose an earlier word or keep more footage after this cue.")
+        out.update(cue_s=cue, keyword_occurrence=occurrence,
+                   keyword=str(key.get("text") or out["keyword"]).strip(".,!?"),
+                   end_s=min(duration, max(end, cue + (1.4 if hid == "background-jump" else 0.95))))
     if hid == "big-number":
         # 1-Dec (QC call): the number on screen is the one in the system (his, when he
         # typed one in the studio), never guessed; the spoken word only times it.
@@ -190,9 +252,27 @@ def recipe(hook: Hook, shots, pictures=(), inputs=None):
             return need(
                 "Record or select an opening with the real number in its first four seconds."
             )
+        # The headline takes the place of only the number and its spoken
+        # unit. Keep every other word, including a different figure nearby.
+        value = typed or number
+        last = index
+        if number:
+            for stop in range(index + 1, len(tokens) + 1):
+                if hook_number.uses_number(" ".join(tokens[index:stop]), number):
+                    last = stop
+                    break
+        label = value
+        if (index < last < len(tokens) and _clean(tokens[last]) in _NUMBER_UNITS
+                and words[last]["s"] - words[last - 1]["e"] < 0.30):
+            unit = _clean(tokens[last])
+            if not (value.startswith(("$", "\u00a3", "\u20ac"))
+                    and unit in {"dollar", "dollars", "pound", "pounds", "euro", "euros"}):
+                label = f"{value} {unit}"
+            last += 1
         out.update(
-            number=typed or number, cue_s=words[index]["s"],
-            end_s=min(duration, words[index]["s"] + 1.2),
+            number=value, number_label=label, cue_s=words[index]["s"],
+            number_word_times=[w["s"] for w in words[index:last]],
+            end_s=min(duration, max(words[index]["s"] + 1.2, words[max(index, last - 1)]["e"])),
         )
     if hid in {"proof-pop", "background-jump"}:
         field = "proof_picture" if hid == "proof-pop" else "background_picture"
@@ -218,13 +298,21 @@ def recipe(hook: Hook, shots, pictures=(), inputs=None):
     if hid == "hands-sound-first" and inputs.get("original_action_audio") is not True:
         return need("Confirm the take contains the original sound of the action.")
     cue_fields = {
-        "payoff-rewind": ("result_s",),
+        "payoff-rewind": ("setup_s", "result_s"),
         "blind-ab": ("a_s", "b_s"),
         "mistake-replay": ("mistake_s", "correction_s"),
         "hands-sound-first": ("action_s",),
         "beat-the-clock": ("challenge_start_s", "challenge_end_s"),
         "split-screen": ("before_s", "after_s"),
     }
+    if hid == "beat-the-clock":
+        suggestion = clock_suggestion(all_words, duration)
+        for field, value in suggestion.items():
+            inputs.setdefault(field, value)
+        if suggestion:
+            out["clock_suggestion"] = suggestion
+    if hid == "payoff-rewind":
+        inputs.setdefault("setup_s", 0)
     if hid == "split-screen" and len(shots) >= 2:
         inputs.setdefault("before_s", shots[0]["out_in"])
         inputs.setdefault("after_s", shots[-1]["out_in"])
@@ -235,7 +323,9 @@ def recipe(hook: Hook, shots, pictures=(), inputs=None):
             return need(
                 "Mark the " + field.removesuffix("_s").replace("_", " ") + " in the kept footage."
             )
-        if not math.isfinite(value) or value < 0 or value >= duration:
+        # A stated deadline may coincide with the final decoded sample.
+        outside = value > duration + 1/30 if field == "challenge_end_s" else value >= duration
+        if not math.isfinite(value) or value < 0 or outside:
             return need(
                 "The "
                 + field.removesuffix("_s").replace("_", " ")
@@ -263,9 +353,31 @@ def recipe(hook: Hook, shots, pictures=(), inputs=None):
             "Trim the cut to start on the original action sound, then mark it at the start."
         )
     if hid == "beat-the-clock":
-        if out["challenge_start_s"] > 0.2:
-            return need("Trim the cut to begin where the timed challenge starts.")
-        out["end_s"] = out["challenge_end_s"]
+        start, stop = out["challenge_start_s"], out["challenge_end_s"]
+        if stop - start < 0.35:
+            return need("Mark the start and end of the timed task.")
+        target = " ".join(str(inputs.get("target") or title).split())
+        if not target:
+            return need("Name the task the viewer will see before the timer runs out.")
+        out.update(target=target[:60], end_s=min(duration, stop + 0.75))
+    if hid == "mistake-replay":
+        # Use the entire marked phrase including real pauses. A mark inside a
+        # word moves back to its start so the voice never begins mid-syllable.
+        for field in ("mistake_s", "correction_s"):
+            out[field] = next((w["s"] for w in all_words if w["s"] < out[field] < w["e"]), out[field])
+        start, correction = out["mistake_s"], out["correction_s"]
+        if correction - start < 0.15:
+            return need("Mark the mistake and correction in two separate phrases.")
+        spoken = [w for w in all_words if start <= w["s"] < correction]
+        last = min(correction, spoken[-1]["e"] + 0.06) if spoken else min(correction, start + 0.65)
+        out["mistake_length"] = last - start
+    if hid == "payoff-rewind":
+        if abs(out["result_s"] - out["setup_s"]) < 0.1:
+            return need("Choose a separate view of the finished result and the first step.")
+    if hid in {"payoff-rewind", "mistake-replay"}:
+        from tce.production.creatorz.engine.creatorz_reel import replay
+
+        out["end_s"] = replay.prefix_end(out)
     if hid == "whip-in":
         out["cue_s"] = words[0]["s"]
     return out

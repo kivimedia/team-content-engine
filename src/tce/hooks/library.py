@@ -82,7 +82,7 @@ def read_store(ws: uuid.UUID) -> dict[str, Any]:
     # T-28433: "no_visual" is the videos he said should have no visual hook
     # T-29568: "trend_suggestions" is TCE's own ready idea for each trend he has not decided on
     for key in ("format_weeks", "format_examples", "format_wants", "format_packets", "video_openings",
-                "opening_lists", "no_visual", "trend_suggestions"):
+                "opening_lists", "no_visual", "trend_suggestions", "studio_intents"):
         if isinstance(data.get(key), dict):
             out[key] = data[key]
     return out
@@ -193,10 +193,27 @@ async def toggle_favorite(ws: uuid.UUID, hook_id: str, on: bool) -> list[str]:
         return favorites
 
 
+def intent(data, request_id, payload, current):
+    """Reject an old network retry after a newer selection, even if the hook matches again."""
+    if not request_id:
+        return False
+    import hashlib
+    signature = hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
+    seen = data.setdefault("studio_intents", {})
+    if request_id in seen:
+        if seen[request_id]["signature"] != signature or not current:
+            raise HookError("changed_since", "This choice changed. Refresh before trying again.")
+        return True
+    if len(seen) >= 512:
+        del seen[min(seen, key=lambda key: seen[key]["at"])]
+    seen[request_id] = {"at":_now(), "signature":signature}
+    return False
+
+
 async def pick(
     ws: uuid.UUID, week: str, hook_id: str, lineup: dict[str, Any], candidate_id: str | None = None,
     inputs: dict[str, Any] | None = None, *, start_script: bool = False, move_from: str | None = None,
-    keep_words: bool = False,
+    keep_words: bool = False, request_id: str | None = None,
 ) -> dict[str, Any]:
     """One active opening per video. A weekly pick can still be moved explicitly."""
     hook = BY_ID.get(hook_id)
@@ -206,6 +223,9 @@ async def pick(
     async with _LOCK:
         data = read_store(ws)
         old = data["weeks"].get(week, [])
+        current = next((p for p in old if p.get("request_id") == request_id and request_id), None)
+        if intent(data,request_id,["hook",week,hook_id,candidate_id,inputs,move_from,keep_words],current):
+            return {**current, "start_writer":False}
         if keep_words and candidate_id:
             from tce.hooks import edit_open, format_library
             if (edit_open.selected(ws, candidate_id) or no_visual(ws, candidate_id)
@@ -225,7 +245,10 @@ async def pick(
         else:
             taken = {p.get("candidate_id") for p in picks if p.get("candidate_id")}
             existing = next((p for p in picks if p.get("hook_id") == hook_id), None)
-            if existing:
+            if existing and (inputs is None or (existing.get("inputs") or {}) == inputs):
+                if request_id:
+                    existing["request_id"] = request_id
+                    write_store(ws, data)
                 return {**existing, "start_writer": False} if start_script else existing
             taken.update(data.get("no_visual") or {})
             targets = [v for v in videos if v["candidate_id"] not in taken]
@@ -236,6 +259,8 @@ async def pick(
         entry = {"hook_id": hook_id, "candidate_id": chosen, "why": why, "chosen_by": by, "at": _now()}
         previous_pick = next((p for p in old if p.get("hook_id") == hook_id and p.get("candidate_id") == chosen), {})
         entry["inputs"] = dict(inputs if inputs is not None else previous_pick.get("inputs") or {})
+        if request_id:
+            entry["request_id"] = request_id
         if keep_words:
             entry["prepared"] = True
             entry["script"] = {"state": "fitted", "detail": "Using the words in your approved script.", "at": _now()}
@@ -250,9 +275,13 @@ async def pick(
                     pass
             same = previous_pick.get("chosen_by") == by and (previous_pick.get("inputs") or {}) == entry["inputs"]
             if not move_from and same and (recently_writing or script.get("state") == "fitted"):
+                if request_id:
+                    previous_pick["request_id"] = request_id
+                    write_store(ws, data)
                 return {**previous_pick, "start_writer": False}
             detail = ("Choosing the best video for it, then writing an opening for it."
                       if by == "tce" else "Writing an opening for this hook.")
+            entry["generation"] = str(uuid.uuid4())
             entry["script"] = {"state":"writing", "detail":detail, "at":_now()}
         bindings = data.setdefault("video_openings", {})
         if move_from and move_from != chosen and bindings.get(move_from, hook_id) == hook_id:
@@ -287,8 +316,10 @@ async def repoint(ws: uuid.UUID, week: str, hook_id: str, expected: str, chosen:
                 bindings[chosen] = hook_id
             entry.update({"candidate_id": chosen, "why": f"TCE chose it: {why}", "chosen_by": "tce", "at": _now()})
             if chosen != expected:
-                entry["script"] = None
-                entry["inputs"] = {}
+                if (entry.get("script") or {}).get("state") != "writing":
+                    entry["script"] = None
+                if not entry.get("request_id"):
+                    entry["inputs"] = {}
                 entry.pop("prepared", None)
             write_store(ws, data)
             return True
@@ -305,6 +336,9 @@ async def set_script(
         picks = data["weeks"].get(week, [])
         for entry in picks:
             if entry.get("hook_id") == hook_id and entry.get("candidate_id") == candidate_id:
+                generation = extra.pop("_generation", None)
+                if generation and generation != entry.get("generation"):
+                    return False
                 entry["script"] = {"state": state, "detail": detail, "at": _now(), **extra}
                 write_store(ws, data)
                 return True
@@ -412,6 +446,7 @@ async def library(ws: uuid.UUID, week: str, lineup: dict[str, Any], preview_url:
             "chosen_by": entry.get("chosen_by", "tce"),
             "script": entry.get("script"),
             "inputs": entry.get("inputs") or {},
+            "request_id": entry.get("request_id"),
         }
 
     by_hook: dict[str, list[dict[str, Any]]] = {}
@@ -715,6 +750,7 @@ def for_video(ws: uuid.UUID, week: str, candidate_id: str) -> list[dict[str, Any
             "name": hook.name,
             "what": hook.what,
             "record": record,
+            "request_id":entry.get("request_id"),
             "coach": [record] if ready else list(hook.coach) or [record],
             "inputs": entry.get("inputs") or {},
             "why": entry.get("why", ""),

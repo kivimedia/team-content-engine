@@ -7,7 +7,7 @@
   const editing = run => ["queued", "editing"].includes(run?.status);
   const stopTracks = stream => stream?.getTracks().forEach(t => t.stop());
 
-  window.TCEStoryShelf = async function (root, {api, esc, prefix}) {
+  window.TCEStoryShelf = async function (root, {api, esc, prefix,scope}) {
     if (window.TCE_SCOPED) return;
     let formats, sessions, canAdapt, archive;
     const pick = selector => root.querySelector(selector);
@@ -111,6 +111,50 @@
       if (dialog.open) return;
       const $ = selector => dialog.querySelector(selector);
       let draft = [...format.lines], index = 0, practice = 0;
+      let book,topic='',ticket,transfer,discarded=false;
+      const mediaKey='story:'+format.id;
+      const media=value=>window.TCEStudio.pendingMedia(scope,mediaKey,value);
+      const snapshot=()=>({draft,topic,working:[...dialog.querySelectorAll('textarea')].map(el=>el.value)});
+      function applyDraft(saved){
+        if(!alive())return;
+        if(Array.isArray(saved.draft) && saved.draft.length===format.lines.length)draft=saved.draft;
+        topic=saved.topic || '';
+        const edit=saved.working?.length===draft.length;
+        intro(edit);
+        if(edit)dialog.querySelectorAll('textarea').forEach((el,i)=>el.value=saved.working[i]);
+      }
+      function save(lazy=false){return book?.save(snapshot(),lazy);}
+      function storeClip(){
+        if(!ticket)ticket=window.TCEStudio.operationId();
+        return media({blob,run,index,ticket});
+      }
+      async function loadDraft() {
+        // Paint the script immediately. Keep editing locked until the
+        // saved draft arrives so a late reply cannot erase a new line.
+        if(resumable(run))frame('<p>Checking your recording and unsent clips.</p>','','Opening your recording');
+        else {
+          intro();
+          dialog.querySelectorAll('button:not([data-story="close"]),input,textarea').forEach(el=>el.disabled=true);
+          message("Example script · Checking for your private draft.");
+        }
+        const pending=await media().catch(()=>null);
+        if(!alive())return;
+        if(pending?.blob && pending.run?.format_id===format.id){
+          run=pending.run;index=pending.index;blob=pending.blob;ticket=pending.ticket;
+          frame('<p data-story-live>Unsent recording · '+esc(run.steps[index].label)+'</p>',
+            button("retry","Retry upload","main")+button("discard","Discard & retake"),'Recover your take');
+          return;
+        }
+        if(resumable(run)){
+          frame("<h3>Opening your recording</h3>","","Your saved video");
+          check();return;
+        }
+        let restored=false;
+        book=await window.TCEStudio.rehearsal(api,scope,'story-'+format.id,dialog,data=>{restored=true;applyDraft(data);});
+        if(!alive())return;
+        if(!restored){lock(false);message("");}
+        book.mount();
+      }
       let stream, recorder, blob, pollTimer, ticker, disconnected, cameraRequest = 0;
       let saving = false, adapting = false, closed = false;
       const alive = () => !closed && dialog.open && root.isConnected;
@@ -125,6 +169,9 @@
           <h2 id="story-title">${esc(format.title)}</h2></div>${button("close","Close","subtle")}</div>
           <div class="story-body">${body}</div><div class="story-controls"><div role="status" aria-live="polite"></div>
           <div class="story-actions">${actions}</div></div>`;
+        if(run?.last_good_url && /^\/api\/v1\//.test(run.last_good_url) && run.status!=="ready"){
+          $(".story-body").insertAdjacentHTML("beforeend",'<a class="story-button subtle" href="'+esc(prefix+run.last_good_url)+'" target="_blank" rel="noopener">Previous cut</a>');
+        }
         dialog.scrollTop = 0;
         if (dialog.open) dialog.focus({preventScroll:true});
       }
@@ -150,6 +197,7 @@
         disconnected.disconnect();
         window.removeEventListener("pagehide",leave);
         window.removeEventListener("beforeunload",warn);
+        if(book)void book.flush();
         if (recorder?.state === "recording") recorder.stop();
         release();
         dialog.close();
@@ -161,7 +209,10 @@
       }
       function close() {
         if (saving && !adapting) { message("Please wait while TCE saves this step."); return; }
-        if ((recorder || blob) && !confirm("Discard this unsaved clip? Your saved clips stay in TCE.")) return;
+        if(recorder || blob){
+          if(!confirm("Discard this unsaved clip? Your saved clips stay in TCE."))return;
+          discarded=true;void media(null).catch(()=>{});
+        }
         leave();
       }
       function lock(value) {
@@ -183,7 +234,7 @@
       const script = lines => `<ol class="story-lines">${lines.map((l,i) =>
         `<li>${speaker(i,lines) ? '<strong class="story-role">'+esc(speaker(i,lines))+'</strong>' : ""}<span dir="auto"><q>${esc(l)}</q></span></li>`).join("")}</ol>`;
       async function adapt() {
-        const topic = $("[data-story-topic]").value.trim();
+        topic = $("[data-story-topic]").value.trim();
         const started = performance.now();
         adapting = true;
         lock(true);
@@ -200,7 +251,7 @@
           if (!Array.isArray(data.lines) || data.lines.length !== format.lines.length ||
               !data.lines.every(l => typeof l === "string" && l.trim())) throw new Error("The draft is incomplete. Try another topic.");
           draft = data.lines;
-          intro();
+          intro();save();
           message("Your AI draft is ready. Check facts, ratings and on-screen cues before filming.");
         } catch (e) {
           if (alive()) message((e.message || "Writing was interrupted.") + " Your previous script is still here.",true);
@@ -214,7 +265,7 @@
         release();
         const lines = edit ? draft.map((l,i) => `<label>Line ${i+1} ${esc(speaker(i))}<textarea required maxlength="240" rows="2" dir="auto">${esc(l)}</textarea></label>`).join("") : script(draft);
         const writer = !edit && canAdapt ? `<div class="story-writer">
-          <label>Topic (optional)<input type="text" data-story-topic maxlength="180" placeholder="Use my business context"></label>
+          <label>Topic (optional)<input type="text" data-story-topic maxlength="180" value="${esc(topic)}" placeholder="Use my business context"></label>
           ${button("adapt","Write with AI")}</div>` : "";
         frame(`${writer}<div class="story-meta">Say this aloud · Finished order</div>${lines}
           ${edit ? '<p class="story-small">Keep the same roles, props and gestures. TCE uses your words with this shot plan.</p>' : ""}
@@ -224,12 +275,16 @@
           edit ? button("apply","Use my words","main") + button("cancel","Cancel") :
             button("start","Guide me through it","main") + button("rehearse","Rehearse first") + button("adjust","Edit words"),
           `${setup(format)} · ${count(format)} clips`);
+        book?.mount();
         if (edit) $("textarea")?.focus();
       }
       async function start() {
+        if(book?.conflict){message("Compare the two drafts before recording.",true);return;}
         lock(true);
         message("Preparing the camera cues and recording order.");
         try {
+          await book?.flush();
+          if(book?.conflict){lock(false);message("Compare the two drafts before recording.",true);return;}
           const s = await api(path + "/sessions",{method:"POST",body:{format_id:format.id,lines:draft}});
           if (!alive()) return;
           retain(s);
@@ -344,7 +399,10 @@
           recorder = new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:5000000});
           recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
           recorder.onstop = () => {
-            if (!alive()) return;
+            if (!alive()){
+              if(chunks.length && !discarded){blob=new Blob(chunks,{type:mime.split(";")[0]});void storeClip().catch(()=>{});}
+              return;
+            }
             clearInterval(ticker);
             const failed = !recorder || !chunks.length;
             recorder = null;
@@ -388,10 +446,18 @@
         const label = `Saving clip ${ordinal} of ${count(run)}`;
         message(label + ".");
         try {
+          let onDevice=true;
+          await storeClip().catch(()=>{onDevice=false;});
+          if(!alive())return;
+          if(!onDevice)message(label+". Storage unavailable. Keep this window open.");
+          $(".story-actions").innerHTML=button("abort","Cancel upload");
           const s = await new Promise((resolve,reject) => {
             const xhr = new XMLHttpRequest();
             xhr.open("PUT", prefix + "/api/v1" + sessionPath(run) + "/takes/" + enc(step.id));
-            xhr.setRequestHeader("Content-Type",blob.type.split(";")[0]);
+            transfer=xhr;
+            xhr.setRequestHeader("Content-Type",blob.type.split(";")[0] || "application/octet-stream");
+            xhr.setRequestHeader("X-Request-ID",ticket);
+            xhr.onabort=()=>reject(new Error("Upload cancelled. The clip is still here."));
             xhr.timeout = 120000;
             xhr.upload.onprogress = e => {
               if (e.lengthComputable) message(e.loaded === e.total ? "Checking the video and saving this clip." :
@@ -406,9 +472,11 @@
             };
             xhr.send(blob);
           });
+          transfer=null;
+          await media(null).catch(()=>{});
           if (!alive()) return;
           retain(s);
-          blob = null;
+          blob = ticket = null;
           saving = false;
           cue(index+1);
         } catch (e) {
@@ -484,18 +552,19 @@
       }
       function dispatch(key) {
         if (key === "close") {close();return;}
+        if(key==="abort"){transfer?.abort();return;}
         if (saving) return;
         if (key.startsWith("take-")) { cue(Number(key.slice(5))); return; }
         switch(key) {
           case "adapt": adapt(); break;
           case "adjust": intro(true); break;
-          case "cancel": intro(); break;
+          case "cancel": intro();save(); break;
           case "apply": {
             const fields = [...dialog.querySelectorAll("textarea")];
             const empty = fields.find(t=>!t.value.trim());
             if (empty) {empty.focus();message("Fill in each line before recording.",true);return;}
             draft = fields.map(t=>t.value.trim());
-            intro(); break;
+            intro();save(); break;
           }
           case "start": start(); break;
           case "rehearse": rehearse(0); break;
@@ -512,7 +581,7 @@
               recorder.stop();
             }
             break;
-          case "discard": blob = null; cue(index); break;
+          case "discard": void media(null).catch(()=>{});blob=ticket=null;cue(index);break;
           case "retry": upload(); break;
           case "review": review(); break;
           case "watch": ready(); break;
@@ -524,11 +593,15 @@
         const b = e.target.closest("[data-story]");
         if (b && !b.disabled) dispatch(b.dataset.story);
       };
+      dialog.oninput=e=>{
+        if(e.target.matches('[data-story-topic]'))topic=e.target.value;
+        if(e.target.matches('textarea,[data-story-topic]'))save(true);
+      };
       dialog.onchange = e => {
         if (!e.target.matches("[data-story-file]") || saving) return;
         const file = e.target.files[0];
         if (!file) return;
-        if (!["video/mp4","video/webm","video/quicktime"].includes(file.type)) {message("Choose an MP4, MOV or WebM video.",true);return;}
+        if (!["","application/octet-stream","video/mp4","video/webm","video/quicktime","video/x-m4v"].includes(file.type.split(";")[0].toLowerCase())) {message("Choose an MP4, MOV or WebM video.",true);return;}
         blob = file;
         upload();
       };
@@ -538,10 +611,7 @@
       window.addEventListener("pagehide",leave);
       window.addEventListener("beforeunload",warn);
       dialog.showModal();
-      if (resumable(run)) {
-        frame("<h3>Opening your recording</h3>","","Your saved video");
-        check();
-      } else intro();
+      void loadDraft();
     }
     await load();
   };

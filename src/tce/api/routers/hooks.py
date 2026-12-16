@@ -49,7 +49,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from tce.api.private_access import require_private_access, require_private_workspace, scoped_editor_workspace, studio_pilot
 from tce.api.routers.editorial import get_editorial_sessionmaker
@@ -78,11 +78,90 @@ router.include_router(storytelling.router)
 router.include_router(growth.router)
 
 
+def _scope_id(ws):
+    import hashlib
+    return hashlib.sha256(f"rehearsal:{ws}".encode()).hexdigest()[:24]
+
+
+class RehearsalRequest(BaseModel):
+    revision: int = Field(ge=0)
+    data: dict[str, Any]
+
+
+def _draft_path(ws, key):
+    import re
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", key):
+        raise HTTPException(422, "Invalid draft name.")
+    return library.store_path(ws).parent / "rehearsals" / f"{key}.json"
+
+
+def rehearsal_read(ws, key):
+    import json
+    path = _draft_path(ws, key)
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        value = {"revision": 0, "data": {}}
+    except (ValueError, OSError):
+        raise HTTPException(503, "Could not read the saved words. Keep your local copy.") from None
+    return {**value, "workspace_scope": _scope_id(ws)}
+
+
+async def rehearsal_save(ws, key, revision, data):
+    import json
+    import os
+    import tempfile
+    path = _draft_path(ws, key)
+    value = json.dumps({"revision": revision + 1, "data": data}, ensure_ascii=False, allow_nan=False)
+    if len(value.encode()) > 96 * 1024:
+        raise HTTPException(413, "Save only the rehearsal text and choices.")
+    async with library._LOCK:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # The API can briefly have two workers during a restart.
+        with (path.parent / ".save.lock").open("ab") as lock:
+            if os.name == "posix":
+                import fcntl
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            current = rehearsal_read(ws, key)
+            if current["revision"] != revision:
+                if current["data"] == data:
+                    return current
+                raise HTTPException(409, "Another session saved different words. Compare both drafts.")
+            with tempfile.NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as tmp:
+                tmp.write(value)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            try:
+                os.replace(tmp.name, path)
+            finally:
+                Path(tmp.name).unlink(missing_ok=True)
+            return rehearsal_read(ws, key)
+
+
+def _draft_access(ws, key, response):
+    response.headers["Cache-Control"] = "private, no-store"
+    if key.startswith("story-"):
+        storytelling.owner(response, ws)
+
+
+@router.get("/rehearsal/{key}")
+async def read_rehearsal(key: str, response: Response, ws: uuid.UUID = Depends(require_owner)):
+    _draft_access(ws, key, response)
+    return rehearsal_read(ws, key)
+
+
+@router.put("/rehearsal/{key}")
+async def save_rehearsal(key: str, body: RehearsalRequest, response: Response, ws: uuid.UUID = Depends(require_owner)):
+    _draft_access(ws, key, response)
+    return await rehearsal_save(ws, key, body.revision, body.data)
+
+
 class FavoriteRequest(BaseModel):
     on: bool = True
 
 
 class PickRequest(BaseModel):
+    request_id: str | None = Field(None, min_length=1, max_length=96)
     candidate_id: str | None = None
     move_from: str | None = None
     keep_packet_id: uuid.UUID | None = None
@@ -90,6 +169,7 @@ class PickRequest(BaseModel):
 
 
 class UploadOpeningRequest(BaseModel):
+    expected_revision: str | None = None
     hook_id: str
     inputs: dict[str, Any] | None = None
 
@@ -98,6 +178,12 @@ def _opening_inputs(hook_id, inputs):
     from tce.hooks.catalog import PREREQUISITES
     import math
     allowed = {"title", "keyword", "spoken_hook", *PREREQUISITES.get(hook_id, ())}
+    if hook_id in {"punch-in", "freeze-stamp", "bw-to-color", "background-jump"}:
+        allowed.add("keyword_occurrence")
+    if hook_id == "payoff-rewind":
+        allowed.add("setup_s")
+    if hook_id == "beat-the-clock":
+        allowed.add("target")
     if hook_id in hook_number.NUMBER_HOOKS:
         allowed.add("number")  # 1-Dec (QC call): the number on screen, his to change
     values = {}
@@ -112,7 +198,10 @@ def _opening_inputs(hook_id, inputs):
             except ValueError as error:
                 raise HTTPException(422, detail=str(error)) from None
             continue
-        if key.endswith("_s"):
+        if key == "keyword_occurrence":
+            if type(v) is not int or not 1 <= v <= 100 or not str(inputs.get("keyword") or "").strip():
+                raise HTTPException(422, detail="Choose one occurrence of the highlighted word.")
+        elif key.endswith("_s"):
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 <= v <= 86400:
                 raise HTTPException(422, detail="Use a valid non-negative time in seconds for " + key)
         elif key == "spoken_hook":
@@ -132,7 +221,7 @@ def _opening_inputs(hook_id, inputs):
 async def set_upload_opening(upload_id: uuid.UUID, body: UploadOpeningRequest, ws: uuid.UUID = Depends(require_owner),
                              sm: Any = Depends(get_editorial_sessionmaker)):
     from sqlalchemy import select
-    from tce.api.routers.production import upload_busy
+    from tce.api.routers.production import edit_revision, guard_revision, upload_busy
     from tce.hooks import edit_open
     from tce.models.editorial import RecordingUpload
     if body.hook_id not in BY_ID:
@@ -143,6 +232,7 @@ async def set_upload_opening(upload_id: uuid.UUID, body: UploadOpeningRequest, w
             RecordingUpload.id == upload_id, RecordingUpload.workspace_id == ws).with_for_update())).scalar_one_or_none()
         if row is None:
             raise HTTPException(404, detail="Recording not found")
+        guard_revision(row, body.expected_revision)
         if body.hook_id == "proof-pop":
             from tce.hooks import auto_inputs
             from tce.production.creatorz import reels
@@ -153,7 +243,7 @@ async def set_upload_opening(upload_id: uuid.UUID, body: UploadOpeningRequest, w
         prior = edit_open.frozen(row)
         existing_style = ((row.edit_plan or {}).get("overrides") or {}).get("style")
         if prior and prior.get("opening_version") == chosen["opening_version"] and existing_style != "pill":
-            return chosen
+            return {**chosen, "edit_revision":edit_revision(row)}
         if upload_busy(row):
             raise HTTPException(409, detail="Wait for the active edit to finish before changing the opening.")
         if row.edit_plan:
@@ -175,8 +265,9 @@ async def set_upload_opening(upload_id: uuid.UUID, body: UploadOpeningRequest, w
             row.edit_plan = plan
         else:
             edit_open.capture(row.storage_path, chosen)
+        revision = edit_revision(row)
         await db.commit()
-        return chosen
+        return {**chosen, "edit_revision":revision}
 
 
 class StyleRequest(BaseModel):
@@ -184,6 +275,7 @@ class StyleRequest(BaseModel):
 
 
 class DecideRequest(BaseModel):
+    request_id: str | None = Field(None, min_length=1, max_length=96)
     choice: str | None = None
 
 
@@ -262,6 +354,7 @@ async def _page(
 ) -> dict[str, Any]:
     """The studio's whole read: the hook library and, beside it, the trend formats (T-25834)."""
     data = await library.library(ws, week, lineup, _preview_url)
+    data["workspace_scope"] = _scope_id(ws)
     data["formats"] = await format_library.page(ws, week, library.week_videos(lineup))
     if owner_proofs.allowed(ws, scoped_editor_workspace(editor_key)):
         await owner_proofs.attach(ws, data["hooks"])
@@ -329,10 +422,10 @@ async def pick_format(
     lineup = await _lineup(sm, ws)
     week = _week_key()
     try:
-        entry = await format_library.pick(ws, week, format_id, lineup, body.candidate_id)
+        entry = await format_library.pick(ws, week, format_id, lineup, body.candidate_id, **({"request_id":body.request_id} if body.request_id else {}))
     except library.HookError as error:
         raise _http(error) from None
-    if entry.get("candidate_id"):
+    if entry.get("candidate_id") and not entry.get("replayed"):
         await _write_format_script(background, sm, ws, week, format_id, entry["candidate_id"], lineup)
     return await _page(ws, week, lineup, editor_key)
 
@@ -411,7 +504,7 @@ async def decide_format(
     list and TCE works out how he would do it in the background, for his next talk;
     nothing is put on a video and no script is written here."""
     try:
-        kept = await format_library.decide(ws, format_id, body.choice)
+        kept = await format_library.decide(ws, format_id, body.choice, **({"request_id":body.request_id} if body.request_id else {}))
     except library.HookError as error:
         raise _http(error) from None
     if kept and kept.get("choice") == "want":
@@ -685,7 +778,7 @@ async def pick_hook(
             raise HTTPException(409, "The visual recommendation changed. Refresh before recording.")
     try:
         entry = await library.pick(ws, week, hook_id, lineup, body.candidate_id, inputs,
-                                   start_script=not keep_words, move_from=body.move_from, keep_words=keep_words)
+                                   start_script=not keep_words, move_from=body.move_from, keep_words=keep_words, request_id=body.request_id)
     except library.HookError as error:
         raise _http(error) from None
     if entry.get("start_writer"):

@@ -179,7 +179,7 @@ def test_mistake_replay_uses_selected_voice_in_preview_and_finished_mix(tmp_path
         }
     )
     check_replay(exported)
-    assert tone(exported, 5.1) == pytest.approx(1150, abs=12)
+    assert tone(exported, 4.1) == pytest.approx(1150, abs=12)
 
     from tce.production.creatorz.engine.creatorz_reel import opening, replay
 
@@ -210,6 +210,5 @@ def test_mistake_replay_uses_selected_voice_in_preview_and_finished_mix(tmp_path
     ) == [
         (0.0, 0.25, "mistake"),
         (1.1, 1.35, "mistake"),
-        (1.85, 2.1, "fixed"),
-        (3.15, 3.4, "fixed"),
+        (1.9, 2.15, "fixed"),
     ]

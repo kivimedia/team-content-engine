@@ -47,8 +47,10 @@ def run(plan):
     opening = plan.get("studio_opening") or {}
     parts = []
     voice = "[0:a]"
-    if receipt.get("id") == "mistake-replay" and receipt.get("state") == "applied" and opening.get("id") == "mistake-replay":
-        parts.append(replay.audio_filter(opening, dur, [(0, dur)], voice))
+    if replay.active(opening) and receipt.get("id") == opening["id"] and receipt.get("state") == "applied":
+        source_duration = dur
+        dur = replay.output_duration(opening)
+        parts.append(replay.audio_filter(opening, dur, [(0, source_duration)], voice))
         voice = "[replayvoice]"
     if voices:
         labs = ''

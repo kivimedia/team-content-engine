@@ -168,7 +168,8 @@
    * on a conflict. Both shapes have to end up as something worth showing. */
   function errorText(payload, status) {
     var detail = payload && payload.detail;
-    if (detail && typeof detail === "object" && detail.message) return detail.message;
+    if (Array.isArray(detail)) return detail.map(d => [d?.loc?.at(-1),d?.msg].filter(Boolean).join(" · ")).filter(Boolean).join(". ") || "Check the details and retry.";
+    if (typeof detail?.message==="string" && detail.message) return detail.message;
     if (typeof detail === "string" && detail) return detail;
     if (status === 401 || status === 403) return "This workspace refused the request.";
     if (status === 503) return "The engine is not available right now.";
@@ -248,7 +249,7 @@
         await waitForConnection(waits[i]);
       }
       try {
-        got = await fetchOnce(apiV1 + path, init, isRead ? GET_TIMEOUT_MS : (opts.timeoutMs || 0));
+        got = await fetchOnce(apiV1 + path, init, isRead ? GET_TIMEOUT_MS : (opts.timeoutMs || 180000));
       } catch (e) {
         got = null;
         lastError = e;
@@ -2008,7 +2009,70 @@
      original), one sentence on what it is, what to watch for, and two buttons. A yes puts it
      on his big ideas list. No script boxes and no video picking here: that comes later.
      (T-25834 put the pick and the script on this card; they stay in the data, off the page.) */
-  var trendBusy = false;
+  var trendBusy = new Map(), trendEpoch=0;
+  function ideaList(ideas) {
+    var html="";
+    html += '<section class="card big-ideas" aria-labelledby="bigIdeasTitle"><h2 id="bigIdeasTitle">Your big ideas</h2>';
+    if (ideas.length) {
+      html += '<ul class="big-ideas-list">';
+      ideas.forEach(function (item) {
+        var idea = item.idea || {};
+        var line = item.idea_state === "ready"
+          ? String(idea.topic || '')
+          : item.idea_state === "failed" ? "The idea could not be prepared. You can retry with the same sources."
+          : "TCE is working out how you would do it, from your pillars and recent topics.";
+        html += '<li data-big-idea="' + esc(item.trend_id) + '" data-idea-state="' + esc(item.idea_state) + '"><strong>'
+             + esc(item.trend) + "</strong> <span>" + esc(line) + "</span>";
+        if (item.idea_state === 'ready' || item.production) html += '<a class="btn primary" href="make?format=' + encodeURIComponent(item.trend_id) + '">' + (item.production ? 'Continue my video' : 'Make this video') + '</a>';
+        if (item.idea_state === 'failed') html += '<button class="btn" data-studio-retry="' + esc(item.trend_id) + '">Retry idea</button>';
+        html += '</li>';
+      });
+      html += "</ul>";
+    } else {
+      html += '<p class="big-ideas-empty">Nothing yet. Say yes to a trend below and it shows here.</p>';
+    }
+    html += "</section>";
+
+    return html;
+  }
+  function trendNote(item) {
+    if (!item) return "";
+    var link="make?format="+encodeURIComponent(item.trend_id);
+    if (item.production || item.idea_state==="ready") return 'Saved · <a class="btn primary" href="'+esc(link)+'">Continue this video</a>';
+    if (item.idea_state==="failed") return 'Idea saved. <button class="btn" data-studio-retry="'+esc(item.trend_id)+'">Retry idea</button>';
+    return 'Saved · TCE is writing your idea. <a href="'+esc(link)+'">Check progress</a>';
+  }
+  // Only patch the affected controls. The recording dialog, media player and
+  // word editor must remain mounted when other ideas finish.
+  function syncTrends(data,target) {
+    if(state.route!=="trends")return;
+    var current=state.hooks || {};
+    var formats=data.formats || [], ideas=data.big_ideas || [];
+    if(target){
+      formats=(current.formats||[]).map(f=>f.id===target?formats.find(next=>next.id===target)||f:f);
+      ideas=(current.big_ideas||[]).filter(i=>i.trend_id!==target).concat(ideas.filter(i=>i.trend_id===target));
+    }
+    state.hooks={...current,formats,big_ideas:ideas};
+    var list=document.querySelector('.big-ideas');
+    if(list)list.outerHTML=ideaList(ideas);
+    for(const fmt of formats){
+      if(target && fmt.id!==target || !target && trendBusy.has(fmt.id))continue;
+      var card=document.getElementById('format-'+fmt.id);
+      if(!card)continue;
+      var controls=card.querySelector('.trend-decide');
+      if(!controls)continue;
+      var tmp=document.createElement('template');
+      tmp.innerHTML=trendCard(fmt);
+      var updated=tmp.content.querySelector('.trend-decide');
+      if(updated.innerHTML===controls.innerHTML)continue;
+      var focus=controls.contains(document.activeElement);
+      card.classList.toggle('is-wanted',fmt.decision==='want');
+      card.classList.toggle('is-passed',fmt.decision==='pass');
+      controls.replaceWith(updated);
+      if(focus)updated.querySelector('a,button')?.focus({preventScroll:true});
+    }
+    refreshStudioWriting('trends',state.hooks);
+  }
 
   async function renderTrends() {
     var view = $("view");
@@ -2038,40 +2102,21 @@
       + '<details class="card"><summary>Business results</summary><div data-measure></div></details>'
       + '<details class="card"><summary>Weekly creator research</summary><div data-weekly><p role="status">Checking the latest creator observations.</p></div></details></div>';
     html += ownerProofIndex(list, true);
-    html += '<section class="card big-ideas" aria-labelledby="bigIdeasTitle"><h2 id="bigIdeasTitle">Your big ideas</h2>';
-    if (ideas.length) {
-      html += '<ul class="big-ideas-list">';
-      ideas.forEach(function (item) {
-        var idea = item.idea || {};
-        var line = item.idea_state === "ready"
-          ? String(idea.topic || '')
-          : item.idea_state === "failed" ? "The idea could not be prepared. You can retry with the same sources."
-          : "TCE is working out how you would do it, from your pillars and recent topics.";
-        html += '<li data-big-idea="' + esc(item.trend_id) + '" data-idea-state="' + esc(item.idea_state) + '"><strong>'
-             + esc(item.trend) + "</strong> <span>" + esc(line) + "</span>";
-        if (item.idea_state === 'ready' || item.production) html += '<a class="btn primary" href="make?format=' + encodeURIComponent(item.trend_id) + '">' + (item.production ? 'Continue my video' : 'Make this video') + '</a>';
-        if (item.idea_state === 'failed') html += '<button class="btn" data-studio-retry="' + esc(item.trend_id) + '">Retry idea</button>';
-        html += '</li>';
-      });
-      html += "</ul>";
-    } else {
-      html += '<p class="big-ideas-empty">Nothing yet. Say yes to a trend below and it shows here.</p>';
-    }
-    html += "</section>";
+    html += ideaList(ideas);
     if (!list.length) html += '<div class="empty"><strong>No trends yet</strong>TCE has none to show you right now.</div>';
     list.forEach(function (fmt) { html += trendCard(fmt); });
     html += "</div>";
     $("view").innerHTML = html;
     state.painted = "trends";
     var business = document.querySelector('[data-business-root]');
-    if (business && window.tceBusinessTrends) window.tceBusinessTrends(business, {api:api,esc:esc,prefix:prefix});
+    if (business && window.tceBusinessTrends) window.tceBusinessTrends(business, {api:api,esc:esc,prefix:prefix,scope:data.workspace_scope});
     else if(business) business.hidden = true;
     if (!window.TCE_SCOPED && business && window.TCEStoryShelf) {
       var stories = document.createElement('section');
       stories.id = 'storytelling';
       stories.setAttribute('aria-label', 'Storytelling trends');
-      business.before(stories);
-      window.TCEStoryShelf(stories, {api:api,esc:esc,prefix:prefix});
+      business.after(stories);
+      window.TCEStoryShelf(stories, {api:api,esc:esc,prefix:prefix,scope:data.workspace_scope});
     }
     var research = document.querySelector('[data-studio-research]');
     var toggle = document.querySelector('[data-research-toggle]');
@@ -2095,15 +2140,16 @@
     if (!waiting) return;
     studioPoll = setTimeout(async function check() {
       if (state.route !== route) return;
-      if (document.hidden || document.querySelector('[data-story-dialog][open],#storytelling:focus-within,[data-studio-research]:not([hidden]),[data-owner-comparison]:focus-within,[data-business-root] details[open],[data-business-root] textarea,[data-business-root] [data-business=record]:disabled,[data-business-root] [data-business=refresh]:disabled') || document.activeElement.matches('input,select,textarea') || document.querySelector('details[open] :focus')) { studioPoll = setTimeout(check, 3500); return; }
+      if (document.hidden || route==='hooks' && (document.querySelector('[data-story-dialog][open],#storytelling:focus-within,[data-studio-research]:not([hidden]),[data-owner-comparison]:focus-within,[data-business-root] details[open],[data-business-root] textarea,[data-business-root] [data-business=record]:disabled,[data-business-root] [data-business=refresh]:disabled') || document.activeElement.matches('input,select,textarea') || document.querySelector('details[open] :focus'))) { studioPoll = setTimeout(check, 3500); return; }
       try {
+        var revision=trendEpoch;
         var fresh = await api('/hooks', { retry: false });
         if (state.route !== route) return;
-        if (document.querySelector('[data-story-dialog][open]')) { studioPoll = setTimeout(check, 3500); return; }
+        if (route==='trends' && (revision!==trendEpoch || trendBusy.size)) { studioPoll = setTimeout(check, 3500); return; }
         var a = route === 'hooks' ? data.hooks : data.big_ideas;
         var b = route === 'hooks' ? fresh.hooks : fresh.big_ideas;
         if (JSON.stringify(a) === JSON.stringify(b)) { studioPoll = setTimeout(check, 3500); return; }
-        if (route === 'hooks') paintHooks(fresh); else paintTrends(fresh);
+        if (route === 'hooks') paintHooks(fresh); else syncTrends(fresh);
       } catch (_) { if (state.route === route) studioPoll = setTimeout(check, 6000); }
     }, 3500);
   }
@@ -2111,7 +2157,7 @@
   document.addEventListener('click', async function (event) {
     var b = event.target.closest('[data-studio-retry]'); if (!b || b.disabled) return;
     b.disabled = true; status('Preparing your saved idea again');
-    try { await api('/hooks/formats/' + encodeURIComponent(b.dataset.studioRetry) + '/research/retry', {method:'POST',body:{}}); if(state.route === 'trends') await renderTrends(); }
+    try { await api('/hooks/formats/' + encodeURIComponent(b.dataset.studioRetry) + '/research/retry', {method:'POST',body:{}}); if(state.route === 'trends') syncTrends(await api('/hooks'),b.dataset.studioRetry); }
     catch (e) { b.disabled = false; toast(e.message, true); }
   });
 
@@ -2162,6 +2208,7 @@
       html += '<button class="btn primary" type="button" data-trend-decide="' + id + '" data-choice="want">I want this one</button>'
            + '<button class="btn" type="button" data-trend-decide="' + id + '" data-choice="pass">Not for me</button>';
     }
+    html += '<div role="status" style="width:100%;overflow-wrap:anywhere" data-trend-note>'+trendNote((state.hooks?.big_ideas || []).find(i=>i.trend_id===fmt.id))+'</div>';
     html += "</div></div>";
     html += '<div class="trend-about">';
     if (hasPair) {
@@ -2182,7 +2229,7 @@
       html += '<details class="format-steps-box studio-film"><summary>Watch TCE edit this format</summary>'
            + '<video controls playsinline preload="none" aria-label="' + esc(fmt.name) + ' editing example" src="'
            + esc(apiV1 + '/' + fmt.studio_example_url) + '"></video>'
-           + '<p class="trend-line">Studio example made with original ceramic images and synthetic audio.</p></details>';
+           + '<p class="trend-line">Studio illustration with original animation and synthetic audio. Your edit uses your recording.</p></details>';
     }
     if (real.length > 1) {
       html += '<p class="trend-more">More real examples: ';
@@ -2273,17 +2320,28 @@
   }
 
   async function trendDecide(id, choice) {
-    if (trendBusy) return;
-    trendBusy = true;
-    status(choice === "want" ? "Putting it on your big ideas list" : choice === "pass" ? "Saving your no" : "Taking your choice back");
+    const card=document.getElementById('format-'+id);
+    if(!card || trendBusy.has(id))return;
+    const note=card.querySelector('[data-trend-note]');
+    const report=s=>{if(note?.isConnected){note.textContent=s;status(s);}};
+    const buttons=card.querySelectorAll('[data-trend-decide]');
+    const focus=card.contains(document.activeElement);
+    buttons.forEach(b=>b.disabled=true);
+    const body={choice:choice || null, request_id:window.TCEStudio.operationId()};
+    trendBusy.set(id,body);trendEpoch++;
+    report(choice==='want'?'Saving your idea. Recording comes after you review the script.':'Saving this choice');
     try {
-      var data = await api("/hooks/formats/" + encodeURIComponent(id) + "/decide", { method: "POST", body: { choice: choice || null } });
-      if (state.route === "trends") paintTrends(data);
-    } catch (error) {
-      status(error && error.message ? error.message : "That did not save. Try again.");
-    } finally {
-      trendBusy = false;
-    }
+      const data=await window.TCEStudio.saveIntent(api,'/hooks/formats/'+encodeURIComponent(id)+'/decide',body,report);
+      if(!card.isConnected || state.route!=='trends')return;
+      const fmt=data.formats?.find(f=>f.id===id);
+      if(!fmt || (fmt.decision||null)!==body.choice)throw Error('Your choice changed. Refresh to check it.');
+      syncTrends(data,id);
+      if(focus && document.activeElement===document.body)card.querySelector('[data-trend-note] a,[data-trend-decide]')?.focus({preventScroll:true});
+      status(choice==='want'?'Saved to your big ideas. Check progress on this card.':'Choice saved.');
+    } catch(error) {
+      report((error.message || 'Could not save.')+' Tap your choice to retry.');
+      buttons.forEach(b=>b.disabled=false);
+    } finally {trendBusy.delete(id);trendEpoch++;}
   }
 
   document.addEventListener("click", function (event) {
@@ -2539,7 +2597,8 @@
     hookBusy = true;
     status(sentence);
     try {
-      var data = await api(path, { method: method, body: body });
+      var data = method==="POST" && path.endsWith('/pick') ? await window.TCEStudio.saveIntent(api,path,body,status)
+        : await api(path, { method: method, body: body });
       if (state.route !== "hooks") return;
       if (data && data.hooks) paintHooks(data);
       else await renderHooks();
@@ -2736,8 +2795,8 @@
     if (hookBusy) return;
     hookBusy = true;
     status("Putting the hook on this video and writing its opening");
-    api("/hooks/" + encodeURIComponent(target.dataset.roomHookPick) + "/pick",
-        { method: "POST", body: { candidate_id: candidateId } })
+    window.TCEStudio.saveIntent(api,"/hooks/" + encodeURIComponent(target.dataset.roomHookPick) + "/pick",
+        {candidate_id:candidateId},status)
       .then(function (data) {
         roomHookOpen = false;
         if (state.route === "room" && state.room && state.room.candidate_id === candidateId) paintRoomHook(candidateId, data);

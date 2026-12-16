@@ -41,7 +41,7 @@
     "The practice clip could not load. Try again.": "קליפ התרגול לא נטען. אפשר לנסות שוב.",
     "Watch TCE edit the practice clip": "לראות איך TCE עורך את קליפ התרגול",
     "Watch TCE edit this format": "לראות איך TCE עורך סרטון בפורמט הזה",
-    "Studio example made with original ceramic images and synthetic audio.": "הדוגמה נוצרה בסטודיו עם תמונות מקוריות של כלי קרמיקה ופס קול מלאכותי.",
+    "Studio illustration with original animation and synthetic audio. Your edit uses your recording.": "המחשה מקורית באנימציה ובצליל סינתטי. העריכה שלך מבוססת על ההקלטה שלך.",
     "Finish as a credited remix in the original platform": "לסיים כרמיקס עם קרדיט בפלטפורמה המקורית",
     "Finish this remix in the original app.": "את הרמיקס מסיימים באפליקציה המקורית.",
     "What makes a paper pinwheel spin?": "מה גורם לשבשבת נייר להסתובב?",
