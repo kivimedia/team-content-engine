@@ -172,6 +172,7 @@ def test_the_voice_family_registers_every_tool():
         [
             "tce_week",
             "tce_trend_action",
+            "tce_trends",
             "tce_topic",
             "tce_edit",
             "tce_decide",
@@ -336,6 +337,75 @@ def test_the_week_brings_up_a_trend_he_said_yes_to_with_tces_idea():
         "GET /editorial/today": week, "GET /editorial/topics": {"ok": True, "status": 200, "data": {"topics": []}},
     }})
     assert "Trends he said yes to" not in out["texts"][0]
+
+
+# T-29568 (Ziv, 16-Dec): the workshop read came back about 80,000 characters and the call
+# named one trend. Twelve trends and ten full ideas, the way the engine sends them.
+TREND_NAMES = ["Good, better, best", "Things I would never do again", "What it really costs",
+               "Answer a search with a demo", "What they think vs the reality", "Test a viewer's comment",
+               "Follow a progress challenge", "A day in my life", "Run a blind A/B comparison",
+               "Build a beat-timed montage", "React with a source on screen", "A book for every letter"]
+
+
+def _trend_rows():
+    return [{"trend_id": f"t{n}", "trend": name, "what": "A way to film it, said in one long line. " * 6,
+             "decision": "want" if n == 0 else None, "idea_state": "ready" if n else "writing"}
+            for n, name in enumerate(TREND_NAMES)]
+
+
+def _trend_ideas():
+    return [{"trend_id": f"t{n}", "trend": TREND_NAMES[n], "at": "2026-12-16T10:00:00+00:00", "idea": {
+        "pillar": "Build", "topic": f"Topic {n} " + "x" * 150, "why": "Why it fits. " * 20,
+        "idea": f"Idea {n}. " + "It goes like this. " * 30, "said": "You ranked AI agents on six qualities.",
+        "from_calls": [{"id": "11111111", "moment_id": "m", "on": "2026-12-16", "where": "a talk with TCE",
+                        "said": "Ranks agents"}],
+        "steps": [{"step": f"s{k}", "label": f"Step {k}", "line": "Film it.", "say": "Say this. " * 30}
+                  for k in range(10)],
+        "confirm": ["The six qualities, in your order", "Which agent you rank best"]}}
+        for n in range(1, 11)]
+
+
+def test_the_call_reads_every_trend_and_tces_ideas_small():
+    trends = {"ok": True, "status": 200, "data": {"supported": 12, "trends": _trend_rows(),
+                                                "ideas_ready": 10, "suggestions": _trend_ideas()}}
+    out = run({"steps": [step("tce_trends"), step("tce_trends", trend="t3"), step("tce_trends", trend="t0"),
+                         step("tce_trends", trend="nope")],
+               "responses": {"GET /hooks/trend-list": trends}})
+    text, seen = out["texts"][0], out["seen"][0]
+    assert text.startswith("TCE supports 12 trends. In order:")
+    assert all(f"{n + 1}. {name}:" in text for n, name in enumerate(TREND_NAMES))
+    assert "(he said yes, idea being written; trend ID t0)" in text and "(not decided, idea ready; trend ID t3)" in text
+    assert "TCE has 10 trend ideas ready for trends he has not decided on:" in text
+    assert "Builds on: You ranked AI agents on six qualities.." in text and "To confirm: The six qualities" in text
+    assert "Say this." not in text  # no steps in the list: one trend in full is its own read
+    assert len(seen) < 12000, len(seen)  # what the model is handed, against the 80,000 of the workshop
+    one = out["texts"][1]
+    assert one.startswith("Answer a search with a demo (trend ID t3). TCE's idea: Idea 3.")
+    assert "- Step 0: Say this." in one and "To confirm with him, one at a time: The six qualities" in one
+    assert "What it builds on: You ranked AI agents on six qualities." in one
+    assert out["texts"][2] == ("Good, better, best: TCE has no idea of its own ready for it. "
+                               "He said yes to it: its idea is in tce_week.")
+    assert out["texts"][3].startswith("That is not one of the trends TCE supports.")
+    assert [s["key"] for s in out["sent"]] == ["GET /hooks/trend-list"] * 4  # read only
+    empty = run({"steps": [step("tce_trends")], "responses": {"GET /hooks/trend-list": {"ok": True, "status": 200, "data": {
+        "supported": 12, "trends": _trend_rows(), "suggestions": []}}}})
+    assert "No trend idea of TCE's own is ready yet; they are being written." in empty["texts"][0]
+
+
+def test_the_week_always_names_every_trend_tce_supports():
+    week = {"ok": True, "status": 200, "data": {"week": {"primary": [], "reserve": []},
+                                                "attention": {"waiting": 0, "pending_reviews": 0}}}
+    trends = {"ok": True, "status": 200, "data": {"trends": [], "supported": TREND_NAMES, "suggestions_ready": 9}}
+    out = run({"steps": [step("tce_week")], "responses": {
+        "GET /editorial/today": week, "GET /editorial/topics": {"ok": True, "status": 200, "data": {"topics": []}},
+        "GET /hooks/trend-ideas": trends,
+    }})
+    text = out["texts"][0]
+    assert ("TCE supports 12 trends: Good, better, best, Things I would never do again, What it really costs, "
+            "Answer a search with a demo,") in text
+    assert ("TCE has 9 trend ideas of its own ready for ones he has not decided on. "
+            "Read every trend and those ideas with tce_trends.") in text
+    assert "tce_trends, not the workshop" in out["descs"]["tce_week"]
 
 
 def test_the_week_counts_the_waiting_ideas_per_pillar_for_a_lane_client():
@@ -3737,7 +3807,8 @@ def test_a_client_seat_on_the_box_gets_its_tools_and_contexts_and_keeps_its_logi
     assert "[voice-seat tce-connie] tools 1 -> " in proc.stdout
 
 
-OWNER_ACTIONS = {"mcp__tce__tce_trend_action", "mcp__tce__tce_set_length"}
+# T-29568: the trends read is the owner's too (the trend studio is his only).
+OWNER_ACTIONS = {"mcp__tce__tce_trend_action", "mcp__tce__tce_set_length", "mcp__tce__tce_trends"}
 
 
 def test_only_the_owner_seat_grants_the_studio_action():

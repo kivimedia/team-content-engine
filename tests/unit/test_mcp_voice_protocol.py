@@ -182,6 +182,8 @@ FOUND = {"status": 200, "data": {"status": "found", "topic": TOPIC, "candidates"
 VOICE_TOOLS = [
     "tce_week",
     "tce_trend_action",
+    # T-29568: every trend TCE supports, compact, and its own trend ideas.
+    "tce_trends",
     "tce_topic",
     "tce_edit",
     "tce_decide",

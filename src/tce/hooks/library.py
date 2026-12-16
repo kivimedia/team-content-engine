@@ -80,8 +80,9 @@ def read_store(ws: uuid.UUID) -> dict[str, Any]:
     # T-26074: his yes or no on each trend ("format_wants"); a key missing here is erased on the next save
     # T-28289: "opening_lists" is his ordered openings per video, up to three
     # T-28433: "no_visual" is the videos he said should have no visual hook
+    # T-29568: "trend_suggestions" is TCE's own ready idea for each trend he has not decided on
     for key in ("format_weeks", "format_examples", "format_wants", "format_packets", "video_openings",
-                "opening_lists", "no_visual"):
+                "opening_lists", "no_visual", "trend_suggestions"):
         if isinstance(data.get(key), dict):
             out[key] = data[key]
     return out

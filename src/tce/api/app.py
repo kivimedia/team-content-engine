@@ -201,6 +201,15 @@ async def lifespan(app: FastAPI):
 
         memory_poller = asyncio.create_task(memory_probe.poll())
 
+    # T-29568: the owner's trend ideas are kept ready before he asks, the way topics are:
+    # every trend he has not decided on gets one idea from what he said on calls, written
+    # on the subscription in the batch lane, refreshed weekly. Off in tests.
+    trend_poller = None
+    if os.environ.get("TCE_DISABLE_SCHEDULER") != "1":
+        from tce.hooks import trend_suggest
+
+        trend_poller = asyncio.create_task(trend_suggest.poll(async_session))
+
     # T-24600: the server's own writer on the team's subscription pool, so one
     # login at its limit never stops TCE. Off in tests and with TCE_POOL_WORKER=0.
     try:
@@ -235,6 +244,8 @@ async def lifespan(app: FastAPI):
     media_recovery.cancel()
     if memory_poller:
         memory_poller.cancel()
+    if trend_poller:
+        trend_poller.cancel()
     if notify_poller:
         notify_poller.cancel()
     if schedule_poller:

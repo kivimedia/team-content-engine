@@ -31,7 +31,9 @@ POST   /hooks/formats/{id}/script  {"action": "again"} write it again, or
 POST   /hooks/formats/{id}/decide  {"choice": "want" | "pass" | null} his yes (it goes on his
                                      big ideas list), his no, or taking it back (T-26074)
 GET    /hooks/trend-ideas          the trends he said yes to and TCE's idea for each, for his
-                                     next talk (T-26074; read only)
+                                     next talk (T-26074; read only), and every trend's name
+GET    /hooks/trend-list           every trend TCE supports, compact, and TCE's ready ideas for
+                                     the undecided ones, built from what he said on calls (T-29568)
 GET    /hooks/formats/{id}/examples?again=1  real short videos in the format (YouTube)
 GET    /hooks/formats/{id}/drawing/{step}.svg  the recording card's drawing
 
@@ -54,7 +56,7 @@ from tce.api.routers.editorial import get_editorial_sessionmaker
 from tce.api.routers import growth, storytelling, trends_business
 from tce.editorial import lineup as lineup_service
 from tce.editorial.common import open_session
-from tce.hooks import ai_match, format_library, format_script, formats, hook_number, library, owner_proofs, script_fit, trend_idea, trend_script, trending
+from tce.hooks import ai_match, format_library, format_script, formats, hook_number, library, owner_proofs, script_fit, trend_idea, trend_script, trend_suggest, trending
 from tce.hooks.catalog import BY_ID
 
 EditorKey = Annotated[str | None, Header(alias="X-TCE-Editor-Key")]
@@ -413,7 +415,9 @@ async def decide_format(
     except library.HookError as error:
         raise _http(error) from None
     if kept and kept.get("choice") == "want":
-        if (kept.get("idea") or {}).get("state") != "ready":
+        # T-29568: a yes on a trend TCE already has an idea for keeps that idea (the one
+        # he just heard), instead of writing a different one.
+        if (kept.get("idea") or {}).get("state") != "ready" and not await trend_suggest.adopt(ws, format_id):
             generation, run = await trend_idea.begin(ws, format_id)
             if run:
                 background.add_task(trend_idea.think, sm, ws, format_id, generation)
@@ -443,8 +447,27 @@ async def get_studio_memory(
 
 @router.get("/trend-ideas")
 async def get_trend_ideas(ws: uuid.UUID = Depends(require_owner)) -> dict[str, Any]:
-    """T-26074: what TCE's talk opens with: each trend he said yes to and its idea."""
-    return {"trends": trend_idea.ready_ideas(ws)}
+    """T-26074: what TCE's talk opens with: each trend he said yes to and its idea.
+    T-29568: plus the names of every trend TCE supports and how many TCE has an idea
+    ready for, so the call always knows them (one short line, not the workshop)."""
+    view = trend_suggest.overview(ws)
+    return {"trends": trend_idea.ready_ideas(ws), "supported": [t["trend"] for t in view["trends"]],
+            "suggestions_ready": len(trend_suggest.suggestions(ws))}
+
+
+@router.get("/trend-list")
+async def get_trends(
+    background: BackgroundTasks, ws: uuid.UUID = Depends(require_owner),
+    sm: Any = Depends(get_editorial_sessionmaker),
+) -> dict[str, Any]:
+    """T-29568: every trend TCE supports, compact, with his yes or no and where its idea
+    stands, and TCE's ready ideas for the trends he has not decided on, each built from
+    what he said on calls with the facts to confirm. Read only; on the owner's workspace
+    it also starts writing any idea that is missing or a week old, in the background."""
+    out = {**trend_suggest.overview(ws), "suggestions": trend_suggest.suggestions(ws)}
+    if trend_suggest.is_owner(ws):
+        background.add_task(trend_suggest.keep_ready, sm, ws)
+    return out
 
 
 @router.get("/formats/{format_id}/examples")

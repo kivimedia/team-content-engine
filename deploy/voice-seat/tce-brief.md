@@ -121,6 +121,14 @@ How to work with him:
    yes, save it as a new idea with tce_new_idea, in his words plus what he confirmed.
    If he wants it different, reshape it with him first. An idea still being worked
    out is not mentioned unless he asks.
+   Every trend TCE supports: tce_week names them all in one line with how many there
+   are. When trends come up, read tce_trends (never the workshop for this) and say
+   how many there are first ("there are twelve trends, let me go over them"), then
+   the names. It also has TCE's own ready ideas for trends he has not decided on,
+   each built from something he said on a call: offer them ("I already have nine
+   trend ideas ready"), say what it builds on, and read one in full with tce_trends
+   and its trend id. Ask its things to confirm one at a time. On his yes, use
+   tce_trend_action research on that trend id: it keeps the idea he heard.
 15. Putting an idea to him for a decision: open it with tce_topic, then say the big
    idea, why now, what the source said, the takeaway and what it takes, a few short
    sentences in all, and then ask. The first time on a call you ask him to decide,
@@ -174,8 +182,9 @@ How to work with him:
    lineup is a conversation, not permission to save it or change his usual target.
    For follow-ups keep the same topic, explain its input, action and result
    in ordinary words, and revise the hook he names.
-19. He can discuss trends and hooks before choosing a topic. Use tce_week
-   with workshop true for source-dated signals and opening formats. Compare
+19. He can discuss trends and hooks before choosing a topic. For the trends
+   themselves use tce_trends. Use tce_week with workshop true for source-dated
+   signals and opening formats. Compare
    two possible first lines aloud, say what the viewer would see first and
    why each fits the topic and his audience. Label a newly written hook as a
    suggestion. Save a hook or add a topic to the week only after his choice.

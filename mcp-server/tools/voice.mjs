@@ -540,7 +540,7 @@ export function register(server, call, { reply, failure, shortId }) {
 
   server.tool(
     'tce_trend_action',
-    'When the creator explicitly asks to research, retry, make or drop one of the trends from tce_week, act on its trend_id. Make needs the current ready idea timestamp and the creator’s confirmation of every listed fact. Report the actual result.',
+    'When the creator explicitly asks to research, retry, make or drop one of the trends from tce_week or tce_trends, act on its trend_id. A yes to one of TCE\'s ready trend ideas is research: it keeps the idea he heard. Make needs the current ready idea timestamp and the creator’s confirmation of every listed fact. Report the actual result.',
     { type:'object', required:['format_id','action'], properties:{
       format_id:{type:'string'}, action:{type:'string',enum:['research','retry','make','drop']},
       source_ids:{type:'array',items:{type:'string'}}, idea_at:{type:'string'}, confirmed:{type:'boolean'},
@@ -563,6 +563,74 @@ export function register(server, call, { reply, failure, shortId }) {
       }
       const result=await call('POST',base+'/research/retry',source_ids?{source_ids}:{});
       return result.ok?reply('The plan is being researched. Check its status in tce_week.',result.data):failure(result,'research the trend');
+    }
+  );
+
+  // T-29568 (Ziv, 16-Dec): the workshop read came back about 80,000 characters and the
+  // call could name one trend. This read is small on purpose: every trend TCE supports,
+  // one line each, and TCE's ready ideas without their steps. One trend in full is a
+  // second call with its id.
+  const TREND_CHOICE = { want: 'he said yes', pass: 'he said no' };
+  const TREND_IDEA = { ready: 'idea ready', writing: 'idea being written', failed: 'idea not written yet' };
+  const clip = (text, n) => {
+    const s = String(text || '').replace(/\s+/g, ' ').trim();
+    return s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s;
+  };
+  server.tool(
+    'tce_trends',
+    'Every trend TCE supports: how many, each one\'s name and what it is in one line, whether he '
+      + 'said yes or no, and TCE\'s ready ideas for the ones he has not decided on, each built from '
+      + 'something he said on a call, with the facts to confirm. Read-only and small: use it whenever '
+      + 'trends come up ("what trends do we have", "go over the trends", "any trend ideas"), never '
+      + 'the workshop. Give trend (its id) for one idea in full with its steps.',
+    { type: 'object', properties: {
+      trend: { type: 'string', description: 'A trend id from this list, for its idea in full.' },
+    } },
+    async ({ trend } = {}) => {
+      const result = await call('GET', '/hooks/trend-list');
+      if (!result.ok) return failure(result, 'read the trends');
+      const rows = Array.isArray(result.data?.trends) ? result.data.trends : [];
+      const ideas = Array.isArray(result.data?.suggestions) ? result.data.suggestions : [];
+      if (trend) {
+        const row = rows.find((t) => t.trend_id === trend);
+        if (!row) return reply('That is not one of the trends TCE supports. Read the list without an id.', { trend });
+        const found = ideas.find((t) => t.trend_id === trend);
+        if (!found) {
+          return reply(`${row.trend}: TCE has no idea of its own ready for it`
+            + (row.decision === 'want' ? '. He said yes to it: its idea is in tce_week.' : '.'), { trend: row });
+        }
+        const idea = found.idea || {};
+        const lines = [`${row.trend} (trend ID ${row.trend_id}). TCE's idea: ${idea.idea}`,
+          `Topic: ${idea.topic}${idea.pillar ? ` (${idea.pillar})` : ''}. Why it fits: ${idea.why || ''}`.trim(),
+          `What it builds on: ${idea.said || ''}`.trim()];
+        (idea.steps || []).forEach((s) => lines.push(`- ${s.label}: ${s.say || s.line}`));
+        if ((idea.confirm || []).length) lines.push(`To confirm with him, one at a time: ${idea.confirm.join('; ')}.`);
+        return reply(lines.join('\n'), { trend: row, idea: {
+          topic: idea.topic, pillar: idea.pillar, from_calls: (idea.from_calls || []).map((c) => ({ on: c.on, where: c.where })),
+          confirm: idea.confirm || [], at: found.at } });
+      }
+      const total = result.data?.supported ?? rows.length;
+      const lines = [`TCE supports ${total} trend${total === 1 ? '' : 's'}. In order:`];
+      rows.forEach((t, n) => {
+        const state = [TREND_CHOICE[t.decision] || 'not decided', TREND_IDEA[t.idea_state]].filter(Boolean).join(', ');
+        lines.push(`${n + 1}. ${t.trend}: ${clip(t.what, 140)} (${state}; trend ID ${t.trend_id})`);
+      });
+      if (ideas.length) {
+        lines.push(`TCE has ${ideas.length} trend idea${ideas.length === 1 ? '' : 's'} ready for trends he has not decided on:`);
+        ideas.forEach((t) => {
+          const idea = t.idea || {};
+          const confirm = (idea.confirm || []).length ? ` To confirm: ${clip(idea.confirm.join('; '), 220)}.` : '';
+          lines.push(`- ${t.trend}: ${clip(idea.idea, 260)} Topic: ${clip(idea.topic, 120)}. `
+            + `Builds on: ${clip(idea.said, 180)}.${confirm} (trend ID ${t.trend_id})`);
+        });
+      } else {
+        lines.push('No trend idea of TCE\'s own is ready yet; they are being written.');
+      }
+      return reply(lines.join('\n'), {
+        supported: total,
+        trends: rows.map((t) => ({ trend_id: t.trend_id, trend: t.trend, decision: t.decision || null, idea_state: t.idea_state })),
+        ideas_ready: ideas.map((t) => ({ trend_id: t.trend_id, topic: (t.idea || {}).topic, at: t.at })),
+      });
     }
   );
 
@@ -637,8 +705,9 @@ export function register(server, call, { reply, failure, shortId }) {
       + 'Use video_formats for Short, Medium or Regular, optionally with source for calls, builds or news. '
       + 'For unapproved topics related to code, use subject=code even when no number or project is named. '
       + 'Read-only. Start here when he says "the week"; '
-      + 'a change to one of them takes the id listed here. For weekly planning or brainstorming '
-      + 'openings and trends, set workshop=true to see build, copywriting and news pitches, visual formats and dated observations.',
+      + 'a change to one of them takes the id listed here. For the trends TCE supports and its trend ideas use '
+      + 'tce_trends, not the workshop. For weekly planning or brainstorming '
+      + 'openings, set workshop=true to see build, copywriting and news pitches, visual formats and dated observations.',
     { type: 'object', properties: {
       studio: studioOption,
       video_formats: LENGTHS,
@@ -742,6 +811,14 @@ export function register(server, call, { reply, failure, shortId }) {
       // next talk with TCE's idea for it. Owner only: a client's key is refused, and the
       // week reads exactly as before.
       const trends = (trendRead.ok ? trendRead.data.trends : []) || [];
+      // T-29568: the call always knows every trend TCE supports and how many, in one line.
+      const supported = trendRead.ok && Array.isArray(trendRead.data.supported) ? trendRead.data.supported : [];
+      if (supported.length) {
+        const ready = trendRead.data.suggestions_ready || 0;
+        lines.push(`TCE supports ${supported.length} trend${supported.length === 1 ? '' : 's'}: ${supported.join(', ')}.`
+          + (ready ? ` TCE has ${ready} trend idea${ready === 1 ? '' : 's'} of its own ready for ones he has not decided on.` : '')
+          + ' Read every trend and those ideas with tce_trends.');
+      }
       if (trends.length) {
         lines.push('Trends he said yes to on the Trends page (bring a ready idea up early in the call):');
         trends.forEach((t) => {
@@ -807,6 +884,7 @@ export function register(server, call, { reply, failure, shortId }) {
         ...(codePreview ? { code_review: codePreview.review } : {}),
         ...(workshop ? { workshop: workshopData } : {}),
         trend_ideas: trends,
+        trends_supported: supported.length || undefined,
         week: primary.map((t) => ({ candidate_id: t.candidate_id, title: t.title, ...videoDetails(t), rank: t.rank, script_state: t.script_state, packet_id: t.packet_id, filmed: Boolean(t.filmed) })),
         reserve: reserve.map((t) => ({ candidate_id: t.candidate_id, title: t.title, ...videoDetails(t), filmed: Boolean(t.filmed) })),
         needs_decision: undecided.map((t) => ({ candidate_id: t.candidate_id, title: t.title, ...videoDetails(t), ...(!owner && t.lane ? { lane: t.lane, pillar: t.lane_label } : {}) })),
