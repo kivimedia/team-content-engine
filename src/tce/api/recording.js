@@ -497,6 +497,18 @@ function rebindIdeas(ideas, next) {
     paintHookOffer(idea);
     const box = $("visualHook");
     const tip = $("cameraHookTip");
+    if (!window.TCE_SCOPED && box && box.parentElement) {
+      let brief = document.getElementById("growthBriefLink");
+      if (!brief) {
+        brief = document.createElement("a");
+        brief.id = "growthBriefLink";
+        brief.textContent = "Review Instagram shots before recording";
+        brief.style.cssText = "display:block;padding:12px 0;color:inherit;text-decoration:underline";
+        box.before(brief);
+      }
+      brief.style.display = idea?.candidate_id ? "block" : "none";
+      if (idea?.candidate_id) brief.href = "growth?topic=" + encodeURIComponent(idea.candidate_id);
+    }
     state.visualHook = null;
     box.hidden = true;
     tip.hidden = true;

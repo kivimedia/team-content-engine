@@ -1638,6 +1638,10 @@
     if (!loading.isConnected || state.route !== "week") return;
     state.week = data;
     view.innerHTML = weekHtml(data);
+    if (!window.TCE_SCOPED) {
+      var weekHead = view.querySelector(".page-head") || view.firstElementChild;
+      if (weekHead) weekHead.insertAdjacentHTML("beforeend", '<p><a href="' + prefix + '/growth">Instagram growth and recording briefs</a></p>');
+    }
     state.painted = "week";
     status(weekStatus(data));
     paintWeekHooks();
@@ -2718,6 +2722,7 @@
 
     html += pairTabs("topic", data.candidate_id, data.script ? data.script.packet_id : null);
     html += lengthRow(data);
+    if (!window.TCE_SCOPED && data.candidate_id) html += '<p><a href="' + prefix + '/growth?topic=' + esc(data.candidate_id) + '">Instagram openings and shot list</a></p>';
     html += voicePanel(voiceItems);
 
     html += sourceIdentity(data);
@@ -3702,6 +3707,7 @@
     html += '<div class="page-head"><p class="kicker">Editorial workspace</p><h1>Library</h1>';
     html += '<p class="lede">' + esc(LIBRARY_LEDE[data.filter] || LIBRARY_LEDE.all) + "</p>";
     html += '<p class="lede">' + esc(JENNIFER_WHO) + "</p>";
+    if (!window.TCE_SCOPED) html += '<p><a href="' + prefix + '/growth">Instagram growth and results</a></p>';
     // 3-Oct: Jennifer checks every edit and learns from his notes; her rules have a page.
     html += '<p class="lede"><a href="library/rules" data-go="/library/rules">Jennifer\'s rules</a>'
           + ": what she learned from your notes, and applies to every next video.</p></div>";
@@ -4006,6 +4012,7 @@
   function libraryCard(item) {
     var html = '<article class="card" data-upload="' + esc(item.upload_id) + '">';
     html += "<h3>" + esc(item.title) + "</h3>";
+    if (!window.TCE_SCOPED && item.candidate_id) html += '<p><a href="' + prefix + '/growth?topic=' + esc(item.candidate_id) + '&amp;upload=' + esc(item.upload_id) + '">Companion drafts and reusable footage</a></p>';
     // 3-Oct: a voice call with an agent he filmed says so, and with whom.
     if (item.source === "agent_talk") {
       html += '<span class="tag is-talk">' + esc(item.source_label || "Agent talk")

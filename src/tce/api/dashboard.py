@@ -297,6 +297,22 @@ async def _workspace_page(request: Request | None = None) -> HTMLResponse | Redi
     return HTMLResponse(_localize(html, request) if request is not None else html)
 
 
+@router.get("/growth", response_class=HTMLResponse, include_in_schema=False)
+async def growth_screen(request: Request):
+    from fastapi import HTTPException
+    from tce.api.private_access import require_private_access, require_private_workspace
+    from tce.hooks.opening_readback import is_owner
+
+    key = request.headers.get("x-tce-editor-key")
+    auth = request.headers.get("authorization")
+    await require_private_access(auth, key)
+    ws = await require_private_workspace(auth, key, request.headers.get("x-workspace-id"))
+    if not is_owner(ws):
+        raise HTTPException(403, "Private workspace only")
+    return HTMLResponse(Path(__file__).with_name("growth.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control": "private, no-store"})
+
+
 @router.get("/today", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/topics", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/week", response_class=HTMLResponse, include_in_schema=False)
