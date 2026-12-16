@@ -160,6 +160,8 @@
     "See it and others": "La voir, et d'autres",
     "No visual hook": "Pas d'accroche visuelle",
     "Use this hook": "Utiliser cette accroche",
+    "TCE is updating. Still putting the hook on, one moment.": "TCE se met à jour. J'ajoute toujours l'accroche, un instant.",
+    "TCE is updating. Still checking your opening, one moment.": "TCE se met à jour. Je vérifie toujours votre ouverture, un instant.",
     "Switching": "Changement en cours",
     "It fits any opening.": "Il convient à toutes les accroches.",
     "Saved. The edit puts this number on the screen.": "Enregistré. Le montage affiche ce chiffre à l'écran.",

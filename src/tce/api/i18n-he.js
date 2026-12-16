@@ -143,6 +143,8 @@
     "See it and others": "לראות אותו ועוד",
     "No visual hook": "בלי פתיח ויזואלי",
     "Use this hook": "להשתמש בפתיח הזה",
+    "TCE is updating. Still putting the hook on, one moment.": "TCE מתעדכן. עדיין מוסיף את הפתיח, עוד רגע.",
+    "TCE is updating. Still checking your opening, one moment.": "TCE מתעדכן. עדיין בודק את הפתיח שלך, עוד רגע.",
     "Switching": "מחליף",
     "It fits any opening.": "מתאים לכל פתיחה.",
     "Saved. The edit puts this number on the screen.": "נשמר. העריכה תציג את המספר הזה על המסך.",

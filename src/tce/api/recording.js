@@ -604,19 +604,54 @@ function rebindIdeas(ideas, next) {
     }));
   }
 
+  // 16-Dec (T-29653): a TCE release restarts the server for about 20 seconds, and
+  // the web server answers 502, 503 or 504 meanwhile. That is a pause, not his
+  // failure: the hook page keeps waiting instead of showing "Request failed with 502".
+  const RESTART_CODES = new Set([502, 503, 504]);
+  const RESTART_WAIT_MS = Number(window.__tceRestartWaitMs) || 90000;
+  const restarting = (error) => !error?.status || RESTART_CODES.has(error.status);
+
+  async function throughRestart(read, onWait) {
+    const started = Date.now();
+    for (;;) {
+      try {
+        return await read();
+      } catch (error) {
+        if (error?.name === "AbortError" || !restarting(error) || Date.now() - started > RESTART_WAIT_MS) throw error;
+        onWait?.();
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+    }
+  }
+
+  // Picking a hook while TCE restarts: the press may have landed before the restart.
+  // Wait for the server, look, and send the press again only when it did not land.
+  async function pickHook(hookId, body, status) {
+    const waiting = () => { if (status) status.textContent = "TCE is updating. Still putting the hook on, one moment."; };
+    try {
+      return await hooksApi(`/${encodeURIComponent(hookId)}/pick`, body);
+    } catch (error) {
+      if (!restarting(error) || !body?.candidate_id) throw error;
+      waiting();
+      const result = await throughRestart(async () => answer(await fetch(`${apiV1}/hooks/for/${encodeURIComponent(body.candidate_id)}`, { credentials: "same-origin" })), waiting);
+      if (result.hooks?.some((item) => item.id === hookId)) return result;
+      return throughRestart(() => hooksApi(`/${encodeURIComponent(hookId)}/pick`, body), waiting);
+    }
+  }
+
   // Both changing the effect and rewriting a line may produce a new packet.
   // Keep the active recorder on the packet the writer actually saved.
   async function refreshFittedOpening(idea, hookId, status) {
     const started = Date.now();
+    const waiting = () => { status.textContent = "TCE is updating. Still checking your opening, one moment."; };
     while (state.idea === idea) {
-      const response = await fetch(`${apiV1}/hooks/for/${encodeURIComponent(idea.candidate_id)}`, { credentials: "same-origin" });
-      const result = await answer(response);
+      const result = await throughRestart(async () => answer(await fetch(`${apiV1}/hooks/for/${encodeURIComponent(idea.candidate_id)}`, { credentials: "same-origin" })), waiting);
       const pick = result.hooks?.find((item) => item.id === hookId);
       if (state.idea !== idea) return;
       if (!pick) throw new Error("The opening changed elsewhere. Refresh to see the current one.");
       const script = pick.script;
       if (script?.state !== "writing") {
-        const data = await api(`/recording-queue?candidate=${encodeURIComponent(idea.candidate_id)}`);
+        const data = await throughRestart(() => api(`/recording-queue?candidate=${encodeURIComponent(idea.candidate_id)}`), waiting);
         if (state.idea !== idea) return;
         const fresh = data.ideas?.find((row) => row.candidate_id === idea.candidate_id);
         if (!fresh) throw new Error("This video has left the recording queue.");
@@ -679,7 +714,7 @@ function rebindIdeas(ideas, next) {
     button.disabled = true;
     button.textContent = "Switching";
     try {
-      await hooksApi(`/${encodeURIComponent(item.id)}/pick`, { candidate_id: idea.candidate_id });
+      await pickHook(item.id, { candidate_id: idea.candidate_id }, button);
       await refreshFittedOpening(idea, item.id, button);
     } catch (error) {
       button.disabled = false;
@@ -830,7 +865,7 @@ function rebindIdeas(ideas, next) {
     button.textContent = "Switching";
     status.textContent = "";
     try {
-      await hooksApi(`/${encodeURIComponent(hookId)}/pick`, { candidate_id: idea.candidate_id, ...offeredInputs(idea, hookId) });
+      await pickHook(hookId, { candidate_id: idea.candidate_id, ...offeredInputs(idea, hookId) }, status);
       if (state.idea !== idea) return;
       // He has just seen it here: its own coaching sheet does not open over him again.
       try { localStorage.setItem(visualHookSeenKey(idea.candidate_id, hookId), "1"); } catch { /* private mode */ }
@@ -979,11 +1014,12 @@ function rebindIdeas(ideas, next) {
     status.textContent = `Putting ${item.name} on this video`;
     const started = Date.now();
     try {
-      await hooksApi(`/${encodeURIComponent(item.id)}/pick`, { candidate_id: idea.candidate_id, ...offeredInputs(idea, item.id) });
+      await pickHook(item.id, { candidate_id: idea.candidate_id, ...offeredInputs(idea, item.id) }, status);
       // The opening is rewritten for the hook, as in the Hook Studio; wait for it so
       // the video he opens next already has its new first line.
       while (state.pickIdea === idea) {
-        const result = await answer(await fetch(`${apiV1}/hooks/for/${encodeURIComponent(idea.candidate_id)}`, { credentials: "same-origin" }));
+        const result = await throughRestart(async () => answer(await fetch(`${apiV1}/hooks/for/${encodeURIComponent(idea.candidate_id)}`, { credentials: "same-origin" })),
+          () => { status.textContent = "TCE is updating. Still checking your opening, one moment."; });
         const pick = result.hooks?.find((hook) => hook.id === item.id);
         const seconds = Math.round((Date.now() - started) / 1000);
         if (!pick || pick.script?.state !== "writing" || seconds >= 600) break;
@@ -1194,7 +1230,7 @@ function rebindIdeas(ideas, next) {
 
   async function answer(response) {
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.detail || `Request failed with ${response.status}`);
+    if (!response.ok) throw Object.assign(new Error(data.detail || `Request failed with ${response.status}`), { status: response.status });
     return data;
   }
 
@@ -2279,11 +2315,11 @@ function rebindIdeas(ideas, next) {
   async function acceptPreparedVisual(idea, offer) {
     const status = $("hookViewVisualState");
     status.textContent = "Preparing the visual for these words…";
-    await hooksApi(`/${encodeURIComponent(offer.id)}/pick`, {
+    await pickHook(offer.id, {
       candidate_id: idea.candidate_id, keep_packet_id: idea.packet_id, ...offeredInputs(idea, offer.id),
-    });
+    }, status);
     if (state.idea !== idea) return;
-    const data = await api(`/recording-queue?candidate=${encodeURIComponent(idea.candidate_id)}`);
+    const data = await throughRestart(() => api(`/recording-queue?candidate=${encodeURIComponent(idea.candidate_id)}`));
     const fresh = data.ideas?.find(row => row.candidate_id === idea.candidate_id);
     if (state.idea !== idea) return;
     if (!fresh || fresh.packet_id !== idea.packet_id || fresh.visual_hooks?.[0]?.id !== offer.id) {
