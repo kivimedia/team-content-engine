@@ -1,5 +1,6 @@
 """Build Hook Studio's examples from the original pinwheel artwork and its in-file soundtrack."""
 
+import argparse
 import json
 import math
 from functools import lru_cache
@@ -11,7 +12,9 @@ from PIL import Image, ImageFilter, ImageOps
 
 from tce.hooks import edit_open
 from tce.hooks.catalog import HOOKS
-from tce.production.creatorz.engine.creatorz_reel.opening import OpeningRenderer
+from tce.production.creatorz.engine.creatorz_reel import compose_plan, replay
+from tce.production.creatorz.engine.creatorz_reel.mix import SFX_DIR
+from tce.production.creatorz.engine.creatorz_reel.opening import OpeningRenderer, _text, title_captions, number_caption_shots
 
 SIZE = (360, 640)
 FPS = 24
@@ -101,15 +104,39 @@ class Pinwheel:
         return self.layers(max(0, min(round(t * FPS), round(DURATION * FPS) - 1)))[1]
 
 
-def encode(path, draw):
+def encode(path, draw, plan=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=path.parent) as temporary:
         encoded = Path(temporary) / "finished.mp4"
-        _write_frames(encoded, draw)
+        _write_frames(encoded, draw, plan)
         encoded.replace(path)
 
 
-def _write_frames(path, draw):
+def _write_frames(path, draw, plan):
+    duration = DURATION
+    inputs = ["-i", str(ASSETS / "narration.wav"), "-i", str(ASSETS / "paper-flutter.wav")]
+    audio = f"[1:a][2:a]amix=inputs=2:duration=longest:normalize=0,apad=whole_dur={DURATION}[a]"
+    if plan and replay.active(plan):
+        # The original picture and soundtrack are local, owned demo material.
+        # Read them on the same edit clock used by Studio preview and export.
+        duration = replay.output_duration(plan)
+        inputs = ["-i", str(HOOKS_DIR / "studio_source/pinwheel.mp4")]
+        audio = replay.audio_filter(plan, duration, [(0, DURATION)], "[1:a:0]")
+    if plan and (replay.active(plan) or plan["id"] == "big-number"):
+        effects = replay.cues(plan)
+        tracks = ["[replayvoice]"]
+        if plan["id"] == "big-number":
+            effects = [(plan["cue_s"], "flash", -8), (plan["cue_s"], "ding", -5)]
+            audio = audio.replace("[a]", "[narration]")
+            tracks = ["[narration]"]
+        first_input = inputs.count("-i") + 1
+        for number, (at, name, gain) in enumerate(effects):
+            inputs += ["-i", str(Path(SFX_DIR) / f"{name}.mp3")]
+            delay = max(0, round((at - (0.05 if name == "whoosh" else 0)) * 1000))
+            audio += f";[{number + first_input}:a]adelay={delay}:all=1,volume={gain - 4}dB[cue{number}]"
+            tracks.append(f"[cue{number}]")
+        audio += f";{''.join(tracks)}amix=inputs={len(tracks)}:duration=first:normalize=0[a]"
+
     cmd = [
         "ffmpeg",
         "-nostdin",
@@ -126,20 +153,17 @@ def _write_frames(path, draw):
         str(FPS),
         "-i",
         "pipe:0",
-        "-i",
-        str(ASSETS / "narration.wav"),
-        "-i",
-        str(ASSETS / "paper-flutter.wav"),
+        *inputs,
         "-filter_complex_threads",
         "1",
         "-filter_complex",
-        f"[1:a][2:a]amix=inputs=2:duration=longest:normalize=0,apad=whole_dur={DURATION}[a]",
+        audio,
         "-map",
         "0:v",
         "-map",
         "[a]",
         "-t",
-        str(DURATION),
+        str(duration),
         "-c:a",
         "aac",
         "-b:a",
@@ -159,14 +183,26 @@ def _write_frames(path, draw):
         str(path),
     ]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE) as process:
-        for index in range(round(DURATION * FPS)):
+        for index in range(round(duration * FPS)):
             process.stdin.write(draw(index / FPS).convert("RGB").tobytes())
         process.stdin.close()
         if process.wait() != 0:
             raise RuntimeError(f"Failed to encode {path.name}")
 
 
-def render():
+def _example_frame(renderer, scene, captions, t):
+    plan = renderer.plan
+    source_at = replay.source_time(plan, t) if replay.active(plan) else t
+    frame = renderer.draw(scene.frame(t if source_at is None else source_at), t)
+    if source_at is not None:
+        cue = next((c for c in captions if c["t0"] <= source_at < c["t1"]), None)
+        if cue:
+            _text(frame, cue["text"], (SIZE[0] * 0.48, SIZE[1] * 0.73),
+                  SIZE[0] * 0.065, max_width=0.8, stroke=3)
+    return frame
+
+
+def render(selected=()):
     scene = Pinwheel()
     words = json.loads((ASSETS / "words.json").read_text(encoding="utf-8"))
     shots = [
@@ -181,6 +217,9 @@ def render():
     inputs = {
         "title": "Paper pinwheel",
         "keyword": "folded",
+        "keyword_occurrence": 1,
+        "target": "Make it spin",
+        "setup_s": 0,
         "proof_picture": "pivot",
         "background_picture": "peach",
         "comment": "What makes this pinwheel spin?",
@@ -189,7 +228,7 @@ def render():
         "b_s": 3.18,
         "winner": "B",
         "mistake_s": 0.13,
-        "correction_s": 2.66,
+        "correction_s": 1.599,
         "action_s": 0,
         "original_action_audio": True,
         "challenge_start_s": 0,
@@ -201,15 +240,37 @@ def render():
         "pivot": ImageOps.fit(scene.frame(1.75), (320, 235), centering=(0.4, 0.5)),
         "peach": backdrop(warm=True),
     }
-    encode(HOOKS_DIR / "studio_source/pinwheel.mp4", scene.frame)
+    if not selected:
+        encode(HOOKS_DIR / "studio_source/pinwheel.mp4", scene.frame)
     for hook in HOOKS:
-        plan = edit_open.recipe(hook, shots, [{"id": k} for k in pictures], inputs)
+        if selected and hook.id not in selected:
+            continue
+        details = dict(inputs)
+        if hook.id in {"punch-in", "freeze-stamp", "background-jump", "bw-to-color"}:
+            details["keyword"] = "blades"
+        if hook.id == "outline-behind-title":
+            details["title"] = "Four folded"
+        plan = edit_open.recipe(hook, shots, [{"id": k} for k in pictures], details)
+        plan["frame_s"] = 1 / FPS
         if plan["state"] != "ready":
             raise ValueError(f"{hook.id}: {plan['reason']}")
         renderer = OpeningRenderer(plan, SIZE, scene.frame, scene.mask, pictures, "#ffe593")
+        captions = []
+        if hook.id == "big-number":
+            # The three spoken phrases in words.json start with capitals.
+            # Removing the number must not pull "One" into "folded blades".
+            anchors = [
+                {"text": word["text"], "from_edit_s": word["s"], "edit_s": word["s"]}
+                for word in words if word["text"][:1].isupper()
+            ]
+            captions = compose_plan.captions(number_caption_shots(plan, shots), gap_s=0.24, anchors=anchors)
+        if replay.active(plan) or hook.id in {"outline-behind-title", "split-screen"}:
+            grouped = replay.split_shots(plan, shots) if replay.active(plan) else shots
+            captions = title_captions(plan, compose_plan.captions(grouped, gap_s=0.24))
         encode(
             HOOKS_DIR / "studio_demos" / f"{hook.id}.mp4",
-            lambda t: renderer.draw(scene.frame(t), t),
+            lambda t: _example_frame(renderer, scene, captions, t),
+            plan,
         )
         receipt = renderer.receipt()
         if receipt["state"] != "applied":
@@ -218,4 +279,6 @@ def render():
 
 
 if __name__ == "__main__":
-    render()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--hooks", nargs="+", choices=[h.id for h in HOOKS], default=())
+    render(parser.parse_args().hooks)

@@ -2,6 +2,7 @@
 events.json, any spoken line added in the edit (a "voice" moment: the interviewer's question, T-29310) mixed into the
 voice before its chain so the bed ducks under it too, two-pass loudnorm to -14 LUFS with a -1.5 dBTP ceiling; then mux with overlay.mp4 -> the reel."""
 import json
+import math
 import os
 import re
 import subprocess
@@ -14,11 +15,21 @@ SFX_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 def final_cmd(overlay, mix_wav, out, late_ms=0):
     """The last step: the finished picture and the finished sound into one file. `late_ms` (19-Nov): a recording with
     few pictures a second shows lips that trail the sound, so the plan may ask for the whole sound to play a moment
-    later (TCE sets it from the recording itself). -shortest keeps the file exactly as long as its picture."""
+    later (TCE sets it from the recording itself). Cap the mux at the measured picture duration.
+    With reordered H.264 frames, -shortest can discard the last pictures when AAC ends first."""
+    cap = []
+    if os.path.isfile(overlay):
+        raw = subprocess.check_output(
+            ['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=duration',
+             '-of', 'csv=p=0', str(overlay)], text=True, timeout=20,
+        ).strip()
+        if not raw or raw == 'N/A' or not math.isfinite(float(raw)) or float(raw) <= 0:
+            raise ValueError("The finished video does not have a measurable duration.")
+        cap = ['-t', raw]
     late = int(late_ms or 0)
     delay = ['-af', f'adelay={late}:all=1'] if late > 0 else []
     return ['ffmpeg', '-v', 'error', '-y', '-i', overlay, '-i', mix_wav, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', *delay,
-            '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', '-shortest', out]
+            '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', *cap, out]
 
 
 def run(plan):
@@ -47,8 +58,10 @@ def run(plan):
     opening = plan.get("studio_opening") or {}
     parts = []
     voice = "[0:a]"
-    if receipt.get("id") == "mistake-replay" and receipt.get("state") == "applied" and opening.get("id") == "mistake-replay":
-        parts.append(replay.audio_filter(opening, dur, [(0, dur)], voice))
+    if replay.active(opening) and receipt.get("id") == opening["id"] and receipt.get("state") == "applied":
+        source_duration = dur
+        dur = replay.output_duration(opening)
+        parts.append(replay.audio_filter(opening, dur, [(0, source_duration)], voice))
         voice = "[replayvoice]"
     if voices:
         labs = ''

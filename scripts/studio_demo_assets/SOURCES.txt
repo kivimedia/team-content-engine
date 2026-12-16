@@ -4,4 +4,4 @@ The sound design uses an edited excerpt of Paper Flutter .wav by mickdow (2015),
 https://freesound.org/people/mickdow/sounds/320913/
 https://creativecommons.org/publicdomain/zero/1.0/
 
-The twelve format examples in src/tce/hooks/studio_demos/formats use original AI-generated ceramic images and synthetic narration or a locally generated rhythm. Eleven use the TCE Creatorz format compositor with supplied word timings. Beat montage uses the original 120 BPM cutter. The source in the reaction example is an owned studio image.
+The twelve format examples in src/tce/hooks/studio_demos/formats are original illustrative animations, built with scripts/render_trend_demos.py. The ceramic scenes, book designs and reaction presenter are drawn in code. The synthetic narration comes from the same format examples in Git revision 1a528ec1e2c0dfc3b3b9cef6c35a978b560952df. The montage uses TCE's own original 120 BPM rhythm and cutter. The examples demonstrate the formats. They do not contain customer recordings.

@@ -49,6 +49,7 @@ async def test_each_format_and_practice_clip_have_playable_packaged_assets():
 
 async def test_kept_export_is_identical_and_survives_replacement(tmp_path, monkeypatch):
     from types import SimpleNamespace
+    from unittest.mock import AsyncMock
 
     import pytest
     from fastapi import HTTPException
@@ -74,7 +75,24 @@ async def test_kept_export_is_identical_and_survives_replacement(tmp_path, monke
         return row
 
     monkeypatch.setattr(studio_preview, "_upload", own_upload)
-    kept = await studio_preview.keep_cut(upload_id, ref, ws, None)
+    db = SimpleNamespace(refresh=AsyncMock())
+    with pytest.raises(HTTPException) as obsolete:
+        await studio_preview.keep_cut(upload_id, "stale", ws, db)
+    assert obsolete.value.status_code == 409
+
+    async def race(item, *, with_for_update):
+        assert with_for_update
+        item.render_ref = "newer"
+
+    db.refresh.side_effect = race
+    with pytest.raises(HTTPException) as replaced:
+        await studio_preview.keep_cut(upload_id, ref, ws, db)
+    assert replaced.value.status_code == 409
+    assert not (studio_preview._kept_dir(row) / ref / "cut.json").exists()
+    row.render_ref = ref
+    db.refresh = AsyncMock()
+    kept = await studio_preview.keep_cut(upload_id, ref, ws, db)
+    db.refresh.assert_awaited_once_with(row, with_for_update=True)
     assert kept["opening"] == receipt
     edit.write_bytes(b"later edit")
     row.render_ref = "newref"

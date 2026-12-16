@@ -182,9 +182,13 @@ def _localize(html: str, request: Request) -> str:
     ws = _scoped_workspace(request)
     if ws is None:
         return html
-    from tce.api.private_access import studio_pilot
+    from tce.api.private_access import hootsuite_workspace, studio_pilot
 
     scoped_head = _scoped_head(ws)
+    if hootsuite_workspace(ws):
+        scoped_head = scoped_head.replace(
+            "</head>", "<script>window.TCE_HOOTSUITE = true;</script></head>"
+        )
     if studio_pilot(ws):
         scoped_head = scoped_head.replace(",.hooks-entry", "").replace(
             "</head>", "<script>window.TCE_STUDIO_PILOT = true;</script></head>"

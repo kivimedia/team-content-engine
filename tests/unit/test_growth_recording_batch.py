@@ -95,16 +95,24 @@ async function visit({week=1, scoped=false, unavailable=false, regular=[idea(2),
   queue[4].packet_id = "replacement";
   const state = {idea:scripts[0], ideas:scripts};
   const batch = {items:scripts.slice(0,5).map(row=>({id:row.candidate_id}))};
-  const calls = [];
-  const accept = new Function("state","batch","hooksApi","api", [
+  const calls = [], picks = [];
+  const accept = new Function("state","batch","window","crypto","hooksApi","api", [
     'const $ = () => ({}), offeredInputs = () => ({});',
     part("function ideaVerdict(", "(() => {"),
     part("  function batchMatch(", "  function batchIdea("),
+    // Include the real retry and request-ID logic. Stub only its transport.
+    part("  const RESTART_CODES =", "  function checkOpening("),
     part("  async function acceptPreparedVisual(", "  async function applyHookChoice("),
     'return acceptPreparedVisual;',
-  ].join("\n"))(state,batch,async url=>calls.push(url),async url=>{calls.push(url);return {ideas:queue};});
+  ].join("\n"))(state, batch, {}, require("node:crypto").webcrypto,
+    async (url, body) => { calls.push(url); picks.push(body); },
+    async url => { calls.push(url); return {ideas:queue}; });
   await accept(state.idea,stale);
   assert.deepEqual(calls,["/old/pick","/recording-queue?candidate=topic-1"]);
+  assert.equal(picks.length,1);
+  assert.equal(picks[0].candidate_id,"topic-1");
+  assert.equal(picks[0].keep_packet_id,"packet-1-1");
+  assert.ok(picks[0].request_id);
   assert.deepEqual(state.ideas.slice(1).map(row=>row.visual_hook_offer),[fresh,stale,stale,stale,stale]);
   const a = await visit();
   assert.deepEqual(a.requests, ["/recording-queue","/tce/api/v1/hooks/growth",

@@ -391,9 +391,84 @@ async def _upload(db: AsyncSession, ws: uuid.UUID, upload_id: uuid.UUID) -> Reco
     return row
 
 
+def studio_ranges(plan, hook_id, duration):
+    """Keep intentional non-speech actions on short, untrimmed automated takes."""
+    if (duration and duration <= 30 and hook_id in {
+            "beat-the-clock", "payoff-rewind", "hands-sound-first", "mistake-replay", "split-screen", "blind-ab"
+        } and not (plan.get("overrides") or {}).get("keep") and not plan.get("manual_keep")
+            and not plan.get("removed") and not (plan.get("overrides") or {}).get("cut")
+            and all(isinstance(p,dict) and p.get("reason") == "pause" and not str(p.get("text","")).strip()
+                    for p in plan.get("dropped") or [])):
+        return {**plan, "keep_action":True, "keep":[[0.0,float(duration)]]}
+    return plan
+
+
+def edit_revision(row) -> str:
+    """Bind a preview to the inputs that can affect its frames and sound."""
+    from tce.hooks import edit_open
+    plan = row.edit_plan or {}
+    fields = [str(getattr(row, k, None)) for k in ("id", "candidate_id", "packet_id", "sha256", "render_ref")]
+    fields.extend([edit_open.frozen(row), plan.get("overrides"), plan.get("keep"), plan.get("words"),
+                   plan.get("pictures"), getattr(row, "transcript", None), plan.get("rendered_speed")])
+    return hashlib.sha256(json.dumps(fields, sort_keys=True, default=str).encode()).hexdigest()[:32]
+
+
+def guard_revision(row, expected):
+    if expected is not None and expected != edit_revision(row):
+        raise HTTPException(409, "This edit changed. Refresh the preview before applying it.")
+
+
+def studio_verdict(row, ref=None, *, prior=False) -> tuple[bool, str]:
+    """Draft playback is allowed. Only a completed matching revision may be delivered."""
+    plan = row.edit_plan or {}
+    ref = ref or row.render_ref
+    if not ref or not row.edited_path:
+        return False, "Wait for your finished edit."
+    receipt = (plan.get("studio_revisions") or {}).get(ref) or {}
+    selected = plan.get("studio_opening") or {}
+    if receipt.get("state") == "needs_input":
+        return False, receipt.get("reason") or "Finish the selected opening."
+    if not prior and ref == row.render_ref and selected.get("hook_id"):
+        if (receipt.get("state") != "applied" or receipt.get("hook_id") != selected["hook_id"]
+                or receipt.get("opening_version") != selected.get("opening_version")):
+            return False, "Render the selected opening before downloading."
+    if receipt.get("requested_hook_id") and receipt.get("hook_id") != receipt["requested_hook_id"]:
+        return False, "The finished edit is missing its selected opening."
+    trend = receipt.get("trend_format") or {}
+    if trend and trend.get("state") != "applied":
+        return False, trend.get("detail") or "Finish the required trend step before downloading."
+    if not prior and ref == row.render_ref and receipt.get("edit_revision") and receipt["edit_revision"] != edit_revision(row):
+        return False, "The saved settings changed. Render and review this version."
+    return True, ""
+
+
+async def _checked_upload(db, ws, upload_id, expected):
+    if expected is None:
+        return await _upload(db, ws, upload_id)
+    row = (await db.execute(select(RecordingUpload).where(
+        RecordingUpload.id == upload_id, RecordingUpload.workspace_id == ws
+    ).with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(404, "Recording not found.")
+    guard_revision(row, expected)
+    return row
+
+
 def upload_json(u: RecordingUpload) -> dict[str, Any]:
     plan = u.edit_plan or None
+    ready, detail = studio_verdict(u)
+    previous = None
+    if not ready:
+        for ref, saved in sorted(((plan or {}).get("studio_revisions") or {}).items(),
+                                 key=lambda pair: pair[1].get("rendered_at",""), reverse=True):
+            if saved.get("file") and (ref != u.render_ref or saved.get("opening_version") !=
+                    ((plan or {}).get("studio_opening") or {}).get("opening_version")) and studio_verdict(u, ref, prior=True)[0]:
+                previous = f"/api/v1/production/uploads/{u.id}/edited?opening_ref={ref}"
+                break
     return {
+        "last_good_url": previous,
+        "edit_revision": edit_revision(u),
+        "final_ready": ready, "final_detail": detail,
         "id": str(u.id),
         "candidate_id": str(u.candidate_id),
         "packet_id": str(u.packet_id) if u.packet_id else None,
@@ -551,7 +626,7 @@ def _allowed(upload: UploadFile) -> bool:
         t.strip().lower() for t in settings.production_allowed_media_types.split(",") if t.strip()
     }
     ctype = (upload.content_type or "").split(";")[0].strip().lower()
-    return ctype in allowed
+    return ctype in allowed or ctype in {'', 'application/octet-stream', 'binary/octet-stream'}
 
 
 @router.post("/candidates/{candidate_id}/recording", status_code=201)
@@ -603,6 +678,19 @@ async def upload_recording(
         tmp.unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail="Empty file")
     sha = digest.hexdigest()
+    if (file.content_type or "").partition(";")[0].lower().strip() in {"", "application/octet-stream", "binary/octet-stream"}:
+        try:
+            with tmp.open("rb") as stream:
+                header = stream.read(12)
+            if not (header.startswith(b"\x1aE\xdf\xa3") or header[4:8] == b"ftyp"):
+                raise ValueError()
+            probe = await asyncio.wait_for(media.probe_media(tmp), 15)
+            if not probe["has_video"] or not probe["has_audio"] or (probe["duration_s"] or 1) <= 0:
+                raise ValueError()
+            suffix = ".webm" if header.startswith(b"\x1aE\xdf\xa3") else ".mp4"
+        except (ValueError, OSError, TimeoutError, media.StepUnavailableError):
+            tmp.unlink(missing_ok=True)
+            raise HTTPException(415, "Use a playable phone recording with video and audio.") from None
 
     existing = (
         await db.execute(
@@ -1397,7 +1485,7 @@ async def _render_creatorz(
         return None, "this video has no word-by-word transcript"
     levels = await _levels(src)
     tight = [list(r) for r in keep]
-    if levels and not (fmt and fmt.id == "beat-montage"):
+    if levels and not (fmt and fmt.id == "beat-montage") and not plan.get('keep_action'):
         floor = tightcut.find_activity(levels).low_db + 2.0  # this recording's own "speech has stopped" level
         tight = creatorz_reels.tighten_keep(
             keep, levels, words, protect=laugh_rules.spans(plan), transcript=transcript, edge_db=floor
@@ -1413,8 +1501,8 @@ async def _render_creatorz(
         key = f"{key}-{hook.id}-{edit_open.RECIPE_VERSION}-{(plan.get('studio_opening') or {}).get('opening_version','legacy')}"
     if fmt is not None:  # T-25834: so does a trend format
         # Distinct approved packet versions can share footage and have different spoken anchors.
-        anchors = hashlib.sha256(repr(getattr(fmt, "approved_lines", ())).encode()).hexdigest()[:12]
-        key = f"{key}-{fmt.id}-studio4-{anchors}"
+        anchors = hashlib.sha256(repr((getattr(fmt, "approved_lines", ()), getattr(fmt,"asset_mode",None), getattr(fmt,"source_credit",None))).encode()).hexdigest()[:12]
+        key = f"{key}-{fmt.id}-studio6-{anchors}"
 
     async def ask(prompt: str, system: str, schema: dict[str, Any], try_no: int) -> dict[str, Any]:
         try:
@@ -1561,6 +1649,9 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
                 duration = await media.probe_duration(src)
             plan = uncut_plan(plan, duration)
         keep = plan.get("keep") or []
+        if mode == "cut":
+            plan = studio_ranges(plan, requested_opening.get("hook_id"), duration)
+            keep = plan.get("keep") or keep
         audio_only = src.suffix.lower() in media.AUDIO_EXTS
         size = media.AUDIO_ONLY_CANVAS if audio_only else await media.probe_video_size(src)
         # 19-Nov: a recording with few pictures a second shows lips that trail the sound. The
@@ -1614,7 +1705,7 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
             if silent_montage:
                 from tce.hooks import montage
                 await report("Cutting your source clips to the original 120 BPM beat")
-                keep = montage.spans(keep, duration)
+                keep = await montage.select_spans(src, keep, duration)
                 await montage.render(src, out, keep)
             else:
                 from tce.hooks import original_footage
@@ -1645,7 +1736,7 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
         elif mode == "cut" and not audio_only and wants_creatorz:
             if fmt and fmt.id == "beat-montage":
                 from tce.hooks import montage
-                keep = montage.spans(keep, duration)
+                keep = await montage.select_spans(src, keep, duration, words=words)
             styled, style_failure = await _render_creatorz(
                 upload_id, ws, attempt, src, plan, keep, size, out, lang,
                 [w for w in words if w.get("start_s") is not None and w.get("end_s") is not None], report,
@@ -1747,7 +1838,8 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
         # downloaded and posted is made at the speed, and the player plays at it.
         # Not a cut on the beat (its 120 BPM is the point) nor footage kept as it was shot.
         speed = (autoedit.speed_of(plan.get("overrides"))
-                 if mode == "cut" and not audio_only and not (silent_montage or plain_footage) else 1.0)
+                 if mode == "cut" and not audio_only and not (fmt and fmt.id == "beat-montage")
+                 and not (hook and hook.id == "beat-the-clock") and not plain_footage else 1.0)
         try:
             await media.make_speed_copy(out, speed, report)
         except (RuntimeError, OSError) as exc:
@@ -1810,6 +1902,7 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
                 **({"trend_format": sidecar["trend_format"]} if "trend_format" in sidecar else {}),
                 "file":out.name if studio_revision else None,
             }
+            revisions[delivered_ref]["edit_revision"] = edit_revision(row)
             if sidecar.get("backdrop") or "backdrop_delivery" in (row.edit_plan or {}):
                 row.edit_plan = {**(row.edit_plan or {}), "backdrop_delivery": sidecar.get("backdrop")}
             if studio_revision or actual_opening.get("state") == "applied":
@@ -1838,6 +1931,10 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
                 row.status_detail = f"{hook.name} needs the Creatorz edit style. " + row.status_detail
             elif style_failure:
                 row.status_detail = f"Creatorz style could not be made ({style_failure}), so this is the Pill version. {row.status_detail}"[:500]
+            if studio_revision:
+                ready, detail = studio_verdict(row)
+                if not ready:
+                    row.status_detail = "Draft. " + detail
             row.job_ids = _with_lease(row.job_ids, None)
             await s.commit()
     except media.StepUnavailableError as exc:
@@ -1907,6 +2004,7 @@ async def word_marks_for(
 
 
 class RenderRequest(BaseModel):
+    expected_revision: str | None = None
     # The editor must explicitly accept a plan the meaning check blocked
     override_meaning_check: bool = False
     # "uncut" keeps the whole recording and only adds captions; it never needs an override
@@ -1916,6 +2014,7 @@ class RenderRequest(BaseModel):
 @router.post("/uploads/{upload_id}/auto-edit", status_code=202)
 async def auto_edit_again(
     upload_id: uuid.UUID,
+    body: RenderRequest | None = None,
     ws: uuid.UUID = Depends(require_private_workspace),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1924,7 +2023,7 @@ async def auto_edit_again(
     stay; the review is reused only while the words and the editor's brief are
     unchanged."""
     await reconcile_interrupted_uploads(db, ws)
-    row = await _upload(db, ws, upload_id)
+    row = await _checked_upload(db, ws, upload_id, body.expected_revision if body else None)
     if row.status in BUSY_STATUSES or AUTO_MARK in (row.job_ids or []) or _render_lock(row.id).locked():
         return upload_json(row)
     await _refuse_while_sitting(db, ws, row.id)
@@ -1967,8 +2066,8 @@ async def render_upload(
     db: AsyncSession = Depends(get_db),
 ):
     await reconcile_interrupted_uploads(db, ws)
-    row = await _upload(db, ws, upload_id)
     body = body or RenderRequest()
+    row = await _checked_upload(db, ws, upload_id, body.expected_revision)
     if not (row.edit_plan or {}).get("keep"):
         from tce.hooks import edit_open, format_edit, montage
         fmt = format_edit.format_on(ws, row.candidate_id, row.packet_id)
@@ -1976,7 +2075,12 @@ async def render_upload(
         if body.mode == "cut" and not row.transcript and row.duration_s and (
             (fmt and fmt.id == "beat-montage") or (not fmt and hook and hook.id in edit_open.SPEECH_OPTIONAL)
         ):
-            keep = montage.spans([], row.duration_s) if fmt else [[0.0, row.duration_s]]
+            if fmt:
+                try:
+                    montage.spans([], row.duration_s)
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from None
+            keep = [[0.0, row.duration_s]]
             row.edit_plan = {**(row.edit_plan or {}), "keep":keep, "words":[], "meaning_check":{"status":"ok","issues":[]}}
         else:
             raise HTTPException(status_code=409, detail="Plan the edit before rendering")
@@ -2576,6 +2680,10 @@ async def edited_file(
         if not edited.is_file() or _read_render_sidecar(edited).get("render_ref") != revision:
             raise HTTPException(404, detail="This opening version is unavailable.")
     light = media.preview_path(edited)
+    if download and ((row.edit_plan or {}).get("studio_revisions") or (row.edit_plan or {}).get("studio_opening")):
+        ready, reason = studio_verdict(row, revision)
+        if not ready:
+            raise HTTPException(409, reason)
     if download:
         # T-27469: what is saved is the edit at its speed (1.25x unless a note chose
         # another); the player plays the edit itself at that speed.
@@ -6920,6 +7028,10 @@ async def publish_route(
                 "Hootsuite posts go out at the time you pick. Choose a time at least 20 minutes ahead."))
     if not row.edited_path:
         raise HTTPException(status_code=409, detail="There is no edited video to post")
+    if (row.edit_plan or {}).get("studio_revisions"):
+        ready, detail = studio_verdict(row)
+        if not ready:
+            raise HTTPException(409, detail)
     # 28-Sep review: a post tapped while the video is being edited again would upload
     # the edit that is about to be replaced.
     if AUTO_MARK in (row.job_ids or []) or row.status in ("proofreading", "planned", "rendering", QC_STATUS):

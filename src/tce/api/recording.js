@@ -508,6 +508,37 @@ function rebindIdeas(ideas, next) {
     }
   }
 
+  function trigger(idea) {
+    const hook=idea?.visual_hooks?.[0];
+    if(!["punch-in","freeze-stamp","bw-to-color","background-jump"].includes(hook?.id))return null;
+    const first=String(idea.script_phrases?.[0]||"").split(/\s+/).map(word=>word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu,"")).filter(Boolean);
+    let i=first.slice(0,8).findIndex(w=>w.length>=4);
+    if(i<0)i=0;
+    if(hook.id==="bw-to-color" && i===0 && first.length>1)i=1;
+    const word=hook.inputs?.keyword || first[i];
+    return word?{word,n:Number(hook.inputs?.keyword_occurrence)||(!hook.inputs?.keyword && i===1 && first[0].toLowerCase()===word.toLowerCase()?2:1)}:null;
+  }
+  function markTrigger(line,idea) {
+    const selected=trigger(idea);
+    if(!selected)return;
+    const nodes=document.createTreeWalker(line,NodeFilter.SHOW_TEXT);
+    let remaining=selected.n;
+    for(let n=nodes.nextNode();n;n=nodes.nextNode()){
+      if(n.parentElement.closest(".reader-index,button"))continue;
+      for(const match of n.data.matchAll(/\S+/g)){
+        const word=match[0].replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu,"");
+        if(word.toLowerCase()!==selected.word.toLowerCase() || --remaining)continue;
+        const mark=document.createElement("mark");
+        mark.style.cssText="background:#cdf690;color:#133c36;font-weight:800;border-radius:5px";
+        mark.textContent=match[0];
+        const target=n.splitText(match.index);
+        target.splitText(match[0].length);
+        target.replaceWith(mark);
+        return;
+      }
+    }
+  }
+
   function paintVisualHook(idea) {
     paintHookOffer(idea);
     const box = $("visualHook");
@@ -543,6 +574,12 @@ function rebindIdeas(ideas, next) {
       item.textContent = line;
       return item;
     }));
+    const stress=trigger(idea);
+    if(stress){
+      const hint="Stress “"+stress.word+"”"+(stress.n>1?" on occurrence "+stress.n:"")+" in the first four seconds.";
+      model.tip=hint+" "+model.tip;
+      $("visualHookWhat").textContent=hint+" "+model.what;
+    }
     tip.textContent = model.tip;
     tip.hidden = false;
     box.hidden = false;
@@ -599,7 +636,7 @@ function rebindIdeas(ideas, next) {
 
   async function hooksApi(path, body) {
     return answer(await fetch(`${apiV1}/hooks${path}`, {
-      method: "POST", credentials: "same-origin",
+      method: "POST", credentials: "same-origin", signal: AbortSignal.timeout(30000),
       headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     }));
   }
@@ -628,29 +665,45 @@ function rebindIdeas(ideas, next) {
   // Wait for the server, look, and send the press again only when it did not land.
   async function pickHook(hookId, body, status) {
     const waiting = () => { if (status) status.textContent = "TCE is updating. Still putting the hook on, one moment."; };
-    try {
-      return await hooksApi(`/${encodeURIComponent(hookId)}/pick`, body);
-    } catch (error) {
-      if (!restarting(error) || !body?.candidate_id) throw error;
-      waiting();
-      const result = await throughRestart(async () => answer(await fetch(`${apiV1}/hooks/for/${encodeURIComponent(body.candidate_id)}`, { credentials: "same-origin" })), waiting);
-      if (result.hooks?.some((item) => item.id === hookId)) return result;
-      return throughRestart(() => hooksApi(`/${encodeURIComponent(hookId)}/pick`, body), waiting);
+    const request_id = body.request_id || (crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-"));
+    const payload = { ...body, request_id };
+    const started = Date.now();
+    for (;;) {
+      try {
+        await hooksApi(`/${encodeURIComponent(hookId)}/pick`, payload);
+        return request_id;
+      } catch (error) {
+        if (!restarting(error) || !body.candidate_id || Date.now()-started>RESTART_WAIT_MS) throw error;
+        waiting();
+        const result = await throughRestart(async () => answer(await fetch(apiV1+"/hooks/for/"+encodeURIComponent(body.candidate_id), { credentials:"same-origin", signal:AbortSignal.timeout(30000) })), waiting);
+        const found = result.hooks?.find(item => item.id===hookId);
+        if (found?.request_id===request_id) return request_id;
+        if (Date.now()-started>RESTART_WAIT_MS) throw new Error("TCE is still reconnecting. Check your saved choice before retrying.");
+        await new Promise(resolve=>setTimeout(resolve,1000));
+      }
     }
+  }
+
+  function checkOpening(pick, request, seconds) {
+    if (!pick || (request && pick.request_id!==request)) throw new Error("Your saved opening changed. Reload to review it before recording.");
+    if (["fitted","kept"].includes(pick.script?.state)) return true;
+    if (pick.script?.state!=="writing") throw new Error(pick.script?.detail || "The script is unavailable. Retry this opening.");
+    if (seconds>=600) throw new Error("The writer is still working. Reload to check the saved choice.");
+    return false;
   }
 
   // Both changing the effect and rewriting a line may produce a new packet.
   // Keep the active recorder on the packet the writer actually saved.
-  async function refreshFittedOpening(idea, hookId, status) {
+  async function refreshFittedOpening(idea, hookId, status, request) {
     const started = Date.now();
     const waiting = () => { status.textContent = "TCE is updating. Still checking your opening, one moment."; };
     while (state.idea === idea) {
-      const result = await throughRestart(async () => answer(await fetch(`${apiV1}/hooks/for/${encodeURIComponent(idea.candidate_id)}`, { credentials: "same-origin" })), waiting);
+      const result = await throughRestart(async () => answer(await fetch(`${apiV1}/hooks/for/${encodeURIComponent(idea.candidate_id)}`, { credentials: "same-origin",signal:AbortSignal.timeout(30000) })), waiting);
       const pick = result.hooks?.find((item) => item.id === hookId);
       if (state.idea !== idea) return;
       if (!pick) throw new Error("The opening changed elsewhere. Refresh to see the current one.");
       const script = pick.script;
-      if (script?.state !== "writing") {
+      if (checkOpening(pick,request,(Date.now()-started)/1000)) {
         const data = await throughRestart(() => api(`/recording-queue?candidate=${encodeURIComponent(idea.candidate_id)}`), waiting);
         if (state.idea !== idea) return;
         const fresh = data.ideas?.find((row) => row.candidate_id === idea.candidate_id);
@@ -714,8 +767,8 @@ function rebindIdeas(ideas, next) {
     button.disabled = true;
     button.textContent = "Switching";
     try {
-      await pickHook(item.id, { candidate_id: idea.candidate_id }, button);
-      await refreshFittedOpening(idea, item.id, button);
+      const request=await pickHook(item.id, { candidate_id: idea.candidate_id }, button);
+      await refreshFittedOpening(idea, item.id, button, request);
     } catch (error) {
       button.disabled = false;
       button.textContent = "Use this hook";
@@ -865,7 +918,7 @@ function rebindIdeas(ideas, next) {
     button.textContent = "Switching";
     status.textContent = "";
     try {
-      await pickHook(hookId, { candidate_id: idea.candidate_id, ...offeredInputs(idea, hookId) }, status);
+      const request=await pickHook(hookId, { candidate_id: idea.candidate_id, ...offeredInputs(idea, hookId) }, status);
       if (state.idea !== idea) return;
       // He has just seen it here: its own coaching sheet does not open over him again.
       try { localStorage.setItem(visualHookSeenKey(idea.candidate_id, hookId), "1"); } catch { /* private mode */ }
@@ -875,7 +928,7 @@ function rebindIdeas(ideas, next) {
         for (const id of ["hookViewVisualUse", "hookViewVisualMore", "hookViewVisualNone"]) $(id).disabled = true;
         $("hookViewVisualName").textContent = `${state.hookOffer?.id === hookId ? state.hookOffer.name : "Your pick"}: on this video`;
       }
-      await refreshFittedOpening(idea, hookId, onStep ? $("hookViewVisualState") : status);
+      await refreshFittedOpening(idea, hookId, onStep ? $("hookViewVisualState") : status, request);
       if (onStep && state.idea === idea && !$("hookView").hidden) repaintOpenings(idea);
     } catch (error) {
       if (state.idea === idea) status.textContent = error.message;
@@ -1014,15 +1067,15 @@ function rebindIdeas(ideas, next) {
     status.textContent = `Putting ${item.name} on this video`;
     const started = Date.now();
     try {
-      await pickHook(item.id, { candidate_id: idea.candidate_id, ...offeredInputs(idea, item.id) }, status);
+      const request=await pickHook(item.id, { candidate_id: idea.candidate_id, ...offeredInputs(idea, item.id) }, status);
       // The opening is rewritten for the hook, as in the Hook Studio; wait for it so
       // the video he opens next already has its new first line.
       while (state.pickIdea === idea) {
-        const result = await throughRestart(async () => answer(await fetch(`${apiV1}/hooks/for/${encodeURIComponent(idea.candidate_id)}`, { credentials: "same-origin" })),
+        const result = await throughRestart(async () => answer(await fetch(`${apiV1}/hooks/for/${encodeURIComponent(idea.candidate_id)}`, { credentials: "same-origin",signal:AbortSignal.timeout(30000) })),
           () => { status.textContent = "TCE is updating. Still checking your opening, one moment."; });
         const pick = result.hooks?.find((hook) => hook.id === item.id);
         const seconds = Math.round((Date.now() - started) / 1000);
-        if (!pick || pick.script?.state !== "writing" || seconds >= 600) break;
+        if (checkOpening(pick, request, seconds)) break;
         status.textContent = `${item.name} is on this video. Writing the opening for it (${seconds}s).`;
         await new Promise((resolve) => setTimeout(resolve, 3000));
       }
@@ -1207,11 +1260,11 @@ function rebindIdeas(ideas, next) {
   async function api(path, options = {}) {
     // 10-Dec (T-28457): a piece the connection swallows (no answer, no error) is given
     // up on after timeoutMs and sent again, instead of holding the take for good.
-    const { timeoutMs, ...rest } = options;
+    const { timeoutMs = 90000, ...rest } = options;
     const controller = timeoutMs && window.AbortController ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
-      return answer(await fetch(`${apiV1}/production${path}`, {
+      return await answer(await fetch(`${apiV1}/production${path}`, {
         credentials: "same-origin",
         ...rest,
         ...(controller ? { signal: controller.signal } : {}),
@@ -1230,7 +1283,13 @@ function rebindIdeas(ideas, next) {
 
   async function answer(response) {
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw Object.assign(new Error(data.detail || `Request failed with ${response.status}`), { status: response.status });
+    if (!response.ok) {
+      const detail=data.detail;
+      const text=Array.isArray(detail)?detail.map(d=>[d?.loc?.at(-1), d?.msg].filter(Boolean).join(" · ")).join(". "):
+        (typeof detail==="string"?detail:detail?.message||detail?.detail);
+      const fallback=[502,503,504].includes(response.status)?"TCE is restarting. Check your saved progress in a moment.":"Could not complete this step. Try again.";
+      throw Object.assign(new Error(typeof text==="string" && text?text:fallback), {status:response.status});
+    }
     return data;
   }
 
@@ -1744,6 +1803,7 @@ function rebindIdeas(ideas, next) {
       } else {
         line.appendChild(document.createTextNode(text));
       }
+      if(index===0 && state.mode!=="points")markTrigger(line,idea);
       reader.appendChild(line);
     });
     const tail = document.createElement("div");
@@ -1789,6 +1849,7 @@ function rebindIdeas(ideas, next) {
     label.className = "reader-index";
     label.textContent = "Opening";
     line.append(label, document.createTextNode(text));
+    markTrigger(line,idea);
     const recording = Boolean(state.recorder && state.recorder.state !== "inactive");
     if ((idea.hook_options || []).length >= 2 && !state.hookLock && !recording) {
       const change = document.createElement("button");
@@ -2572,7 +2633,9 @@ function rebindIdeas(ideas, next) {
     state.beatPage = 0;
     state.currentBeat = null;
     renderBeats();
-    setMode(initialReaderMode(idea, readerPreference()));
+    // The Hebrew studio opens on its labeled points unless the reader chose a tab.
+    // Script-only ideas and continued recordings still use the full script.
+    setMode(initialReaderMode(idea, readerPreference() ?? (PAGE_LANG === "he" ? "points" : null)));
     updateSessionLabels();
     try {
       // The camera first, so what it actually gave is written into the take set:

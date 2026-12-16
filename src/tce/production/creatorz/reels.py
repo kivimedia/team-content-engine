@@ -312,7 +312,7 @@ def reel_plan(
 # ---------------------------------------------------------------- the moments
 _COMMON = {"at", "until", "sound", "gain"}
 _ALLOWED: dict[str, set[str]] = {
-    "headline": _COMMON | {"text", "color", "look", "place", "size", "check"},
+    "headline": _COMMON | {"text", "color", "look", "place", "size", "check", "book_title", "beat_grid", "trend_cue"},
     "strike": {"target", "at", "until", "sound", "gain"},
     "pair": _COMMON | {"light", "bold", "color", "size", "bold_at"},
     "badge": _COMMON | {"text", "color", "side"},
@@ -326,7 +326,7 @@ _ALLOWED: dict[str, set[str]] = {
     "riser": {"into", "gain"},
     "sound": {"name", "at", "gain"},
     # 11-Nov: one of his own pictures, by its id; the file is found at render time, never named by the writer
-    "insert": {"at", "until", "picture", "source_credit"},
+    "insert": {"at", "until", "picture", "source_credit", "response_at"},
 }
 # The engine draws white or the video's ONE accent color (10-Nov: five glowing colors in one video read as
 # cheap). The old color names are still accepted from saved plans; each means "accent".
@@ -366,8 +366,9 @@ def _missing(m: dict[str, Any]) -> str | None:
             return f"it has no {field}"
     if kind == "sound" and m["name"] not in _SOUNDS:
         return f"there is no sound called {m['name']}"
+    max_chars = 120 if kind == "headline" and m.get("book_title") is True else 40
     for field in ("text", "bold"):
-        if isinstance(m.get(field), str) and len(m[field]) > 40:
+        if isinstance(m.get(field), str) and len(m[field]) > max_chars:
             return f"its {field} is too long for the screen"
     if kind == "card_list" and not (isinstance(m["items"], list) and 1 <= len(m["items"]) <= 6):
         return "a list card holds 1 to 6 lines"
@@ -638,6 +639,11 @@ async def get_moments(
             now = (len(quiet_gaps(better, shots, lang)) if better else 10**6, -len(better))
             if now <= was:
                 moments, answer = better, second
+    for moment in moments:
+        moment.pop("trend_cue", None)
+        moment.pop("beat_grid", None)
+        moment.pop("book_title", None)
+        moment.pop("response_at", None)
     opening = ""
     if hook is not None:
         opened, opening = edit_open.ensure_opening(moments, shots, hook, list(pictures))
@@ -662,7 +668,9 @@ async def get_moments(
                 sentence = ("Applied " + ", ".join(kept) + ". " if kept else "") + (
                     "Could not place " + ", ".join(rejected) + " at its required time."
                 )
-        if fmt.id == "sourced-reaction" and fmt.asset_mode != "owned":
+        # Only the explicitly cleared source may ever become a reaction insert.
+        # Scrub writer suggestions even when an upload is missing or ambiguous.
+        if fmt.id == "sourced-reaction":
             moments = [m for m in moments if m.get("type") != "insert"]
         extra, finish = format_edit.finishing(fmt, shots, list(pictures), moments)
         if extra:
@@ -850,6 +858,10 @@ async def render_reel(
 ) -> ReelResult:
     work = Path(work)
     work.mkdir(parents=True, exist_ok=True)
+    if any(m.get("beat_grid") == 120 for m in moments):
+        from tce.hooks import montage
+
+        bed = str(await montage.beat_bed(work))
     words_path = work / "words.json"
     plan_path = work / "plan.json"
     words_path.write_text(json.dumps(words, ensure_ascii=False), encoding="utf-8")

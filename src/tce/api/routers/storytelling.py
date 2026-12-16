@@ -112,7 +112,10 @@ async def take(
                     raise HTTPException(413, "Keep each take under 128 MB.")
                 if chunk:
                     await asyncio.to_thread(stream.write, chunk)
-        return await _run(sessions.accept, path, step, revision)
+        request_id = request.headers.get("X-Request-ID")
+        if request_id and len(request_id) > 96:
+            raise HTTPException(422, "Invalid take identifier.")
+        return await _run(sessions.accept, path, step, revision, request_id)
     except OSError:
         raise HTTPException(503, "Could not save your take. Keep the clip and retry.") from None
     finally:
@@ -122,6 +125,12 @@ async def take(
 @router.post("/sessions/{session_id}/finish")
 async def finish(session_id: uuid.UUID, ws: Owner):
     return await _run(sessions.finish, ws, session_id)
+
+
+@router.get("/sessions/{session_id}/previous")
+async def previous(session_id: uuid.UUID, ws: Owner):
+    path, _ = await _run(sessions.previous_output, ws, session_id)
+    return FileResponse(path, media_type="video/mp4", headers=_HEADERS)
 
 
 @router.get("/sessions/{session_id}/output")

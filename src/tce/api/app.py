@@ -169,6 +169,9 @@ async def lifespan(app: FastAPI):
     import asyncio
 
     media_recovery = asyncio.create_task(production.recover_media_on_startup())
+    from tce.hooks import studio_resume
+    import datetime as dt
+    studio_recovery = asyncio.create_task(studio_resume.recover(async_session, dt.datetime.now(dt.UTC)))
     schedule_poller = None
 
     # Auto-start the scheduler so recurring workflows (daily_content,
@@ -242,6 +245,7 @@ async def lifespan(app: FastAPI):
     except Exception:
         pass
     media_recovery.cancel()
+    studio_recovery.cancel()
     if memory_poller:
         memory_poller.cancel()
     if trend_poller:

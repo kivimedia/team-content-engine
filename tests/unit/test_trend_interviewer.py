@@ -8,7 +8,6 @@ too short for it leaves that question out with a sentence saying how long to pau
 import asyncio
 import json
 import math
-import os
 import shutil
 import struct
 import subprocess

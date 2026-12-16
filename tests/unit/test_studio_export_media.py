@@ -111,9 +111,11 @@ async def test_export_draws_dynamic_labels_and_only_authorized_source(tmp_path, 
             assert (sample[80:145, 20:145, 0] > 165).mean() > 0.8, "source image missing"
             assert (sample[206:259, 132:158, 2] - sample[206:259, 132:158, 0] > 100).mean() > 0.6, "creator inset missing"
             # On this frame the recording underneath the caption is uniformly blue.
-            # The top inside edge of the inset used to show white caption letters.
-            assert (sample[197:207, 120:164, :].min(axis=2) > 150).sum() <= 2, "caption covered the creator inset"
-            assert (sample[192:205, 9:110, :].min(axis=2) > 150).sum() > 20, "caption missing beside the creator"
+            # Watch the inset at the new low caption baseline, not the former chest position.
+            assert (sample[227:243, 120:164, :].min(axis=2) > 150).sum() <= 2, "caption covered the creator inset"
+            assert (sample[227:243, 9:110, :].min(axis=2) > 150).sum() > 20, "caption missing beside the creator"
+            response = frame_at(out, 2.5)
+            assert (response[80:145, 20:145, 0] > 165).mean() > 0.8, "source vanished before the response"
             assert (sample[25:53, 8:149, :].max(axis=2) < 90).sum() > 35, "source credit band missing"
         else:
             assert written["format_receipt"]["state"] == "native_finish"

@@ -201,7 +201,7 @@ async def make_video(sm: Any, ws: uuid.UUID, fmt: Format, idea_at: str, lines: d
             result["native_finish"] = persisted.get("asset_mode") != "owned"
             result["finish_instruction"] = ("Open the original in its platform's Remix tool and add this commentary."
                                             if result["native_finish"] else
-                                            "Add your cleared source image as the first picture on the recording.")
+                                            "Attach one cleared source image. If you attach several, match its note to the exact source credit.")
         elif fmt.id == "beat-montage":
             result["finish_instruction"] = "The export uses original beats. Add platform-only music in its native editor."
         if fmt.id == "progress-series":

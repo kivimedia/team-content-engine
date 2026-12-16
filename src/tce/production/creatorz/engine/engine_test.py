@@ -556,7 +556,10 @@ class CutawayTest(unittest.TestCase):
 
     def test_captions_sit_under_the_chin_on_one_line(self):
         lines = {y for _a, _b, y in self.build([])['cap_lines']}
-        self.assertEqual(lines, {1300 + L.CAP_GAP})
+        # Use the lower phone-safe baseline even when the chin clears it.
+        self.assertEqual(lines, {1410})
+        self.assertGreaterEqual(min(lines), 1300 + L.CAP_GAP)
+        self.assertLessEqual(max(lines), L.CAP_MAX)
 
     def test_a_long_list_card_cuts_away_in_beats_each_with_a_flash(self):
         long_edit = {'duration': 30.0, 'lang': 'en', 'shots': [shot(0, 0.0, 14.0, 'one two three four'.split()),
