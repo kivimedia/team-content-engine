@@ -315,6 +315,8 @@ async def finish_connect(s: AsyncSession, ws: uuid.UUID, pending: dict[str, Any]
     await s.execute(delete(HootsuiteConnection).where(HootsuiteConnection.workspace_id.in_(group_workspaces(ws))))
     s.add(conn)
     await s.commit()
+    _event("hootsuite.connected", connection=str(conn.id), workspace=str(conn.workspace_id),
+           expires_in=tokens.get("expires_in"), due=f"{conn.access_expires_at:%Y-%m-%dT%H:%M:%SZ}")
     return conn
 
 
@@ -357,30 +359,85 @@ async def connection_for(s: AsyncSession, ws: uuid.UUID) -> HootsuiteConnection 
 
 
 _LOCKS: dict[uuid.UUID, asyncio.Lock] = {}
+_RENEWALS: set[asyncio.Task] = set()
 
 
-async def access_token(s: AsyncSession, conn: HootsuiteConnection) -> str:
+def _event(name: str, **fields: Any) -> None:
+    """One dated line in TCE's log for every renewal (16-Dec, T-29766): Leor's link dropped
+    at 17:57 and nothing said when it was last renewed or how long Hootsuite gave it. Never a
+    token, only times, the caller and Hootsuite's own words."""
+    try:
+        import structlog
+
+        structlog.get_logger().info(name, **fields)
+    except Exception:  # noqa: BLE001 - a log line never stops a renewal
+        pass
+
+
+async def access_token(s: AsyncSession, conn: HootsuiteConnection, caller: str = "") -> str:
     """A working access token. A refresh spends the refresh token, so it runs under one
-    lock per connection, reads the row fresh, and commits the new tokens before use."""
+    lock per connection, reads the row fresh, and commits the new tokens before use.
+
+    16-Dec (T-29766): the renewal runs as a task of its own, in a session of its own, and
+    the caller only waits on it (shielded). A caller that is cancelled or times out
+    mid-renewal no longer drops the new refresh token Hootsuite already handed back: the
+    task still saves it, and the lock stays held until it has."""
     if conn.status == "connected" and conn.access_expires_at - REFRESH_MARGIN > _now():
         return unseal(conn.access_token_enc)
-    lock = _LOCKS.setdefault(conn.id, asyncio.Lock())
-    async with lock:
-        await s.refresh(conn)
+    task = asyncio.ensure_future(_renew(s.bind, conn.id, caller))
+    _RENEWALS.add(task)
+    task.add_done_callback(_RENEWALS.discard)
+    token = await asyncio.shield(task)
+    await s.refresh(conn)
+    return token
+
+
+async def _renew(bind: Any, conn_id: uuid.UUID, caller: str) -> str:
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    lock = _LOCKS.setdefault(conn_id, asyncio.Lock())
+    async with lock, async_sessionmaker(bind, class_=AsyncSession, expire_on_commit=False)() as s:
+        conn = await s.get(HootsuiteConnection, conn_id)
+        if conn is None:
+            raise NeedsReconnect("Hootsuite needs to be connected again")
         if conn.status != "connected":
             raise NeedsReconnect(conn.last_error or "Hootsuite needs to be connected again")
         if conn.access_expires_at - REFRESH_MARGIN > _now():
             return unseal(conn.access_token_enc)
+        spent = conn.refresh_token_enc
+        was_due = conn.access_expires_at
+        asked = _now()
         try:
             response = await _post_form(TOKEN_URL, {
-                "grant_type": "refresh_token", "refresh_token": unseal(conn.refresh_token_enc),
+                "grant_type": "refresh_token", "refresh_token": unseal(spent),
                 "client_id": conn.client_id,
             })
         except httpx.HTTPError as exc:
+            # Hootsuite may have spent the old refresh token and handed back a new one that
+            # never reached us. Say so with the time, so a later "already used" is explained.
+            _event("hootsuite.renewal_unanswered", connection=str(conn_id), workspace=str(conn.workspace_id),
+                   caller=caller, was_due=f"{was_due:%Y-%m-%dT%H:%M:%SZ}", error=type(exc).__name__,
+                   seconds=round((_now() - asked).total_seconds(), 1))
             raise HootsuiteError("Hootsuite could not be reached. Try again in a minute.") from exc
         if response.status_code in (400, 401):
+            # Read the row once more before calling it dead: a newer key saved meanwhile
+            # (another TCE process, an earlier renewal finishing) is used, not thrown away.
+            await s.refresh(conn)
+            if (
+                conn.status == "connected" and conn.refresh_token_enc != spent
+                and conn.access_expires_at - REFRESH_MARGIN > _now()
+            ):
+                _event("hootsuite.renewal_superseded", connection=str(conn_id), caller=caller)
+                return unseal(conn.access_token_enc)
+            reason = _reason(response)
+            _event("hootsuite.renewal_refused", connection=str(conn_id), workspace=str(conn.workspace_id),
+                   caller=caller, was_due=f"{was_due:%Y-%m-%dT%H:%M:%SZ}", answer=response.status_code,
+                   reason=reason)
             conn.status = "needs_reconnect"
-            conn.last_error = f"Hootsuite stopped accepting this connection ({_reason(response)})"
+            conn.last_error = (
+                f"Hootsuite stopped accepting this connection ({reason}); "
+                f"the saved sign-in was due for renewal at {was_due:%d %b %H:%M} UTC"
+            )
             await s.commit()
             tell_agent(
                 f"Hootsuite for {person_name(conn.workspace_id)} needs to be connected again: {conn.last_error}. "
@@ -388,21 +445,27 @@ async def access_token(s: AsyncSession, conn: HootsuiteConnection) -> str:
             )
             raise NeedsReconnect(conn.last_error)
         if response.status_code != 200:
+            _event("hootsuite.renewal_failed", connection=str(conn_id), caller=caller, answer=response.status_code)
             raise HootsuiteError(f"Hootsuite could not renew the sign-in: {_reason(response)}")
         tokens = response.json()
         if not tokens.get("access_token") or not tokens.get("refresh_token"):
             raise HootsuiteError("Hootsuite renewed the sign-in without the keys TCE needs")
+        lasts = int(tokens.get("expires_in") or 3600)
         conn.access_token_enc = seal(tokens["access_token"])
         conn.refresh_token_enc = seal(tokens["refresh_token"])
-        conn.access_expires_at = _now() + timedelta(seconds=int(tokens.get("expires_in") or 3600))
+        conn.access_expires_at = _now() + timedelta(seconds=lasts)
         conn.last_error = None
         await s.commit()
+        _event("hootsuite.renewed", connection=str(conn_id), workspace=str(conn.workspace_id), caller=caller,
+               was_due=f"{was_due:%Y-%m-%dT%H:%M:%SZ}", expires_in=tokens.get("expires_in"),
+               due=f"{conn.access_expires_at:%Y-%m-%dT%H:%M:%SZ}",
+               new_refresh_token=tokens["refresh_token"] != unseal(spent))
         return tokens["access_token"]
 
 
 async def read_profiles(s: AsyncSession, conn: HootsuiteConnection) -> list[dict[str, Any]]:
     """His profiles as Hootsuite lists them now; kept on the row for the card."""
-    listed = await _get_with(await access_token(s, conn), "/socialProfiles")
+    listed = await _get_with(await access_token(s, conn, "settings card"), "/socialProfiles")
     conn.profiles = [_profile(p) for p in listed.get("data") or [] if isinstance(p, dict)]
     conn.profiles_read_at = _now()
     await s.commit()
@@ -698,7 +761,7 @@ async def schedule_video(
     if too_close():
         raise HootsuiteError("The time you picked is less than 15 minutes away, and Hootsuite needs 15 minutes "
                              "for a video. Pick a later time")
-    token = await access_token(s, conn)
+    token = await access_token(s, conn, "booking")
     try:
         held = await find_message(token, profile_id, at, text)
     except HootsuiteError:
@@ -709,7 +772,7 @@ async def schedule_video(
     if too_close():
         raise HootsuiteError("The video took so long to upload that the time you picked is now less than "
                              "15 minutes away. Pick a later time")
-    token = await access_token(s, conn)  # the upload may have taken a while
+    token = await access_token(s, conn, "booking")  # the upload may have taken a while
     body = {"text": text, "socialProfileIds": [str(profile_id)], "scheduledSendTime": iso_z(at),
             "media": [{"id": media_id}], "emailNotification": False}
     if before_booking is not None:
@@ -743,7 +806,7 @@ async def message_outcome(s: AsyncSession, ws: uuid.UUID, external_id: str) -> d
     if conn is None or conn.status != "connected":
         return {**waiting, "reason": "Hootsuite is not connected now, so it cannot be asked"}
     try:
-        token = await access_token(s, conn)
+        token = await access_token(s, conn, "post check")
         async with _client() as http:
             response = await http.get(f"{API}/messages/{urllib.parse.quote(mid, safe='')}", headers=_auth(token))
     except (HootsuiteError, httpx.HTTPError):
