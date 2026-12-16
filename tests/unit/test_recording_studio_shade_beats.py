@@ -79,6 +79,13 @@ def test_darker_background_makes_the_words_white_and_is_remembered(studio):  # n
         browser.close()
 
 
+def _open_full_reader_points(page):
+    """Leave the split preflight view and give the points the full reader height."""
+    page.tap("#pointsTab")
+    page.tap("#overlayButton")
+    page.wait_for_selector("body.overlay-mode #beatRail .beat-arrow")
+
+
 def test_more_points_than_fit_page_with_down_then_up_arrows(studio):  # noqa: F811
     from playwright.sync_api import sync_playwright
 
@@ -98,6 +105,7 @@ def test_more_points_than_fit_page_with_down_then_up_arrows(studio):  # noqa: F8
 
         # A taller half fits a few numbers, so it pages with arrows.
         browser, context, page = _open_studio(pw, studio["base"], {"width": 390, "height": 560})
+        _open_full_reader_points(page)
         first = page.evaluate(rail)
         assert first[-1] == "↓", f"page one should end with a down arrow: {first}"
         assert first[0] == 1 and "↑" not in first, first
@@ -119,6 +127,7 @@ def test_six_points_on_a_full_phone_show_five_numbers_then_an_arrow(studio):  # 
 
     with sync_playwright() as pw:
         browser, context, page = _open_studio(pw, studio["base"], PHONE)
+        _open_full_reader_points(page)
         labels = page.evaluate(
             "() => [...document.getElementById('beatRail').children].map((b) => b.textContent)"
         )

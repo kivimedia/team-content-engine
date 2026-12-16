@@ -26,3 +26,14 @@ def test_countdown_reaches_zero_at_deadline_on_phone_clock(monkeypatch):
     assert "0 s" not in labels
     painter.draw(LIVE, 10 - 1/30)
     assert "0 s" in labels
+
+
+def test_outline_does_not_cross_centered_speakers_mouth_or_the_caption():
+    from PIL import ImageChops, ImageDraw
+    plan = dict(id="outline-behind-title", state="ready", title="Big Ideas", end_s=3)
+    mask = Image.new("L", SIZE)
+    ImageDraw.Draw(mask).rectangle((80, 45, 190, 479), fill=255)
+    painter = opening.OpeningRenderer(plan, SIZE, lambda t: LIVE, lambda t: mask, {})
+    frame = painter.draw(LIVE, 0.2)
+    box = ImageChops.difference(frame.convert("RGB"), LIVE.convert("RGB")).getbbox()
+    assert box and 0.52 * SIZE[1] <= box[1] < box[3] < 0.69 * SIZE[1]

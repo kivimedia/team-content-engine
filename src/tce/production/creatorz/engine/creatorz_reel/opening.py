@@ -548,7 +548,9 @@ class OpeningRenderer:
                     if hid == "outline-behind-title"
                     else word.upper()
                 )
-                y = h * 0.46
+                # Place the two-word outline between the mouth of a centered
+                # close-up and the regular caption baseline at 73 percent.
+                y = h * 0.575
                 if hid == "word-behind":
                     if not self.word_headroom:
                         preferred = max(h * 0.17, min(h * 0.36, bounds[1] + h * 0.046))
