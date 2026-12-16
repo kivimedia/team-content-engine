@@ -208,14 +208,16 @@ async def keep_cut(upload_id: uuid.UUID, ref: str, ws: uuid.UUID = Depends(requi
         raise HTTPException(404, "Cut not found")
     folder = _kept_dir(row)
     target = folder / ref
+    # A retry of a completed Keep reads its immutable receipt. Only the
+    # current revision may create a new receipt, even during a racing render.
+    if (target / "cut.json").is_file():
+        return json.loads((target / "cut.json").read_text("utf-8"))
     from tce.api.routers.production import studio_verdict
     if row.render_ref != ref:
         raise HTTPException(409, "A newer version is available. Review it first.")
     ready, detail = studio_verdict(row)
     if not ready:
         raise HTTPException(409, detail)
-    if (target / "cut.json").is_file():
-        return json.loads((target / "cut.json").read_text("utf-8"))
     if row.render_ref != ref or not row.edited_path:
         raise HTTPException(409, "The cut has changed. Watch the new version before keeping it.")
     source = Path(row.edited_path)

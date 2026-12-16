@@ -2633,7 +2633,9 @@ function rebindIdeas(ideas, next) {
     state.beatPage = 0;
     state.currentBeat = null;
     renderBeats();
-    setMode(initialReaderMode(idea, readerPreference()));
+    // The Hebrew studio opens on its labeled points unless the reader chose a tab.
+    // Script-only ideas and continued recordings still use the full script.
+    setMode(initialReaderMode(idea, readerPreference() ?? (PAGE_LANG === "he" ? "points" : null)));
     updateSessionLabels();
     try {
       // The camera first, so what it actually gave is written into the take set:

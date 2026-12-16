@@ -3604,8 +3604,11 @@
     if (/\/hootsuite\/?$/.test(window.location.pathname)) {
       view.innerHTML = '<div class="page">' + working("Reading your Hootsuite connection") + "</div>";
     }
-    try { state.hootsuite = await api("/hootsuite/status"); }
-    catch (e) { state.hootsuite = null; }
+    state.hootsuite = null;
+    if (!window.TCE_SCOPED || window.TCE_HOOTSUITE) {
+      try { state.hootsuite = await api("/hootsuite/status"); }
+      catch (e) { state.hootsuite = null; }
+    }
     state.videosDraft = data.videos_per_week;
     paintSettings();
     hootsuiteArrival();
