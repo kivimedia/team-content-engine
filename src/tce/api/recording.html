@@ -26,7 +26,7 @@
       window.TCE_EARLY_QUEUE.response.catch(function () {});
     })();
   </script>
-  <link rel="stylesheet" href="recording.css?v=20261215-trend-practice">
+  <link rel="stylesheet" href="recording.css?v=20261216-finish-hide">
 </head>
 <body>
   <header class="topbar">
@@ -59,7 +59,8 @@
       <section id="finishStatus" class="finish-status" hidden aria-labelledby="finishStatusTitle">
         <div class="finish-status-head">
           <p id="finishLabel" class="kicker">The take you just sent</p>
-          <button id="finishStatusClose" class="finish-status-close" type="button" aria-label="Hide this">&#215;</button>
+          <!-- 16-Dec (T-29665): a bare X read as cancel the take. It only hides this card. -->
+          <button id="finishStatusClose" class="finish-status-close" type="button" aria-label="Hide this card. Your take stays saved.">Hide</button>
         </div>
         <h2 id="finishStatusTitle"></h2>
         <p id="finishStatusNow" class="finish-now" aria-live="polite"></p>
@@ -426,6 +427,6 @@
 </script>
   <script src="take-reward.js" defer></script>
   <script src="recording-resume.js" defer></script>
-  <script src="recording.js?v=20261215-spoken-styles" defer></script>
+  <script src="recording.js?v=20261216-finish-hide" defer></script>
 </body>
 </html>

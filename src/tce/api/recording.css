@@ -316,7 +316,7 @@ dialog h2 { font-family: Georgia, serif; margin-top: 0; }
 .finish-status-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .finish-status-head .kicker { margin: 0; }
 .finish-status h2 { font-family: Georgia, serif; font-size: 1.35rem; line-height: 1.2; margin: 6px 0 10px; }
-.finish-status-close { min-width: 44px; min-height: 44px; border: 2px solid var(--ink); border-radius: 10px; background: #fff; color: var(--ink); font-size: 1.4rem; font-weight: 800; }
+.finish-status-close { min-width: 44px; min-height: 44px; padding: 0 14px; border: 2px solid var(--ink); border-radius: 10px; background: #fff; color: var(--ink); font-size: 1rem; font-weight: 800; }
 .finish-status-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .finish-details { margin-bottom: 12px; }
 .finish-details summary { padding: 8px 0; cursor: pointer; font-weight: 700; }

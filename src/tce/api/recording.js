@@ -3877,7 +3877,10 @@ function rebindIdeas(ideas, next) {
   $("pauseButton").addEventListener("click", pauseResume);
   $("finishClipButton").addEventListener("click", () => finishClip());
   $("finishSessionButton").addEventListener("click", finishSession);
-  $("finishStatusClose").addEventListener("click", stopTracking);
+  $("finishStatusClose").addEventListener("click", () => {
+    stopTracking();
+    showNotice("Hidden. Your take is saved and is still being edited. It will be in the Library.", 6000);
+  });
   // The note never holds him (T-11436): a tap anywhere on it puts it away, and so does Escape.
   $("finishDialog").addEventListener("click", () => $("finishDialog").close());
   $("reader").addEventListener("scroll", syncScrollRail, { passive: true });
