@@ -34,11 +34,12 @@
         archive = new Map((data.history || Object.values(data.sessions || {})).filter(resumable).map(s => [s.id,s]));
         canAdapt = data.can_adapt === true;
         sessions = new Map(Object.values(data.sessions || {}).map(s => [s.format_id, s]));
-        if (!formats.length) { root.hidden = true; return; }
-        const classic = document.querySelector("[data-studio-picker] option");
-        if (classic) classic.textContent = "Classic formats · " + (classic.parentElement.options.length - 1) + " options";
+        const tabCount = window.tceStudioTabCount || (() => {});
+        if (!formats.length) { root.hidden = true; tabCount("story", 0); return; }
+        // 15-Dec (QC): the count is on the Storytelling tab, next to Classic formats' own.
+        tabCount("story", formats.length);
       } catch (e) {
-        if ([401,403,404].includes(e.status)) { root.hidden = true; return; }
+        if ([401,403,404].includes(e.status)) { root.hidden = true; (window.tceStudioTabCount || (() => {}))("story", 0); return; }
         root.innerHTML = '<p role="status">Storytelling scripts could not load.</p>' + button("reload","Try again");
         pick("button").onclick = load;
         return;

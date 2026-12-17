@@ -230,6 +230,8 @@ def test_owner_phone_switches_between_format_edits_without_fetching_all_media(st
         try:
             page.route("https://**/*", lambda route: route.abort())
             page.goto("http://tce.test/trends", wait_until="domcontentloaded")
+            # 15-Dec (QC): the classic format cards are on their own tab.
+            page.locator('[data-studio-tab="classic"]').click()
             card = page.locator("#format-beat-montage")
             panel = card.locator(".trend-top > [data-owner-comparison]")
             panel.wait_for(timeout=5000)
