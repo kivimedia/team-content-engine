@@ -3833,7 +3833,7 @@ def test_connies_seat_has_the_shared_tools_in_her_words():
 
 
 CLIENT_SEATS = {"tce-connie": "Connie", "tce-matan": "Matan", "tce-brant": "Brant", "tce-tim": "Tim",
-                "tce-chris": "Chris", "tce-malki": "Malki", "tce-joanne": "Joanne"}
+                "tce-chris": "Chris", "tce-malki": "Malki", "tce-joanne": "Joanne", "tce-elad": "Elad"}
 
 
 @pytest.mark.parametrize(("seat_id", "person"), sorted(CLIENT_SEATS.items()))
@@ -4236,6 +4236,24 @@ def test_find_ideas_passes_a_clown_poets_lane_types():
     assert "3 new typewriter poetry topics from your typewriter and poem pages" in out["texts"][0]
     assert "from your parent and artist prompts" in out["texts"][1]
     assert "1 new creative life topic" in out["texts"][2]
+    assert not any("_" in t.split(".")[0] for t in out["texts"])
+
+
+def test_find_ideas_passes_a_reset_coachs_lane_types():
+    """17-Dec (Elad): his three pillars reach the API by name, and the spoken line says them plainly."""
+    out = run({
+        "steps": [step("tce_find_ideas", count=3, type="tasty_enough"),
+                  step("tce_find_ideas", count=2, type="consistency"),
+                  step("tce_find_ideas", count=1, type="hidden_calories")],
+        "responses": {
+            "POST /editorial/idea-research": {"ok": True, "status": 202, "data": {"run_id": RUN}},
+        },
+    })
+    bodies = [s["body"]["type"] for s in out["sent"] if s["key"] == "POST /editorial/idea-research"]
+    assert bodies == ["tasty_enough", "consistency", "hidden_calories"]
+    assert "3 new plate topics from your food and nutrition pages" in out["texts"][0]
+    assert "from your consistency prompts" in out["texts"][1]
+    assert "1 new hidden calories topic" in out["texts"][2]
     assert not any("_" in t.split(".")[0] for t in out["texts"])
 
 

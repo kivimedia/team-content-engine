@@ -61,6 +61,8 @@ OWNER_KINDS = ("any", "news", "coaching", "build")
 # his parent-and-artist prompts and typewriter and poem pages as evergreen.
 # 06-Nov: the wedding_coach demo workspace (a fictional creator) the same way.
 # 17-Dec: the two family_home workspaces: the prompts of each one's three approved pillars.
+# 17-Dec: the reset_coach workspace (Elad) like Chris's: food and drink in the news, food
+# and nutrition pages and his consistency prompts as evergreen.
 LANE_KINDS = ("trend_reaction", "magic_clip", "behind_scenes",
               "in_the_wild", "from_teaching", "practice_room",
               "taming_fire", "sacred_flame", "keeper_of_flame",
@@ -68,7 +70,8 @@ LANE_KINDS = ("trend_reaction", "magic_clip", "behind_scenes",
               "parent_artist", "creative_life", "typewriter_poetry",
               "dance_floor_stories", "wedding_news", "party_craft",
               "family_decision", "why_israel_now", "family_questions",
-              "buying_steps", "homes_they_love", "after_the_keys")
+              "buying_steps", "homes_they_love", "after_the_keys",
+              "tasty_enough", "hidden_calories", "consistency")
 # 17-Dec: a workspace whose lanes are all pillars has no news lane and no web search, so
 # "any" (and "news") reads the prompts of every pillar it has.
 ALL_PILLARS = "all_pillars"
@@ -85,7 +88,9 @@ KIND_LABEL = {"any": "", "news": "news", "coaching": "coaching", "build": "build
               "party_craft": "party craft", "family_decision": "family decision",
               "why_israel_now": "why Israel now", "family_questions": "family questions",
               "buying_steps": "buying steps", "homes_they_love": "homes they love",
-              "after_the_keys": "after the keys", ALL_PILLARS: ""}
+              "after_the_keys": "after the keys", "tasty_enough": "plate",
+              "hidden_calories": "hidden calories", "consistency": "consistency",
+              ALL_PILLARS: ""}
 KIND_SOURCES = {"coaching": ("fathom_meeting",), "build": ("github_commit_group",),
                 "magic_clip": ("curated_clip",), "behind_scenes": ("story_seed",),
                 "from_teaching": ("curated_clip",), "practice_room": ("story_seed",),
@@ -96,6 +101,7 @@ KIND_SOURCES = {"coaching": ("fathom_meeting",), "build": ("github_commit_group"
                 "family_decision": ("pillar_one",), "why_israel_now": ("pillar_two",),
                 "family_questions": ("pillar_three",), "buying_steps": ("pillar_one",),
                 "homes_they_love": ("pillar_two",), "after_the_keys": ("pillar_three",),
+                "tasty_enough": ("curated_clip",), "consistency": ("story_seed",),
                 ALL_PILLARS: PILLAR_KINDS}
 KIND_WHERE = {"coaching": "calls", "build": "commits", "magic_clip": "clips",
               "behind_scenes": "story seeds", "from_teaching": "teaching pages",
@@ -104,6 +110,7 @@ KIND_WHERE = {"coaching": "calls", "build": "commits", "magic_clip": "clips",
               "coaching_room": "coaching prompts", "parent_artist": "parent and artist prompts",
               "typewriter_poetry": "typewriter and poem pages",
               "dance_floor_stories": "dance floor prompts", "party_craft": "party craft pages",
+              "tasty_enough": "food and nutrition pages", "consistency": "consistency prompts",
               **dict.fromkeys(("family_decision", "why_israel_now", "family_questions",
                                "buying_steps", "homes_they_love", "after_the_keys",
                                ALL_PILLARS), "pillar prompts")}
@@ -111,10 +118,11 @@ EVERGREEN_KINDS = ("magic_clip", "behind_scenes", "from_teaching", "practice_roo
                    "sacred_flame", "keeper_of_flame", "from_my_courses", "coaching_room",
                    "parent_artist", "typewriter_poetry", "dance_floor_stories", "party_craft",
                    "family_decision", "why_israel_now", "family_questions",
-                   "buying_steps", "homes_they_love", "after_the_keys", ALL_PILLARS)
+                   "buying_steps", "homes_they_love", "after_the_keys", "tasty_enough",
+                   "consistency", ALL_PILLARS)
 # A lane workspace's "news" is its news lane.
 NEWS_LANES = ("trend_reaction", "in_the_wild", "taming_fire", "smart_ideas", "creative_life",
-              "wedding_news")
+              "wedding_news", "hidden_calories")
 
 
 def kinds_for(ws: uuid.UUID | str | None) -> tuple[str, ...]:

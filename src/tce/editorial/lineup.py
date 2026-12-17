@@ -92,6 +92,10 @@ LANE_LABELS = {
     "dance_floor_stories": "Stories from the Dance Floor",
     "wedding_news": "Weddings in the News",
     "party_craft": "The Craft of a Great Party",
+    # The reset_coach profile's lanes (Elad, 17-Dec): his three pillars, as his page names them.
+    "tasty_enough": "Tasty enough, not too tasty",
+    "hidden_calories": "The calories you don't see",
+    "consistency": "Consistency, not perfection",
     # The family_home profiles' lanes (17-Dec): each one's three approved pillars, in the
     # language she works in, and the ideas she says herself.
     "family_decision": "La décision",

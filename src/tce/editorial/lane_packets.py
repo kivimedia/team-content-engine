@@ -198,6 +198,55 @@ _LANE_RULES = {
         "running the night, as her opinion and general advice. Never a story about a wedding "
         "she did: you do not know her memories."
     ),
+    # 17-Dec: the reset_coach profile (Elad), his three pillars. His own opening lines come
+    # from his pillar page (kmboards.co/ext/elad-content-pillars-r7k2qm), split into one
+    # sentence a line because his teleprompter shows one line at a time.
+    "tasty_enough": (
+        "THIS IDEA'S LANE: tasty_enough, his pillar \"Tasty enough, not too tasty\". One real "
+        "thing about a food or about nutrition (the page in the evidence), told simply in one "
+        "or two lines and true to the page: never add a claim it does not make. Then his rule "
+        "for the plate, as his own coaching: most of the plate is lean protein, every meal; "
+        "the diet twin (the light version of the same food, when it tastes good to you; if it "
+        "does not, nobody forces it); healthy does not mean low calorie. A good, better, best "
+        "lineup of three versions of the same food fits this lane. His own openings for this "
+        "pillar, to use when one fits, one sentence a line: \"One tablespoon of olive oil is "
+        "120 calories.\" \"Your healthy salad might have four.\" \"The one rule I give every "
+        "client: most of your plate is lean protein.\" \"Same food, half the calories.\" \"I "
+        "call it the twin.\" \"Healthy does not mean low calorie.\" Rules and opinions only. "
+        "Never a story about a client or a meal he had: you do not know his memories."
+    ),
+    "hidden_calories": (
+        "THIS IDEA'S LANE: hidden_calories, his pillar \"The calories you don't see\". Food or "
+        "drink in the news where the calories hide. Say what it is in one plain line, using "
+        "only what the news item says (a calorie number only when the news item states it), "
+        "then his take: a good or not good rating, or the better choice, one reason each. His "
+        "rules here: no drinking calories (juice, sweet coffee drinks and alcohol count; "
+        "water, soda water, tea and zero drinks are free); pastries are not forbidden forever, "
+        "just not yet; red meat is fine in the lean cut. His own openings for this pillar, to "
+        "use when one fits, one sentence a line: \"Fresh squeezed juice still counts.\" \"Your "
+        "body barely notices calories you drink.\" \"Your coffee is not the problem.\" \"The "
+        "milk, the sugar and the syrup are.\" \"Same steak night, hundreds of calories apart.\" "
+        "Rules and opinions only. Never a story about a client, a restaurant visit or a meal "
+        "he had: you do not know his memories. Never mock the brand or the people in the story."
+    ),
+    "consistency": (
+        "THIS IDEA'S LANE: consistency, his pillar \"Consistency, not perfection\". A question "
+        "he answers from his OWN life and his own work as a coach. You do not know what "
+        "happened, so you never write it. Write the frame around his answer instead: a line "
+        "that names a moment everyone knows (the pizza night, the open fridge at night, the "
+        "Monday restart), short questions that help him remember (what he did, what he tells "
+        "people, what changed), one line that is exactly [your story here] where his real "
+        "answer goes, and a closing line phrased as his rule or a general truth, never as an "
+        "event. His rules may be said as his: 150 to 250 calories a day for what you love, "
+        "counted and never saved for tomorrow; a slip is not 'I ruined it', no fasting to make "
+        "up for it, the next meal is a normal meal; hungry, habit or emotion (would I eat "
+        "chicken breast and vegetables right now?). Never a first-person past tense sentence "
+        "(no 'I once', 'I remember'), no invented days, clients, quotes or numbers, never a "
+        "client's name, weight or health details. His own openings for this pillar, to use "
+        "when one fits, one sentence a line: \"You ate the pizza.\" \"Now what?\" \"Hungry, "
+        "habit or emotion?\" \"The photo you don't want to send me is the one that helps the "
+        "most.\" interviewer_prompt is the one question he answers on camera."
+    ),
 }
 
 
@@ -550,6 +599,7 @@ def lane_errors(clean: dict[str, Any], lane: str) -> list[str]:
         SEED_KIND,
         never_said,
         profile_for_lane,
+        weight_ads_hit,
     )
 
     profile = profile_for_lane(lane) or PERFORMER
@@ -596,6 +646,15 @@ def lane_errors(clean: dict[str, Any], lane: str) -> list[str]:
         hit = _MONEY.search(text)
         if hit:
             errors.append(f"mentions money ('{hit.group(0)}'); never money or prices")
+            break
+    for text in public if "weight_ads" in checks else []:
+        hit = weight_ads_hit(text)
+        if hit:
+            errors.append(
+                f"breaks Meta's and TikTok's weight-loss rules ('{hit.group(0)}'): never the "
+                "viewer's body, a before and after, a scale shot, pounds by a date or a client's "
+                "weight"
+            )
             break
     for text in public if "figures" in checks else []:
         hit = _FIGURE.search(text)

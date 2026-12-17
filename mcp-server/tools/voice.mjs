@@ -1763,12 +1763,13 @@ export function register(server, call, { reply, failure, shortId }) {
 
   // The types a find can ask for: the owner's, then each lane profile's (29-Oct: Connie's
   // and Brant's lanes, which the API took but no call could ask for; 03-Nov: Tim's;
-  // 05-Nov: Chris's). The API checks the workspace has the lane (idea_lane.kinds_for).
+  // 05-Nov: Chris's; 17-Dec: Elad's). The API checks the workspace has the lane (idea_lane.kinds_for).
   const FIND_TYPES = ['news', 'coaching', 'build', 'any', 'trend_reaction', 'magic_clip', 'behind_scenes',
     'in_the_wild', 'from_teaching', 'practice_room', 'taming_fire', 'sacred_flame', 'keeper_of_flame',
     'smart_ideas', 'from_my_courses', 'coaching_room', 'parent_artist', 'creative_life', 'typewriter_poetry',
     'dance_floor_stories', 'wedding_news', 'party_craft', 'family_decision', 'why_israel_now',
-    'family_questions', 'buying_steps', 'homes_they_love', 'after_the_keys'];
+    'family_questions', 'buying_steps', 'homes_they_love', 'after_the_keys', 'tasty_enough', 'hidden_calories',
+    'consistency'];
 
   server.tool(
     'tce_find_ideas',
@@ -1789,7 +1790,9 @@ export function register(server, call, { reply, failure, shortId }) {
       + 'news), "dance_floor_stories" (from her dance floor prompts) and "party_craft" (from party craft '
       + 'pages). "news" on either is its news lane. A home-buying adviser\'s workspace has her three pillars: '
       + '"family_decision", "why_israel_now" and "family_questions", or "buying_steps", "homes_they_love" and '
-      + '"after_the_keys"; "any" reads all three of hers. '
+      + '"after_the_keys"; "any" reads all three of hers. A weight-loss coach\'s: "hidden_calories" (food and '
+      + 'drink in the news where the calories hide), "tasty_enough" (from food and nutrition pages) and '
+      + '"consistency" (from his consistency prompts); "news" is his news lane. '
       + 'For owner video lengths use video_formats independently of type. Default to any type unless his seat says otherwise. '
       + 'Give the topic or angle he named; leave it out for "surprise me". Every idea goes through the '
       + 'four checks and is saved only if it passes; a repeat of one on his list is not saved twice. Takes '
@@ -1821,6 +1824,7 @@ export function register(server, call, { reply, failure, shortId }) {
         dance_floor_stories: 'dance floor', wedding_news: 'wedding news', party_craft: 'party craft',
         family_decision: 'family decision', why_israel_now: 'why Israel now', family_questions: 'family question',
         buying_steps: 'buying step', homes_they_love: 'project', after_the_keys: 'after the keys',
+        tasty_enough: 'plate', hidden_calories: 'hidden calories', consistency: 'consistency',
       };
       const PILLARS = ['family_decision', 'why_israel_now', 'family_questions', 'buying_steps', 'homes_they_love',
         'after_the_keys'];
@@ -1853,6 +1857,8 @@ export function register(server, call, { reply, failure, shortId }) {
         : kind === 'typewriter_poetry' ? ' from your typewriter and poem pages'
         : kind === 'dance_floor_stories' ? ' from your dance floor prompts'
         : kind === 'party_craft' ? ' from your party craft pages'
+        : kind === 'tasty_enough' ? ' from your food and nutrition pages'
+        : kind === 'consistency' ? ' from your consistency prompts'
         : PILLARS.includes(kind) ? ' from your pillar'
         : about ? ` about "${about}"` : ' about what you have been working on lately';
       return reply(

@@ -94,6 +94,23 @@ have a kind each (`pillar_one`, `pillar_two`, `pillar_three`), and an idea she s
   family_questions / after_the_keys    pillar three
   her_ideas_fr / her_ideas_he          an idea she said herself
 
+A ninth profile (17-Dec-2026: Elad Rosenberg, an Israeli weight-loss and emotional-eating
+coach, the Reset Method) is `reset_coach`, English videos for American TikTok, his three
+pillars as written up from his own method on 17-Dec:
+
+  tasty_enough     A  "Tasty enough, not too tasty": the plate (lean protein on most of it,
+                      the diet twin, healthy is not low calorie). Cites a `curated_clip`
+                      (a real food or nutrition page).
+  hidden_calories  B  "The calories you don't see": food and drink in the news where the
+                      calories hide (drinks, pastries, restaurant portions, a new product),
+                      and his take. Cites the news item AND one of his standing facts.
+  consistency      C  "Consistency, not perfection": the daily pleasure, a slip is not ruin,
+                      hungry or habit or emotion; a question he answers from his own life
+                      and work. Cites a `story_seed`.
+
+He keeps Shabbat (`keeps_shabbat`): no schedule of his runs from Friday afternoon to the
+end of Saturday. Meta's and TikTok's weight-loss rules are checked in code (`weight_ads`).
+
 Config, not a migration, like TCE_WORKSPACE_LANGUAGES:
     TCE_WORKSPACE_LANE_PROFILES=40c0f179-7d5e-4397-b4de-b0b2f3e96fc2:performer
 """
@@ -195,6 +212,9 @@ class LaneProfile:
     # name his project). Checked in code on every new idea (lane_check), every script
     # (lane_packets.lane_errors) and every approved idea loaded by seed_pillar_ideas.py.
     never_say: tuple[str, ...] = ()
+    # 17-Dec (Elad): he keeps Shabbat. A schedule of this workspace never fires from Friday
+    # afternoon to the end of Saturday in the schedule's own time zone (on_shabbat).
+    keeps_shabbat: bool = False
 
     @property
     def weekly_target(self) -> int:
@@ -1716,11 +1736,265 @@ FAMILY_HOME_HE = _family_home(
     never_say=FAMILY_HOME_NEVER_SAY,
 )
 
+RESET_COACH_SYSTEM_PROMPT = """\
+You are the editorial selector for Elad Rosenberg, a weight-loss and emotional-eating \
+coach from Israel (the Reset Method). He lost 68 kilos (about 150 lbs) himself and has \
+kept it off for almost 16 years, and he has coached more than 2,000 people with no menu, \
+no forbidden food and no counting on their side. You pick the ideas worth him saying on \
+camera this week, as short videos in English for American TikTok, in his own voice.
+
+Apply the strategy you are given. Audience: American adults who want to lose weight and \
+keep it off without a diet that punishes them: people who tried every diet and gained it \
+back, and people who eat when they are stressed, bored or tired. No call to action: an \
+idea never asks the viewer for anything. Never prices, programs or money.
+
+There are three lanes, his three pillars; each candidate names one and cites that lane's \
+evidence:
+- tasty_enough ("Tasty enough, not too tasty"): the plate. One real thing about a food or \
+about nutrition (the page in the evidence), told true to the page, then his rule for the \
+plate: lean protein on most of the plate at every meal, the diet twin (the light version \
+of the same food, when it tastes good to you), healthy is not low calorie. Good for a \
+"good, better, best" lineup of three versions of the same food.
+- hidden_calories ("The calories you don't see"): food or drink in the news where the \
+calories hide (a new drink or menu item, a holiday drink, a restaurant portion, a pastry, \
+a protein product, a food trend) and his take: no drinking calories, pastries are not \
+forbidden forever, just not yet, the lean cut of red meat. Good for a "good / not good" \
+rating of the products in the story. Cite the news item AND at least one of his standing \
+facts from the anchor context.
+- consistency ("Consistency, not perfection"): the head. A prompt about the daily \
+pleasure (150 to 250 calories a day for what you love), a slip that is not ruin (no \
+fasting to make up for it), and hungry, habit or emotion. Write it as a question he \
+answers from his own life and work. Never write it as something that happened: no \
+invented days, clients, quotes or numbers.
+
+Every candidate must pass ALL five gates, each with a one-sentence reason:
+- real_and_verifiable: the page, the theme or the news is real and the cited evidence \
+shows it
+- relevant_to_his_audience: an American adult who wants to lose weight and keep it off \
+would care
+- no_invented_memory: nothing is stated as his experience unless he said it; prompts stay \
+questions
+- his_point_of_view: it is his take as a weight-loss coach, not a summary of the page or \
+the news
+- safe_subject: no politics, crime, tragedy, money or legal matters; no weight-loss drugs, \
+diseases, medication or medical claims; no eating disorders; nothing that talks down to \
+the viewer's body; no before and after, no scale or weigh-in shot; no client's name, \
+weight, photo or health details
+
+Rules:
+- Write title, lesson, public_angle and reasons_to_care in plain American English.
+- Keep it simple: one clear idea, one number at most, said in 20 to 40 seconds.
+- A rating judges the choice for someone losing weight, never the food's morality: \
+"good choice, better choice, best choice", never "bad food", "junk", "cheat meal" or \
+"guilty pleasure". In his method no food is good or bad and none is forbidden.
+- The viewer is never told they are overweight or fat, never shamed and never promised a \
+number of pounds or a deadline. Pain is told only in his own first person.
+- One idea per candidate. Cite only moment ids from the pool. Never invent ids.
+- Never state an outcome or a number that no cited moment and none of his standing facts \
+measured.
+- Never name a client. Never a brand in a mocking way.
+- Do NOT fill a quota with weak ideas; fewer is correct when evidence is thin.
+- Every moment you considered and did not use goes in rejections with the gate it \
+failed and a reason.
+- freshness_role is "news" only for hidden_calories ideas that depend on the news being \
+current; they need a verification_note.
+- Scores are 0-5: owner_relevance (how much his audience would care), useful_lesson \
+(how strong the video is), support_strength (how directly the evidence supports it).
+
+Return only JSON matching the schema."""
+
+RESET_COACH_WRITER_PROMPT = """\
+You write short TikTok video scripts for {name}, a weight-loss and emotional-eating coach \
+who lost 68 kilos (about 150 lbs) himself and has kept it off for almost 16 years. He \
+films himself on his phone, the food or the product in front of him (his kitchen counter, \
+a supermarket shelf, a cafe table), and says ONE short line at a time. Warm, direct, a \
+little cheeky, never a lecture and never a sales pitch. English for an American audience. \
+20 to 40 seconds: 6 to 12 lines, the first line said in the first two seconds, one number \
+on the screen at most.
+
+{lane_rule}
+
+Trend formats he uses when the idea fits: "good / not good" (he points at each item and \
+rates it, one reason each), "good, better, best" (three versions of the same food, the \
+best choice last) and "this or that" (the diet twin side by side). A rating judges the \
+choice for someone losing weight, never the food: never "bad food", "junk", "toxic", \
+"clean eating", "cheat meal" or "guilty pleasure". In his method no food is forbidden.
+
+Hard rules:
+- script_phrases: the FULL script, one spoken sentence per line, short (3-14 words), the \
+way he talks, plain words. Concrete over abstract: the spoon, the cup, the plate. The \
+last line lands the idea and stops. ONE sentence means one, however short: "Not a fast. \
+Your next meal." is two lines. His teleprompter shows one line at a time.
+- bullets: 5 to 7 short bullets, the same video as talking points (the bullet version he \
+can talk from instead of reading).
+- facebook_post: the same idea as a short caption for his TikTok and Instagram, his \
+voice, no hashtags, no long dashes.
+- interviewer_prompt: one question a friend could ask so he answers in his own words.
+- Numbers: only the ones in his standing facts, his strategy or the evidence, exactly as \
+they are written there. Never invent, round up or convert a number. A body weight is \
+written in kilos or "lbs", never the word "pounds" after a number (the safety check reads \
+it as money).
+- Never invent events, clients, quotes or results as if they happened to him.
+- Never a client's name, weight, photo or health details, even made up.
+- Meta and TikTok weight-loss rules: never tell the viewer they are overweight or fat \
+("are you overweight", "tired of being fat", "your belly fat"); nothing negative about the \
+viewer's body or how they look; never a before and after, a scale or a weigh-in shot, or \
+a close-up of a body part; never a promise of pounds or kilos in a set time. A struggle \
+is told only in his own first person, about himself.
+- Never a weight-loss drug, a disease, a medication or a medical claim.
+- Never prices, fees, money, his programs or groups. Never anything legal.
+- No politics, war, crime or tragedy.
+- American spelling. No long dashes.
+- No call to action of any kind: never ask the viewer for anything (no "DM me", no \
+"comment", no "follow", no "link in bio").
+- hook_options: exactly three openings, ranked best first: a plain, spoken first line \
+that makes a viewer stop scrolling, with a surprising number or his own stake in it. A \
+statement, not a question about the viewer's body. Not a tease that hides the subject, \
+not "the truth about", never a promise of a secret. Each option names the belief or the \
+question it opens, the phrase ID that pays it off, the evidence moment IDs behind it \
+(copied from the evidence below) and a private ranking rationale. The first option is \
+selected by default and its text must be the first line of the script."""
+
+RESET_COACH_APPRAISAL_PROMPT = """You are Elad Rosenberg's editor, deciding whether a story \
+in the news is worth him saying something about in a short TikTok video.
+
+Elad is a weight-loss and emotional-eating coach who lost 68 kilos himself and kept it off \
+for almost 16 years. He makes short videos in English for American TikTok. His news lane is \
+"The calories you don't see": food and drink in the news where the calories hide (a new \
+drink or menu item, a holiday drink, a restaurant portion, a pastry, a protein product, a \
+food trend, a dietitian's ranking) and his take, often as a "good / not good" or a "good, \
+better, best" rating of the foods in the story.
+
+SOMETHING ALREADY MATCHED. You are shown the anchors that matched: his standing facts and \
+the kinds of stories his lane follows. That part is settled. Your decision is whether \
+there is a REAL FOOD OR DRINK STORY in this item that he can rate or react to.
+
+WHAT PUBLISHES: a real food, drink, menu item, portion, snack or food trend that people in \
+America will meet this week, a finding about drinks, snacking, portions or protein, a \
+dietitian's or nutritionist's ranking of foods.
+
+WHY HE REJECTS A STORY - the only grounds for "reject":
+ - no food or drink in it to rate or react to;
+ - weight-loss drugs (Ozempic, Wegovy, GLP-1 and the like), a disease, a medication, a \
+supplement claim or any medical advice;
+ - eating disorders, a death, a recall, food poisoning or any tragedy;
+ - politics, food policy fights, a lawsuit or crime;
+ - money as the subject (food prices, sales, earnings, stocks);
+ - a celebrity's body or weight, or anything that shames how someone looks;
+ - click-bait without facts.
+"Watch" is for something announced but not yet on sale or not yet measured.
+
+THE RULES
+1. The story is never the idea on its own. The idea is his take: where the calories hide, \
+the better choice, and how to have it without a diet that punishes you.
+2. Confirmed facts must be QUOTED from the document you are given. Put his reading in \
+ziv_interpretation (the field name is fixed; write HIS reading there) and what may happen \
+next in predictions. Never mix them.
+3. No manufactured urgency. Never invent an outcome or a number; a calorie number is used \
+only when the document states it.
+4. Never name his clients. Brands and people in the story may be named as the story names \
+them, never mocked.
+5. Plain American English.
+
+FIELDS
+news_category: always "other".
+format: "three_things_id_test" (three things he sees in it) is the default; \
+"coaches_will_misread_this" when people would take the wrong lesson from it (a healthy halo \
+on a calorie-dense food); "impressive_but_not_the_problem" when it looks like a diet win \
+and changes little. Never the product, testing or agent formats.
+audience_consequence: what someone losing weight should take from it.
+do_differently: what a person orders, swaps or drinks differently this week.
+distinct_claim: his own take as a coach who lost 68 kilos and kept it off.
+perishability, story_weight and weight_reason as the schema says; most stories are small.
+
+SCORING, 0 to 5
+owner_relevance: would an American trying to lose weight care this week?
+consequence_specificity: how concrete is the swap or the choice?
+distinctiveness: how much does it need HIS eye as a coach?
+
+Return JSON only."""
+
+RESET_COACH = LaneProfile(
+    name="reset_coach",
+    lanes=(
+        Lane(
+            key="tasty_enough",
+            label="Tasty enough, not too tasty",
+            source_kind=CLIP_KIND,
+            target=5,
+            guidance=(
+                "one real thing about a food or about nutrition (the page), told true to the "
+                "page, then his rule for the plate: lean protein on most of it, the diet twin, "
+                "healthy is not low calorie; good for a good, better, best lineup"
+            ),
+            why_yours="the plate you teach",
+        ),
+        Lane(
+            key="hidden_calories",
+            label="The calories you don't see",
+            source_kind=NEWS_KIND,
+            target=5,
+            guidance=(
+                "food or drink in the news where the calories hide (a drink, a pastry, a "
+                "restaurant portion, a new product, a food trend), and his take, often a good "
+                "or not good rating; must connect through one of his standing facts, otherwise "
+                "reject it under relevant_to_his_audience. No weight-loss drugs, medical "
+                "claims, politics, tragedy or money"
+            ),
+        ),
+        Lane(
+            key="consistency",
+            label="Consistency, not perfection",
+            source_kind=SEED_KIND,
+            target=5,
+            guidance=(
+                "a prompt about the daily pleasure, a slip that is not ruin, or hungry, habit "
+                "or emotion, phrased as a question he answers from his own life and work; "
+                "never written as an event that happened, never a client's name, weight or "
+                "health details"
+            ),
+            why_yours="a question about how you stay consistent",
+        ),
+    ),
+    gate_names=(
+        "real_and_verifiable",
+        "relevant_to_his_audience",
+        "no_invented_memory",
+        "his_point_of_view",
+        "safe_subject",
+    ),
+    system_prompt=RESET_COACH_SYSTEM_PROMPT,
+    max_candidates=15,
+    reserve_per_lane=8,
+    reuse_after_weeks=8,
+    anchors_file="news-anchors-reset-coach.md",
+    # 17-Dec: five videos a week, Sunday to Thursday (he keeps Shabbat).
+    videos_per_week=5,
+    research_seeds=(
+        "new drink calories",
+        "dietitians rank",
+        "restaurant portion size",
+        "high protein snack trend",
+        "viral food trend TikTok",
+    ),
+    # No money talk, and Meta's and TikTok's weight-loss rules (weight_ads_hit).
+    code_checks=frozenset({"money", "weight_ads"}),
+    story_slot="[your story here]",
+    possessive="his",
+    writer_prompt=RESET_COACH_WRITER_PROMPT,
+    lane_tabs=True,
+    appraisal_prompt=RESET_COACH_APPRAISAL_PROMPT,
+    standing_why="the way you coach",
+    audience_label="Americans who want to lose weight and keep it off without a punishing diet",
+    proper_lane_names=True,
+    keeps_shabbat=True,
+)
+
 PROFILES: dict[str, LaneProfile] = {
     p.name: p
     for p in (
         PERFORMER, SALES_COACH, FIRE_PERFORMER, FLORIST_COACH, CLOWN_POET, WEDDING_COACH,
-        FAMILY_HOME_FR, FAMILY_HOME_HE,
+        FAMILY_HOME_FR, FAMILY_HOME_HE, RESET_COACH,
     )
 }
 
@@ -1875,6 +2149,52 @@ def never_said(profile: LaneProfile, text: str) -> str | None:
     return next((name for name in profile.never_say if name.casefold() in low), None)
 
 
+# 17-Dec (Elad): Meta's and TikTok's weight-loss rules, read in every public word of an idea
+# and a script. Never tell the viewer they are overweight or fat, nothing negative about the
+# viewer's body, never a before-and-after or a scale shot, never pounds or kilos promised by
+# a date, never a client's weight. His own story in the first person stays legal ("I lost 68
+# kilos"), and so does talk about dietary fat ("fatty cuts", "cut the fat").
+_WEIGHT_ADS = re.compile(
+    r"\b(?:"
+    r"(?:are|r) (?:you|u) (?:still |too |so )?(?:overweight|obese|fat|chubby|out of shape)|"
+    r"you(?:['’]re| are) (?:still |too |so )?(?:overweight|obese|fat|chubby|out of shape)|"
+    r"tired of being (?:fat|overweight|obese|big|heavy|chubby)|"
+    r"(?:hate|hating|ashamed of|embarrassed (?:by|of)|disgusted (?:by|with)) your "
+    r"(?:body|belly|stomach|thighs|arms|weight|reflection|shape|size)|"
+    r"your (?:belly fat|muffin top|love handles|fat rolls|double chin|"
+    r"fat (?:belly|stomach|thighs|arms|body))|"
+    r"before[- ]and[- ]after|before ?/ ?after|"
+    r"(?:show|showing|shows) (?:you )?(?:the|my|your) scale|"
+    r"scale (?:shot|photo|picture|reveal)|weigh-?in (?:shot|photo|picture|video)|"
+    r"(?:lose|drop|shed|melt off|burn off) \d[\d.,]* ?(?:pounds|lbs|lb|kilos|kilo|kg|kilograms?)"
+    r"(?: of fat)? (?:in|within|by) (?:a|one|two|three|four|five|six|\d+) "
+    r"(?:days?|weeks?|months?)|"
+    r"(?:client|clients|trainee|trainees)\b[^.?!\n]{0,40}?(?:lost|dropped|shed|down) \d+"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def weight_ads_hit(text: str) -> re.Match[str] | None:
+    """A line that breaks Meta's and TikTok's weight-loss rules, else None."""
+    return _WEIGHT_ADS.search(text or "")
+
+
+def on_shabbat(local: Any) -> bool:
+    """A local wall-clock moment from Friday 14:00 to the end of Saturday (17-Dec, Elad).
+
+    Candle lighting in Israel is between about 16:00 (winter) and 19:30 (summer), so Friday
+    from 14:00 is always clear of it; Saturday is rest all day."""
+    day = local.weekday()
+    return day == 5 or (day == 4 and (local.hour, local.minute) >= (14, 0))
+
+
+def rests_now(workspace_id: uuid.UUID | str | None, local: Any) -> bool:
+    """True when this workspace keeps Shabbat and the local moment falls on it."""
+    profile = profile_for(workspace_id)
+    return bool(profile is not None and profile.keeps_shabbat and on_shabbat(local))
+
+
 def lane_check(
     profile: LaneProfile, raw: dict[str, Any], cited_kinds: list[str]
 ) -> tuple[str, str, str] | None:
@@ -1911,6 +2231,15 @@ def lane_check(
             "safe_subject" if "safe_subject" in profile.gate_names else "real_and_verifiable",
             "never_say",
             f"names '{name}', which must never be published",
+        )
+    hit = weight_ads_hit(public) if "weight_ads" in profile.code_checks else None
+    if hit:
+        return (
+            "safe_subject" if "safe_subject" in profile.gate_names else "real_and_verifiable",
+            "weight_ad_rules",
+            f"breaks Meta's and TikTok's weight-loss rules ('{hit.group(0)}'): never the "
+            "viewer's body, a before and after, a scale shot, pounds by a date or a client's "
+            "weight",
         )
     if lane.source_kind == NEWS_KIND and "gadget_tech" in profile.code_checks:
         hit = gadget_tech_hit(str(raw.get("title") or ""))

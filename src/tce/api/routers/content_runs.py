@@ -1080,6 +1080,12 @@ def due_occurrence(
         # candidate instead, still subject to catch-up.
         local_due = datetime.combine(day - timedelta(days=7), time(hour, minute), zone)
         due_utc = local_due.astimezone(UTC)
+    # 17-Dec (Elad): a workspace that keeps Shabbat gets no run from Friday afternoon to the
+    # end of Saturday in its own time zone; that occurrence is skipped, not moved.
+    from tce.editorial.lane_profile import rests_now
+
+    if rests_now(getattr(schedule, "workspace_id", None), local_due):
+        return None
     age = now_utc - due_utc
     if age > timedelta(days=schedule.catchup_days):
         return None
