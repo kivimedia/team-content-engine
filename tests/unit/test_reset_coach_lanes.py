@@ -356,6 +356,17 @@ def test_every_anchor_is_citable_with_the_same_kind():
     assert all(facts[term] == kind for term, kind in kinds.items())
 
 
+def test_no_standing_fact_anchor_twice_once_spelled_the_same_way():
+    # 17-Dec: the live --apply refused "high-protein" next to "high protein": the store
+    # normalizes a term before it checks for doubles, so a hyphen twin is the same anchor.
+    from tce.news.standing import normalize_term
+
+    terms = [f"{k}:{normalize_term(term)}" for k, term, _lesson in _seed().STANDING_FACTS]
+    assert sorted({t for t in terms if terms.count(t) > 1}) == []
+    anchors = [normalize_term(term) for term in _anchor_kinds()]
+    assert sorted({t for t in anchors if anchors.count(t) > 1}) == []
+
+
 def test_no_broad_word_and_nothing_about_bodies_or_drugs_is_an_anchor():
     kinds = _anchor_kinds()
     strong = {t for t, k in kinds.items() if k == "client_solution"}

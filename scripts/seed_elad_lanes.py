@@ -154,7 +154,7 @@ _SLIP = "Elad teaches that a slip is not 'I ruined it': no fasting to make up fo
 _HUNGER = "Elad teaches hungry, habit or emotion: hunger builds slowly and almost any food fixes it, habit is tied to a time and a place, emotion comes suddenly and wants something specific; the test is whether you would eat chicken breast and vegetables right now (his Reset Method principles)."
 
 _GROUPS: list[tuple[str, tuple[str, ...], str]] = [
-    ("client_solution", ("calories", "calorie", "low-calorie", "low calorie", "high-calorie", "calorie count",
+    ("client_solution", ("calories", "calorie", "low calorie", "high-calorie", "calorie count",
                          "calorie counts", "hidden calories", "calorie-dense", "healthy halo"), _HEALTHY),
     ("client_solution", ("liquid calories", "sugary drinks", "sugary drink", "frappuccino", "frappuccinos",
                          "holiday drink", "holiday drinks", "winter drinks", "winter menu", "winter menus",
@@ -162,10 +162,10 @@ _GROUPS: list[tuple[str, tuple[str, ...], str]] = [
                          "protein coffee", "protein coffees"), _DRINKS),
     ("client_solution", ("portion size", "portion sizes", "serving size", "serving sizes"), _PASTRY),
     ("client_solution", ("lean beef", "lean meat", "ribeye", "sirloin"), _MEAT),
-    ("client_solution", ("high-protein", "high protein", "protein bar", "protein bars", "protein shake",
+    ("client_solution", ("high protein", "protein bar", "protein bars", "protein shake",
                          "protein shakes", "protein snack", "protein snacks", "protein-packed", "lean protein",
                          "cottage cheese", "greek yogurt", "skyr", "protein craze"), _PLATE),
-    ("client_solution", ("zero sugar", "zero-sugar", "sugar-free", "diet soda", "low-fat", "fat-free",
+    ("client_solution", ("zero sugar", "sugar-free", "diet soda", "low-fat", "fat-free",
                          "air fryer", "healthy swap", "healthy swaps", "food swap", "food swaps"), _TWIN),
     ("client_solution", ("dietitian", "dietitians", "registered dietitian", "nutritionist", "nutritionists",
                          "food trend", "food trends", "viral food"), _HIM),

@@ -25,7 +25,6 @@ scripts/seed_elad_lanes.py (a test enforces it).
 ## client_solution
 - calories
 - calorie
-- low-calorie
 - low calorie
 - high-calorie
 - calorie count
@@ -59,7 +58,6 @@ scripts/seed_elad_lanes.py (a test enforces it).
 - lean meat
 - ribeye
 - sirloin
-- high-protein
 - high protein
 - protein bar
 - protein bars
@@ -74,7 +72,6 @@ scripts/seed_elad_lanes.py (a test enforces it).
 - skyr
 - protein craze
 - zero sugar
-- zero-sugar
 - sugar-free
 - diet soda
 - low-fat
