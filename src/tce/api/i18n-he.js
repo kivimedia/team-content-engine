@@ -133,6 +133,10 @@
     "Posted. Its numbers are not read yet.": "פורסם. הנתונים שלו עוד לא נקראו.",
     "Posted. LinkedIn does not share its numbers with TCE.": "פורסם. לינקדאין לא משתף את הנתונים שלו עם TCE.",
     "No numbers given yet": "עוד לא נמסרו נתונים",
+    // 17-Dec (Angel): the Library's top card, the three published videos doing best.
+    "Top 3 videos": "3 הסרטונים המובילים",
+    "Your published videos with the most views and engagement (likes, comments and shares), on every platform TCE reads. It changes by itself when the top 3 changes.": "הסרטונים שפורסמו עם הכי הרבה צפיות ומעורבות (לייקים, תגובות ושיתופים), בכל פלטפורמה ש-TCE קורא. זה מתעדכן לבד כשהשלושה המובילים משתנים.",
+    "No numbers yet. Once a published video's numbers are read, the three doing best show here.": "עוד אין נתונים. ברגע שהנתונים של סרטון שפורסם ייקראו, שלושת המובילים יופיעו כאן.",
     // 15-Dec (QC): a video's cover and its styles.
     "Cover": "שער",
     "Drawn when you open this, from the edit and its topic.": "נוצר כשפותחים את זה, מהעריכה והנושא שלה.",

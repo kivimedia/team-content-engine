@@ -1171,6 +1171,19 @@ async def get_library(
             raise _http(error) from error
 
 
+@production_router.get("/library/top-posts")
+async def get_library_top_posts(
+    ws: uuid.UUID = Depends(require_private_workspace),
+    sm: Any = Depends(get_editorial_sessionmaker),
+) -> dict[str, Any]:
+    """17-Dec (Angel): the Library's top card on its own, so the page can check whether the
+    three best videos changed without reading the whole Library again."""
+    from tce.editorial.top_posts import top_posts
+
+    async with open_session(sm) as db:
+        return await top_posts(db, ws)
+
+
 class ArchiveBody(BaseModel):
     archived: bool = True
 

@@ -641,6 +641,14 @@ body[data-reader="largest"] .msg .bubble { font-size: 1.3rem; }
 .send-back-lines li { padding: 6px 0; border-bottom: 1px solid var(--line, #d8d2c4); }
 .send-back-lines label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
 .send-back-lines input { margin-top: 4px; flex: none; width: 20px; height: 20px; }
+/* 17-Dec: the Library's top card, the three published videos doing best. */
+.top-posts { margin: 12px 0; padding: 12px; border: 2px solid var(--moss); border-radius: 12px; background: var(--white); }
+.top-posts h2 { margin: 0 0 4px; font-size: 1.05rem; }
+.top-posts-list { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.top-posts-list li { display: flex; gap: 10px; align-items: baseline; }
+.top-place { flex: none; min-width: 1.6em; font-weight: 700; font-size: 1.1rem; }
+.top-body { display: grid; gap: 2px; min-width: 0; }
+.top-title { overflow-wrap: anywhere; }
 .continuing { margin: 12px 0; padding: 12px; border: 2px dashed var(--line, #d8d2c4); border-radius: 10px; }
 .continuing h2 { margin: 0 0 4px; font-size: 1.05rem; }
 .continuing ul { margin: 8px 0 0; padding: 0; list-style: none; }
