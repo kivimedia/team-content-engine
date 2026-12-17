@@ -37,6 +37,7 @@ _TALK_VOICE_JS_PATH = Path(__file__).parent / "talk-voice.js"
 _TALK_VOICE_CSS_PATH = Path(__file__).parent / "talk-voice.css"
 _I18N_HE_JS_PATH = Path(__file__).parent / "i18n-he.js"
 _I18N_HE_CSS_PATH = Path(__file__).parent / "i18n-he.css"
+_I18N_FR_JS_PATH = Path(__file__).parent / "i18n-fr.js"
 _CACHE: str | None = None
 # These files previously had Last-Modified without a freshness policy. The new
 # URLs in workspace.html leave those still-fresh browser entries behind.
@@ -54,6 +55,11 @@ HE_HEAD = (
     '<script src="i18n-he.js"></script>'
     "</head>"
 )
+
+# 8-Dec-2026 (IH4U, T-14573): a French workspace's own login gets its screens in French,
+# left to right, the French UI layer loaded before the page's scripts. Latin letters need
+# no other face, so there is no stylesheet. Hebrew and English pages are not touched.
+FR_HEAD = '<script src="i18n-fr.js"></script></head>'
 
 
 def _scoped_workspace(request: Request):
@@ -126,6 +132,52 @@ def _lane_tabs_head(ws) -> str:
     return "<script>window.TCE_LANE_TABS = " + json.dumps(tabs) + ";</script>"
 
 
+PERSON_SLUG = re.compile(r"^[a-z][a-z0-9-]{0,20}$")
+PERSON_LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.'-]{0,23}$")
+
+
+def person_switch_group(ws) -> list[dict]:
+    """7-Dec (T-28066): the people a client login can switch between, the current one
+    marked, or [] when the workspace is in no group. A group with any bad entry, a
+    repeated slug or fewer than two people is ignored whole (never half drawn)."""
+    import uuid
+
+    for group in (settings.person_switch_groups or "").split(";"):
+        people: list[dict] = []
+        for part in group.split(","):
+            bits = [bit.strip() for bit in part.strip().split(":")]
+            if len(bits) != 3 or not PERSON_SLUG.match(bits[0]) or not PERSON_LABEL.match(bits[1]):
+                people = []
+                break
+            try:
+                person_ws = uuid.UUID(bits[2])
+            except ValueError:
+                people = []
+                break
+            people.append({"slug": bits[0], "label": bits[1], "current": str(person_ws) == str(ws)})
+        slugs = {person["slug"] for person in people}
+        if len(people) >= 2 and len(slugs) == len(people) and any(p["current"] for p in people):
+            return people
+    return []
+
+
+def _person_switch_head(ws, request: Request) -> str:
+    """The switch at the top of a client's pages, only where the proxy maps the
+    tce_person cookie to each person's own key (it says so with X-TCE-Person-Switch)."""
+    import json
+
+    if (request.headers.get("x-tce-person-switch") or "").strip().lower() != "on":
+        return ""
+    people = person_switch_group(ws)
+    if not people:
+        return ""
+    return (
+        '<link rel="stylesheet" href="person-switch.css">'
+        "<script>window.TCE_PERSONS = " + json.dumps(people).replace("<", "\\u003c") + ";</script>"
+        '<script src="person-switch.js" defer></script>'
+    )
+
+
 def _localize(html: str, request: Request) -> str:
     ws = _scoped_workspace(request)
     if ws is None:
@@ -137,8 +189,12 @@ def _localize(html: str, request: Request) -> str:
         scoped_head = scoped_head.replace(",.hooks-entry", "").replace(
             "</head>", "<script>window.TCE_STUDIO_PILOT = true;</script></head>"
         )
-    html = html.replace("</head>", _lane_tabs_head(ws) + scoped_head, 1)
-    if _page_language(request) != "he":
+    html = html.replace("</head>", _lane_tabs_head(ws) + _person_switch_head(ws, request) + scoped_head, 1)
+    language = _page_language(request)
+    if language == "fr":
+        html = html.replace('<html lang="en">', '<html lang="fr">', 1)
+        return html.replace("</head>", FR_HEAD, 1)
+    if language != "he":
         return html
     html = html.replace('<html lang="en">', '<html lang="he" dir="rtl">', 1)
     return html.replace("</head>", HE_HEAD, 1)
@@ -241,6 +297,22 @@ async def _workspace_page(request: Request | None = None) -> HTMLResponse | Redi
     return HTMLResponse(_localize(html, request) if request is not None else html)
 
 
+@router.get("/growth", response_class=HTMLResponse, include_in_schema=False)
+async def growth_screen(request: Request):
+    from fastapi import HTTPException
+    from tce.api.private_access import require_private_access, require_private_workspace
+    from tce.hooks.opening_readback import is_owner
+
+    key = request.headers.get("x-tce-editor-key")
+    auth = request.headers.get("authorization")
+    await require_private_access(auth, key)
+    ws = await require_private_workspace(auth, key, request.headers.get("x-workspace-id"))
+    if not is_owner(ws):
+        raise HTTPException(403, "Private workspace only")
+    return HTMLResponse(Path(__file__).with_name("growth.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control": "private, no-store"})
+
+
 @router.get("/today", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/topics", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/week", response_class=HTMLResponse, include_in_schema=False)
@@ -249,6 +321,8 @@ async def _workspace_page(request: Request | None = None) -> HTMLResponse | Redi
 @router.get("/trends", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/library", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/settings", response_class=HTMLResponse, include_in_schema=False)
+# 8-Dec (T-28067): the Connect Hootsuite link in his email; Settings, opened at that card.
+@router.get("/hootsuite", response_class=HTMLResponse, include_in_schema=False)
 async def workspace_shell(request: Request):
     return await _workspace_page(request)
 
@@ -276,6 +350,22 @@ async def workspace_notes_sheet(upload_id: str, request: Request):
 @router.get("/library/rules", response_class=HTMLResponse, include_in_schema=False)
 async def workspace_rules(request: Request):
     return await _workspace_page(request)
+
+
+@router.get("/story-shelf.js", include_in_schema=False)
+async def story_shelf_js():
+    from fastapi.responses import FileResponse
+
+    return FileResponse(Path(__file__).with_name("story-shelf.js"), media_type="application/javascript",
+                        headers=_STUDIO_ASSET_HEADERS)
+
+
+@router.get("/story-shelf.css", include_in_schema=False)
+async def story_shelf_css():
+    from fastapi.responses import FileResponse
+
+    return FileResponse(Path(__file__).with_name("story-shelf.css"), media_type="text/css",
+                        headers=_STUDIO_ASSET_HEADERS)
 
 
 @router.get("/creator-studio.js", include_in_schema=False)
@@ -371,6 +461,7 @@ async def workspace_js():
     return Response(
         _WORKSPACE_JS_PATH.read_text(encoding="utf-8"),
         media_type="application/javascript",
+        headers=_STUDIO_ASSET_HEADERS,
     )
 
 
@@ -429,6 +520,30 @@ async def recording_solo_js():
     return Response(_SOLO_JS_PATH.read_text(encoding="utf-8"), media_type="application/javascript")
 
 
+_PERSON_SWITCH_JS_PATH = Path(__file__).parent / "person-switch.js"
+_PERSON_SWITCH_CSS_PATH = Path(__file__).parent / "person-switch.css"
+
+
+@router.get("/person-switch.js", include_in_schema=False)
+async def person_switch_js():
+    from fastapi.responses import Response
+
+    return Response(
+        _PERSON_SWITCH_JS_PATH.read_text(encoding="utf-8"),
+        media_type="application/javascript",
+        headers=_STUDIO_ASSET_HEADERS,
+    )
+
+
+@router.get("/person-switch.css", include_in_schema=False)
+async def person_switch_css():
+    from fastapi.responses import Response
+
+    return Response(
+        _PERSON_SWITCH_CSS_PATH.read_text(encoding="utf-8"), media_type="text/css", headers=_STUDIO_ASSET_HEADERS
+    )
+
+
 @router.get("/i18n-he.js", include_in_schema=False)
 async def i18n_he_js():
     from fastapi.responses import Response
@@ -441,3 +556,10 @@ async def i18n_he_css():
     from fastapi.responses import Response
 
     return Response(_I18N_HE_CSS_PATH.read_text(encoding="utf-8"), media_type="text/css")
+
+
+@router.get("/i18n-fr.js", include_in_schema=False)
+async def i18n_fr_js():
+    from fastapi.responses import Response
+
+    return Response(_I18N_FR_JS_PATH.read_text(encoding="utf-8"), media_type="application/javascript")

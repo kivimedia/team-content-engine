@@ -22,6 +22,8 @@ import json
 import re
 from typing import Any
 
+from tce.editorial.common import citation_moment_ids
+
 PROMPT_VERSION = "lane_packet.v1"
 SLOT = "[הסיפור שלך כאן]"
 MAX_WORDS_PER_LINE = 16
@@ -196,6 +198,86 @@ _LANE_RULES = {
         "running the night, as her opinion and general advice. Never a story about a wedding "
         "she did: you do not know her memories."
     ),
+    # 17-Dec: the IH4U profiles (lane_profile.IH4U_JOANNE, IH4U_MALKI). Every lane is
+    # one of their approved plan ideas (a story seed) with her real story in the slot.
+    "joanne_decision": (
+        "THIS IDEA'S LANE: joanne_decision (La décision). How a French family that hesitates "
+        "finds its own yes. The approved prompt in the evidence says what the video says: say "
+        "it simply, in French, true to the prompt, adding nothing. Her real story is the "
+        "family SHE accompanied, which only she knows, so you never write it. Write the frame "
+        "around it: a line that opens the hesitation every French family knows, short "
+        "questions that help her remember (where the family was, what made them hesitate, "
+        "the moment the yes came, what they say today), one line that is exactly "
+        "[votre histoire ici] where her real story goes, and a closing line for any family "
+        "that hesitates, phrased as a general truth, never as an event. For French families "
+        "the decision is a path they make themselves, over time: never a rabbi telling them "
+        "what to do. Never a first-person past tense sentence (no 'je me souviens', 'un jour "
+        "j'ai', 'j'ai accompagné'), no invented family, quote or number. interviewer_prompt "
+        "is the one memory question she answers on camera, in French."
+    ),
+    "joanne_why_alyah": (
+        "THIS IDEA'S LANE: joanne_why_alyah (Pourquoi l'Alyah, et pourquoi maintenant). The "
+        "life a French family wants in Israel (community, synagogue, Shabbat and holidays, "
+        "the right moment for the family, buying now and moving later, her own Alyah). The "
+        "approved prompt in the evidence says what the video says: say it simply, in French, "
+        "true to the prompt, adding nothing. Her real story (a family she accompanied, or her "
+        "own Alyah) only she knows, so you never write it. Write the frame around it: a line "
+        "that opens the dream, short questions that help her remember, one line that is "
+        "exactly [votre histoire ici] where her real story goes, and a warm closing line "
+        "phrased as a general truth, never as an event. Never a first-person past tense "
+        "sentence, no invented family, quote or number. interviewer_prompt is the one memory "
+        "question she answers on camera, in French."
+    ),
+    "joanne_questions": (
+        "THIS IDEA'S LANE: joanne_questions (Les questions des familles françaises). One "
+        "question French families ask her (security, cost, Hebrew, doing it from France, "
+        "who looks after the flat), answered calmly and simply, in French, true to the "
+        "approved prompt in the evidence, adding nothing. Security is answered from what "
+        "families who live here say about their daily life: never politics, war or fear, "
+        "never a promise. Her real story (what a family she accompanied told her) only she "
+        "knows, so you never write it: one line that is exactly [votre histoire ici] where "
+        "it goes, short questions around it that help her remember, and a closing line "
+        "phrased as a general truth. Never a first-person past tense sentence, no invented "
+        "family, quote or number. interviewer_prompt is the one memory question she answers "
+        "on camera, in French."
+    ),
+    "malki_buying_steps": (
+        "THIS IDEA'S LANE: malki_buying_steps (תהליך הרכישה בישראל, צעד אחר צעד). One step of "
+        "buying a home and getting its mortgage in Israel, explained at eye level in Hebrew, "
+        "true to the approved prompt in the evidence (its facts and its order), adding no "
+        "fact, rate or number it does not have. Her real story (a case from her own work) only "
+        "she knows, so you never write it: one line that is exactly " + SLOT + " where it "
+        "goes, short questions around it that help her remember, and a closing line phrased "
+        "as a general truth, never as an event. Never a client's name unless the prompt says "
+        "the client agreed, never a client's personal figures. Never a first-person past "
+        "tense sentence (no 'קרה לי', 'אני זוכרת', 'ראיתי'). interviewer_prompt is the one "
+        "memory question she answers on camera, in Hebrew."
+    ),
+    "malki_projects": (
+        "THIS IDEA'S LANE: malki_projects (הפרויקטים שמשפחות מצרפת אוהבות). A city or a project "
+        "French families love, in Hebrew, true to the approved prompt in the evidence, adding "
+        "nothing. Prices, discounts and availability in the prompt are from 7-Dec-2026 and "
+        "she checks them before each shoot: say a figure only as the prompt gives it, on a "
+        "line of its own she can change on the day, never as a promise and never rounded or "
+        "invented. The Ashdod idea is about the city and why French families love it, never "
+        "one project there. Her real story (what families told her) only she knows, so you "
+        "never write it: one line that is exactly " + SLOT + " where it goes, short questions "
+        "around it that help her remember, and a closing line phrased as a general truth. "
+        "Never a client's name unless the prompt says the client agreed. Never a first-person "
+        "past tense sentence. interviewer_prompt is the one memory question she answers on "
+        "camera, in Hebrew."
+    ),
+    "malki_after_keys": (
+        "THIS IDEA'S LANE: malki_after_keys (אחרי המפתח: הלקוחות שלנו בישראל). Her clients' "
+        "life in Israel after the keys, in Hebrew, true to the approved prompt in the "
+        "evidence, adding nothing. Her real story (a family she stays in touch with) only she "
+        "knows, so you never write it: one line that is exactly " + SLOT + " where it goes, "
+        "short questions around it that help her remember, and a warm closing line phrased "
+        "as a general truth, never as an event. Never a client's name unless the prompt says "
+        "the client agreed, never a client's personal mortgage figures. Never a first-person "
+        "past tense sentence. interviewer_prompt is the one memory question she answers on "
+        "camera, in Hebrew."
+    ),
 }
 
 _HOOK_RULE = (
@@ -332,6 +414,16 @@ def build_prompt(cand: Any, lane: str, post_rules: str = "") -> str:
     for item, fallback in zip(evidence, allowed, strict=False):
         if not item["moment_id"]:
             item["moment_id"] = fallback
+    if not allowed:
+        # T-29312: no stored moment ids, so show each citation's own source reference
+        # rather than an empty id the writer would copy and the validator refuse.
+        refs = [
+            ref
+            for c, ref in zip(cand.citations_private or [], citation_moment_ids(cand), strict=False)
+            if isinstance(c, dict)
+        ]
+        for item, ref in zip(evidence, refs, strict=False):
+            item["moment_id"] = item["moment_id"] or ref
     parts = []
     if post_rules:
         parts.append("HIS POST RULES (they always win):\n" + post_rules)
@@ -360,11 +452,15 @@ def build_prompt(cand: Any, lane: str, post_rules: str = "") -> str:
 
 # A narrated event in any lane: unambiguous first-person past tense openers. Narrower
 # than lane_profile._INVENTED_MEMORY so "what I would change" (magic_clip) stays legal.
+# 8-Dec: a woman's Hebrew ("אני זוכרת") and the French openers.
 _INVENTED_EVENT = re.compile(
     r"(?:\b(?:I once|I remember|happened to me|last (?:week|month|year) I|"
     r"at (?:a|one) (?:wedding|event|show) I)\b|"
-    r"(?<![֐-׿])(?:קרה לי|זכור לי|אני זוכר|פעם אחת|באחת ההופעות|בהופעה אחת|"
-    r"בחתונה אחת|באירוע אחד|הופעתי)(?![֐-׿]))",
+    r"(?<![֐-׿])(?:קרה לי|זכור לי|אני זוכרת|אני זוכר|פעם אחת|באחת ההופעות|בהופעה אחת|"
+    r"בחתונה אחת|באירוע אחד|הופעתי)(?![֐-׿])|"
+    r"\b(?:je me souviens|je m['’]en souviens|je me rappelle|je m['’]en rappelle|"
+    r"(?:ça|cela|il|elle) m['’]est arrivée?|(?:un jour|une fois),? j['’](?:ai|étais)|"
+    r"(?:la semaine dernière|le mois dernier|l['’]année dernière|l['’]an dernier),? j['’])(?!\w))",
     re.IGNORECASE,
 )
 # Hebrew words take one-letter prefixes (ה, ב, ל, ו, כ, ש, מ): "המחיר", "בתקציב".
@@ -389,11 +485,11 @@ def _he_words(*words: str) -> re.Pattern[str]:
 
 
 _EVENT_HE = _he_words(
-    "קרה לי", "זכור לי", "אני זוכר", "פעם אחת", "באחת ההופעות", "בהופעה אחת",
+    "קרה לי", "זכור לי", "אני זוכרת", "אני זוכר", "פעם אחת", "באחת ההופעות", "בהופעה אחת",
     "בחתונה אחת", "באירוע אחד", "הופעתי",
 )
 _MEMORY_HE = _he_words(
-    "הופעתי", "הייתי", "קרה לי", "זכור לי", "אני זוכר", "פעם אחת", "באחת ההופעות",
+    "הופעתי", "הייתי", "קרה לי", "זכור לי", "אני זוכרת", "אני זוכר", "פעם אחת", "באחת ההופעות",
     "בהופעה אחת", "בחתונה אחת", "באירוע אחד", "ראיתי", "אמרתי", "עשיתי", "ניחשתי",
     "גיליתי", "פגשתי",
 )
@@ -412,7 +508,13 @@ def method_hit(text: str) -> re.Match[str] | None:
 
 def lane_errors(clean: dict[str, Any], lane: str) -> list[str]:
     """What breaks a lane rule in code. Empty = the packet may be saved."""
-    from tce.editorial.lane_profile import _INVENTED_MEMORY, PERFORMER, SEED_KIND, profile_for_lane
+    from tce.editorial.lane_profile import (
+        _INVENTED_MEMORY,
+        PERFORMER,
+        SEED_KIND,
+        never_said,
+        profile_for_lane,
+    )
 
     profile = profile_for_lane(lane) or PERFORMER
     checks = profile.code_checks
@@ -458,6 +560,12 @@ def lane_errors(clean: dict[str, Any], lane: str) -> list[str]:
         hit = _ASK_HE.search(text)
         if hit:
             errors.append(f"no call to action is allowed: '{hit.group(0)}'")
+            break
+    for text in public:
+        # 17-Dec (IH4U): a project the developer asked never to publish.
+        name = never_said(profile, text)
+        if name:
+            errors.append(f"names '{name}', which must never be published")
             break
     if lane_def is not None and lane_def.slot_line:
         # 05-Nov (Chris): his poem is his; the script leaves exactly one line for it.

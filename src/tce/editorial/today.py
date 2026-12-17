@@ -82,11 +82,21 @@ def _continuing_rows(continuing: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [
         {
             "continue_upload_id": item["continue_upload_id"],
+            **{key: item[key] for key in (
+                "video_format", "video_length", "video_length_suggested", "estimated_seconds",
+                "assigned_visual_hook_name", "assigned_trend_name",
+            ) if key in item and "video_length_suggested" in item},
             "candidate_id": item["candidate_id"],
             "title": item["title"],
             "repeat_line": item.get("repeat_line"),
             "continuity_note": item.get("continuity_note") or "",
             "full_retake": bool(item.get("full_retake")),
+            # 2-Dec (T-27128), Ziv: "am I recording something from scratch or am I
+            # continuing something". What he already did, for the Record card to say.
+            "recorded_s": item.get("recorded_s"),
+            "first_recorded_at": item.get("first_recorded_at"),
+            "resume_index": int(item.get("resume_index") or 0),
+            "lines_total": len(item.get("script_phrases") or []),
             # Being joined to its first part: it cannot be opened until that is done.
             "building": item.get("active_session_status") == "finalizing",
         }
@@ -102,8 +112,14 @@ def _next_action(
 ) -> dict[str, Any]:
     # A topic he has filmed stays in the week, so the week shows what he did, but
     # it is done (28-Sep): never offered for recording again, and never counted
-    # as still needing a script.
-    primary = [row for row in week.get("primary") or [] if not row.get("filmed")]
+    # as still needing a script. 10-Dec: nor one he recorded whose video is still
+    # arriving from his phone ("don't offer me to record a video that was already
+    # recorded, even if it wasn't fully uploaded").
+    primary = [
+        row
+        for row in week.get("primary") or []
+        if not row.get("filmed") and not row.get("on_the_way")
+    ]
     ready = [row for row in primary if row.get("script_state") == "ready"]
 
     if continuing:
@@ -114,7 +130,7 @@ def _next_action(
         return {
             "key": "continue_recording",
             "label": "Finish recording",
-            "detail": f"{first['title']} is waiting for the rest."
+            "detail": f"\"{first['title']}\" is waiting for the rest."
             + (f" {more} more {'is' if more == 1 else 'are'} waiting too." if more else ""),
             "href": f"/record?continue={first['continue_upload_id']}",
         }
@@ -160,7 +176,7 @@ def _next_action(
                         if coming
                         else ""
                     )
-                    + "Each one is written on your PC worker."
+                    + "Each one is written for you."
                 ),
                 "href": "/week",
             }
@@ -179,8 +195,8 @@ def _next_action(
             )
         else:
             detail = (
-                f"{'Your script is' if one else f'{len(coming)} scripts are'} being written on "
-                f"your PC worker and {'saves itself' if one else 'save themselves'}; "
+                f"{'Your script is' if one else f'{len(coming)} scripts are'} being written and "
+                f"{'saves itself' if one else 'save themselves'}; "
                 "nothing to do until then."
             )
         return {

@@ -7,6 +7,8 @@
     "mcp__tce__tce_put_away",
     "mcp__tce__tce_restore_idea",
     "mcp__tce__tce_choose_hook",
+    "mcp__tce__tce_openings",
+    "mcp__tce__tce_set_openings",
     "mcp__tce__tce_reorder_week",
     "mcp__tce__tce_undo",
     "mcp__tce__tce_write_script",

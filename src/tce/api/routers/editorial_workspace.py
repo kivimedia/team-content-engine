@@ -26,7 +26,7 @@ from sqlalchemy.exc import IntegrityError
 
 from tce.api.private_access import require_private_workspace
 from tce.api.routers.editorial import get_editorial_sessionmaker
-from tce.editorial import cut_reviews
+from tce.editorial import auto_script, cut_reviews, video_formats
 from tce.editorial import briefs as brief_service
 from tce.editorial import changes as change_service
 from tce.editorial import conversation, notify, title_acceptance, voice_agent
@@ -86,6 +86,12 @@ class DecideRequest(BaseModel):
     note: str | None = None
     # "voice" when the voice agent decided it, so the workspace can say so.
     by: str = "ziv"
+
+
+class TopicLengthRequest(BaseModel):
+    video_format: str
+    expect_video_format: str | None = None
+    by: str | None = None
 
 
 class AcceptSuggestedTitleRequest(BaseModel):
@@ -200,6 +206,7 @@ async def get_today(
 @router.get("/topics")
 async def get_topics(
     filter: str = Query("best"),
+    video_formats: str | None = None,
     limit: int = Query(30, ge=1, le=200),
     offset: int = Query(0, ge=0),
     ws: uuid.UUID = Depends(require_private_workspace),
@@ -207,11 +214,53 @@ async def get_topics(
 ) -> dict[str, Any]:
     async with open_session(sm) as db:
         try:
+            from tce.editorial import video_formats as lengths
+
+            try:
+                selected = lengths.normalize_formats(video_formats)
+            except ValueError as error:
+                raise HTTPException(422, detail=str(error)) from error
+            if selected:
+                lengths.require_owner(ws)
             return await inbox_service.list_topics(
-                db, ws, filter_key=filter, limit=limit, offset=offset
+                db, ws, filter_key=filter, limit=limit, offset=offset, video_formats=selected
             )
         except ServiceError as error:
             raise _http(error) from error
+
+
+@router.post("/topics/{candidate_id}/length")
+async def set_topic_length(
+    candidate_id: str,
+    body: TopicLengthRequest,
+    ws: uuid.UUID = Depends(require_private_workspace),
+    sm: Any = Depends(get_editorial_sessionmaker),
+) -> dict[str, Any]:
+    from tce.editorial.topic_video_details import length_details
+
+    cid = _uuid(candidate_id, "topic")
+    async with open_session(sm) as db:
+        try:
+            candidate = await video_formats.editable_topic(db, ws, cid)
+            before = video_formats.assignment(candidate)
+            if body.expect_video_format is not None and body.expect_video_format != (before or "auto"):
+                raise lineup_service.LineupError("changed", "This length changed. Refresh the topic.")
+            desired = None if body.video_format == "auto" else video_formats.normalize_format(body.video_format)
+            if await voice_agent.current_packet(db, ws, cid) is not None:
+                raise lineup_service.LineupError("has_script", "Resize the script to change its length.")
+            video_formats.assign(candidate, desired)
+            result = {
+                "candidate_id": str(cid),
+                "previous_video_format": before,
+                **length_details(candidate, None),
+            }
+            await db.commit()
+            return result
+        except ServiceError as error:
+            await db.rollback()
+            raise _http(error) from error
+        except ValueError as error:
+            raise HTTPException(422, detail=str(error)) from error
 
 
 @router.get("/topics/{candidate_id}/room")
@@ -277,12 +326,14 @@ async def decide_topic(
     """The first decisions. Only `improve` asks the engine for anything.
 
     `improve` (Needs AI work, T-22744) files the idea out of every waiting list
-    and starts a fresh research pass on it in the background, the same pass the
-    voice call's research tool starts. Asking again while one runs reuses it.
+    and requests research. For the owner, a saved request then follows the
+    subscription writer through to a revised pitch in Needs review.
 
     `this_week` also puts the topic in the week, because choosing it and listing
     it are the same act from his side, and every other decision takes it off the
-    list again (remembering its place). Asking for the script stays separate.
+    list again (remembering its place). For the owner, choosing it also starts
+    its script at its planned length (Ziv, 15-Dec-2026), unless it has one or one
+    is on its way; `script_started` says whether this call started it.
 
     `undecided` takes a decision back, keeping the note. `previous_decision` is
     the decision THIS call replaced ("undecided" when there was none).
@@ -379,19 +430,41 @@ async def decide_topic(
                 status=status,
             )
             research_id = None
-            if after == "improve" and before != "improve":
-                research, created = await voice_agent.start_research(db, ws, cid, by=body.by)
-                research_id = research.id
+            pitch_requested = False
+            script_plan = None
+            if after == "this_week":
+                script_plan = await auto_script.plan(db, ws, cid)
+            if after == "improve":
+                from tce.editorial import news_rules, pitch_work
+
+                owner = news_rules.owner_policy(ws)
+                pending = pitch_work.request_for(candidate) if owner else {}
+                retry = owner and (pending.get("state") not in ("research", "writing", "script")
+                                   or pending.get("note") != decision.note)
+                if retry and before == "improve" and await pitch_work.retry_script(db, candidate, decision):
+                    pitch_requested = True
+                elif before != "improve" or retry:
+                    research, created = await voice_agent.start_research(db, ws, cid, by=body.by)
+                    research_id = research.id
+                    if owner:
+                        await pitch_work.start(db, candidate, decision, research)
+                        pitch_requested = True
             await db.commit()
         except (*ServiceError, voice_agent.VoiceError) as error:
             raise _http(error) from error
     if research_id is not None and created:
         background.add_task(voice_agent.run_research, sm, ws, research_id)
+    script_started = (
+        auto_script.begin(sm, ws, cid, script_plan, by=body.by) if script_plan is not None else False
+    )
 
     return {
         "candidate_id": str(cid),
+        # Choosing it for this week started its script (owner workspaces).
+        "script_started": script_started,
         # Needs AI work started (or found running) this research pass.
         "research_id": str(research_id) if research_id is not None else None,
+        "pitch_requested": pitch_requested,
         # This write's own id, what the voice call's undo takes back; None when
         # the write changed nothing.
         "change_id": str(change.id) if change is not None else None,
@@ -421,6 +494,80 @@ async def _week_lineup(db: Any, ws: uuid.UUID, start: Any) -> Any:
     if start == lineup_service.week_start_for(None):
         return await lineup_service.current_lineup(db, ws)
     return await lineup_service.ensure_lineup(db, ws, start)
+
+
+
+class FormatPlanRequest(BaseModel):
+    week_start: str
+    expected_revision: int
+    total: int = Field(ge=1, le=50)
+    choices: dict[uuid.UUID, Literal["short", "medium", "regular"]] = Field(max_length=50)
+
+
+@router.get("/format-plan")
+async def format_plan(
+    total: int = Query(50, ge=1, le=50),
+    ws: uuid.UUID = Depends(require_private_workspace),
+    sm: Any = Depends(get_editorial_sessionmaker),
+) -> dict[str, Any]:
+    async with open_session(sm) as db:
+        try:
+            video_formats.require_owner(ws)
+            week = await lineup_service.current_lineup(db, ws)
+            payload = await video_formats.draft(db, ws, week, total)
+            await db.commit()
+            return payload
+        except ServiceError as error:
+            raise _http(error) from error
+
+
+@router.post("/format-plan")
+async def save_format_plan(
+    body: FormatPlanRequest,
+    ws: uuid.UUID = Depends(require_private_workspace),
+    sm: Any = Depends(get_editorial_sessionmaker),
+) -> dict[str, Any]:
+    async with open_session(sm) as db:
+        try:
+            video_formats.require_owner(ws)
+            week = await lineup_service.current_lineup(db, ws)
+            if body.week_start != week.week_start.date().isoformat():
+                raise lineup_service.LineupError("changed", "The week changed. Refresh this page.")
+            added = await video_formats.apply(
+                db, ws, week, body.expected_revision, body.total, body.choices
+            )
+            plans = [(cid, await auto_script.plan(db, ws, cid)) for cid in added or []]
+            payload = await lineup_service.lineup_to_json(db, ws, week)
+            await db.commit()
+            # The topics the plan put in the week start their scripts, each at the
+            # length chosen for it here.
+            payload["scripts_started"] = [
+                str(cid) for cid, plan in plans
+                if plan is not None and auto_script.begin(sm, ws, cid, plan, by="ziv")
+            ]
+            return payload
+        except ServiceError as error:
+            await db.rollback()
+            raise _http(error) from error
+        except IntegrityError as error:
+            await db.rollback()
+            raise HTTPException(409, "A topic changed. Review the list again.") from error
+
+
+@router.get("/format-results")
+async def format_results(
+    weeks_ago: int = Query(0, ge=0, le=52),
+    ws: uuid.UUID = Depends(require_private_workspace),
+    sm: Any = Depends(get_editorial_sessionmaker),
+) -> dict[str, Any]:
+    from datetime import timedelta
+    from tce.editorial.common import current_week_start
+
+    async with open_session(sm) as db:
+        try:
+            return await video_formats.results(db, ws, current_week_start() - timedelta(weeks=weeks_ago))
+        except ServiceError as error:
+            raise _http(error) from error
 
 
 @router.get("/weeks/{week}/lineup")
@@ -475,11 +622,19 @@ async def add_to_lineup(
                     "lineup_id": str(row.id),
                 },
             )
+            script_plan = await auto_script.plan(db, ws, cid)
             payload = await lineup_service.lineup_to_json(db, ws, row)
             await db.commit()
         except ServiceError as error:
             raise _http(error) from error
-    return {"placed": {"slot": item.slot, "rank": item.rank}, "lineup": payload}
+    script_started = (
+        auto_script.begin(sm, ws, cid, script_plan, by="ziv") if script_plan is not None else False
+    )
+    return {
+        "placed": {"slot": item.slot, "rank": item.rank},
+        "lineup": payload,
+        "script_started": script_started,
+    }
 
 
 @router.patch("/weeks/{week}/lineup")
@@ -901,6 +1056,19 @@ async def get_workshop(
         )
         packet = result.scalar_one()
         versions = await list_packets(db, ws, packet.candidate_id)
+        from tce.editorial import news_rules, status
+        from tce.editorial.topic_video_details import length_details
+
+        details = {}
+        if news_rules.owner_policy(ws):
+            cid = packet.candidate_id
+            candidate = await inbox_service.get_candidate(db, ws, cid)
+            request = (await status.packet_requests(db, ws, [cid])).get(cid)
+            details["script_request"] = status.rewrite_request(request)
+            details["on_the_way"] = cid in await inbox_service.taken_candidate_ids(db, ws, [cid])
+            details.update(length_details(candidate, packet, {
+                **details, "frozen_reason": state.frozen_reason or packet.status == "superseded",
+            }))
 
     hooks = list(packet.hook_options or [])
     # Three at a time. Nine appended options is not a choice, it is a list to
@@ -911,6 +1079,7 @@ async def get_workshop(
         "version": packet.version,
         "status": packet.status,
         "frozen_reason": state.frozen_reason,
+        **details,
         "outline": list(packet.bullets or []),
         "script": list(packet.script_phrases or []),
         "beats": list(packet.beats or []) if packet.beats else [],
@@ -943,13 +1112,13 @@ class SettingsBody(BaseModel):
     post_rules: str | None = None
 
 
-def _settings_json(count: int, rules: str) -> dict[str, Any]:
+def _settings_json(count: int, rules: str, ws: uuid.UUID) -> dict[str, Any]:
     from tce.production.publishing import DEFAULT_POST_RULES
 
     return {
         "videos_per_week": count,
         "min": lineup_service.MIN_VIDEOS_PER_WEEK,
-        "max": lineup_service.MAX_VIDEOS_PER_WEEK,
+        "max": lineup_service.week_limit(ws),
         "post_rules": rules,
         "post_rules_default": DEFAULT_POST_RULES,
     }
@@ -963,7 +1132,7 @@ async def get_settings(
     """26-Sep: his Settings page - how many videos a week."""
     async with open_session(sm) as db:
         return _settings_json(
-            await lineup_service.videos_per_week(db, ws), await lineup_service.post_rules(db, ws)
+            await lineup_service.videos_per_week(db, ws), await lineup_service.post_rules(db, ws), ws
         )
 
 
@@ -983,7 +1152,7 @@ async def put_settings(
         except ServiceError as error:
             raise _http(error) from error
         return _settings_json(
-            await lineup_service.videos_per_week(db, ws), await lineup_service.post_rules(db, ws)
+            await lineup_service.videos_per_week(db, ws), await lineup_service.post_rules(db, ws), ws
         )
 
 

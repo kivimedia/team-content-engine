@@ -78,12 +78,12 @@ def first_banned(texts: list[str]) -> str | None:
 # is the whole point: tension comes from disagreeing with something the viewer believes,
 # not from withholding what the video is about.
 HOOK_RULE = """\
-- hook_options: exactly three openings, ranked best first, written the way Ziv opens when \
-he starts explaining something to a coach. An opening is a flat, plain statement that \
-disagrees with what the viewer currently believes, or names the mistake they are making \
-right now. It is not a question, not a tease, not "here is why", not "the truth about", \
-not a promise of a secret, and it never withholds the subject to create curiosity. Say the \
-contentious thing first and let the tension come from disagreement, not from a gap. Each \
-option names the belief it contradicts, the phrase ID that pays it off, the evidence moment \
+- hook_options: exactly three openings, in the style order given below, written the way Ziv \
+opens when he starts explaining something to a coach. An opening is a plain, calm statement: \
+a moment that really happened and the problem in it, a fact worth knowing, or a sentence that \
+disagrees with what the viewer currently believes. It is not a question, not a tease, not "here is why", not "the truth about", \
+not a promise of a secret, and it never withholds the subject to create curiosity. Name the \
+problem in the first sentence and let the tension come from the situation, not from a gap. \
+Each option names the belief it contradicts, the phrase ID that pays it off, the evidence moment \
 IDs behind it, and a private ranking rationale. The first option is selected by default and \
 its text must be the first spoken script phrase."""

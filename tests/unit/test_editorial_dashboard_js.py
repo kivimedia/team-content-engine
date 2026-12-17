@@ -195,3 +195,13 @@ def test_durable_job_row_labels():
     # The editorial worker's global rank job is labelled, not shown as a bare shard
     assert run_js("edJobLabel({kind:'select', stage:'rank'})") == "Global ranking"
     assert run_js("edJobLabel({kind:'select', stage:'merge_shards'})") == "merge shards"
+
+
+def test_select_only_resumes_the_same_lengths():
+    job = {"source": "durable", "state": "interrupted", "resumable": True,
+           "video_formats": ["short", "medium"], "max_candidates": 6}
+    assert run_js(f"edSelectAction({json.dumps(job)}, 6, ['medium','short'])")["resume"]
+    assert not run_js(f"edSelectAction({json.dumps(job)}, 6, ['regular'])")["resume"]
+    assert not run_js(f"edSelectAction({json.dumps(job)}, 6)")["resume"]
+    job["scoped"] = True
+    assert not run_js(f"edSelectAction({json.dumps(job)}, 6, ['short','medium'])")["resume"]

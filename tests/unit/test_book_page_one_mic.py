@@ -209,11 +209,10 @@ def test_a_press_soon_after_the_call_ended_carries_on_where_they_stopped():
         browser.close()
     assert starts == 2
     assert again.startswith("[Where I am in the Book]")
-    assert "pressed the microphone again, moments after your last call" in again
-    assert "Do not catch him up on the book again" in again
+    assert "Ask just this question" in again and "Do not recap" in again
     assert "what the book covers so far" not in again and "53 chapters" not in again
-    assert "- Ziv: At some point the business started to lose members." in again
-    assert "- Editor: Was that churn from market changes or the offer no longer fitting?" in again
+    assert "At some point the business started to lose members." in again
+    assert "Was that churn from market changes or the offer no longer fitting?" in again
     assert "never open with yes" in again
     assert "up where you stopped" in state
 

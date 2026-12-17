@@ -168,9 +168,17 @@ def parse_selection_header(prompt: str) -> dict[str, Any] | None:
             "max_candidates": int(most.group(1)) if most else None,
             "moment_ids": [],
         }
+    # Only parse our own header, never words embedded in a strategy or excerpt.
+    header = prompt.split("\n", 4)
+    formats = re.fullmatch(
+        r"VIDEO LENGTHS: ((?:short|medium|regular)(?:,(?:short|medium|regular))*)( \(scoped\))?",
+        header[3] if len(header) > 3 else "",
+    )
     return {
         "week_start": week.group(1),
         "stage": "shard",
+        **({"video_formats": formats.group(1).split(","), "scoped": bool(formats.group(2))}
+           if formats else {}),
         # v1 jobs had no shard line: one job covered the whole pool
         "shard": int(shard.group(1)) if shard else None,
         "shards": int(shard.group(2)) if shard else 1,
@@ -226,6 +234,49 @@ def job_can_requeue(job: Any) -> bool:
     return int((job.request_json or {}).get("requeue_count") or 0) < MAX_REQUEUES_OF_FAILED
 
 
+def _citation_ref(citation: Any) -> str:
+    # T-29312: a calibration or owner topic can carry a citation with a source and a
+    # span but no moment id. This names it the same way every time it is asked.
+    if not isinstance(citation, dict):
+        return ""
+    ref = str(citation.get("source_ref") or citation.get("source_id") or "").strip()
+    if not ref:
+        return ""
+    kind = str(citation.get("source_kind") or "source").strip()
+    span = str(citation.get("span") or "").strip()
+    return f"{kind}:{ref}" + (f"@{span}" if span else "")
+
+
+def citation_moment_ids(cand: Any) -> list[str]:
+    """One evidence id per entry of citations_private, in order, for the writer's prompt.
+
+    A topic with stored moment ids keeps today's fallback (the stored id in the same
+    position). A topic with none used to show the writer an empty id, which it copied,
+    and the validator then refused every hook (T-29312, 15-Dec-2026); it now gets the
+    citation's own source reference instead.
+    """
+    stored = [str(v) for v in (getattr(cand, "moment_ids", None) or []) if str(v)]
+    out: list[str] = []
+    for index, citation in enumerate(getattr(cand, "citations_private", None) or []):
+        own = str(citation.get("moment_id") or "") if isinstance(citation, dict) else ""
+        if own:
+            out.append(own)
+        elif stored:
+            out.append(stored[index] if index < len(stored) else "")
+        else:
+            out.append(_citation_ref(citation))
+    return out
+
+
+def evidence_moment_ids(cand: Any) -> list[str]:
+    """The ids a script's hooks may cite: the stored moment ids, or, for a topic that
+    has none, the ids its citations are shown to the writer under."""
+    stored = [str(v) for v in (getattr(cand, "moment_ids", None) or []) if str(v)]
+    if stored:
+        return stored
+    return list(dict.fromkeys(value for value in citation_moment_ids(cand) if value))
+
+
 def coerce_uuid(value: uuid.UUID | str) -> uuid.UUID:
     return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
 
@@ -237,8 +288,12 @@ def _iso(dt: datetime | None) -> str | None:
 def candidate_to_json(
     c: TopicCandidate, feedback: list[EditorialFeedback] | None = None
 ) -> dict[str, Any]:
+    from tce.editorial.video_formats import assignment
+
+    length = assignment(c)
     return {
         "id": str(c.id),
+        **({"video_format": length} if length else {}),
         "week_start": _iso(c.week_start),
         "selection_run_id": str(c.selection_run_id) if c.selection_run_id else None,
         "rank": c.rank,

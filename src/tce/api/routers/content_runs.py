@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from tce.api.private_access import require_private_workspace
-from tce.editorial import runs
+from tce.editorial import lineup, news_rules, runs
 from tce.editorial.common import open_session
 from tce.llm import queue as llm_queue
 from tce.models.content_run import (
@@ -1219,6 +1219,24 @@ async def tick_weekly_schedule(
             "failed": [],
             "error": f"{type(exc).__name__}: {exc}"[:300],
         }
+    # Chosen topics on this week's list that never had a script asked for get one
+    # (Ziv, 15-Dec-2026), a few at a time and only while the worker is up.
+    from tce.editorial import auto_script
+
+    try:
+        scripts_started = await auto_script.sweep(
+            sm, ws, worker_online=bool(worker.get("online"))
+        )
+    except Exception:
+        logger.exception("content_runs.auto_script_failed", workspace_id=str(ws))
+        scripts_started = []
+    # Retry the handoff if a restart interrupted research or saving a finished pitch.
+    from tce.editorial import pitch_work
+
+    try:
+        await pitch_work.recover(sm, ws)
+    except Exception:
+        logger.exception("content_runs.pitch_recovery_failed", workspace_id=str(ws))
     if queued_ids:
         status = "queued"
     elif redriven or packets["redriven"]:
@@ -1230,6 +1248,8 @@ async def tick_weekly_schedule(
         "occurrences": results,
         "redriven": redriven,
         "packets": packets,
+        # Chosen topics whose script the tick started (never asked for before).
+        "scripts_started": scripts_started,
         "worker": worker_summary(worker),
     }
 
@@ -1313,7 +1333,11 @@ async def tick_due_schedules(
                     }
                 )
                 continue
+            pitch_count = 6
+            if cadence == "weekly" and news_rules.owner_policy(schedule_ws):
+                pitch_count = max(pitch_count, await lineup.videos_per_week(db, schedule_ws))
             request = runs.ContentRunRequest(
+                maximum_candidate_count=pitch_count,
                 idempotency_key=f"schedule:{schedule_id}:{key}",
                 scope_kind="week",
                 window_start=window_start,

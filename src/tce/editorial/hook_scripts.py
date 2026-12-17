@@ -269,8 +269,17 @@ def keep_scripts(raw: list[dict[str, Any]], clean: list[dict[str, Any]]) -> list
         original = by_id.get(str(option.get("id"))) or {}
         stored = original.get(SCRIPT_KEY)
         kept = {**option, SCRIPT_KEY: stored} if isinstance(stored, dict) else dict(option)
+        if original.get("opening_style") and original.get("text") == option.get("text"):
+            kept["opening_style"] = original["opening_style"]
         if original.get("required_number"):
             kept["required_number"] = original["required_number"]
+        # Which opening he picked himself (T-27290): the recorder recommends it
+        # the next time he presses Record on this video.
+        if original.get("chosen_by") == "owner":
+            kept["chosen_by"] = "owner"
+        # An opening he wrote himself (T-27344) stays marked as his words.
+        if original.get("written_by") == "owner":
+            kept["written_by"] = "owner"
         out.append(kept)
     return out
 

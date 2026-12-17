@@ -68,6 +68,20 @@ def _headline(it):
 
     def make(size):
         img = draw.styled(m['text'], m.get('color', 'white'), m.get('look', 'plain'), size)
+        if m.get('price_image'):
+            from PIL import Image, ImageOps
+
+            edge = min(152, max(48, round(size * 1.2)))
+            try:
+                with Image.open(m['price_image']) as photo:
+                    tile = ImageOps.contain(photo.convert('RGBA'), (edge, edge), Image.Resampling.LANCZOS)
+            except (OSError, ValueError):
+                return img
+            combined = Image.new('RGBA', (tile.width + 18 + img.width, max(img.height, tile.height)))
+            combined.alpha_composite(tile, (0, (combined.height - tile.height) // 2))
+            combined.alpha_composite(img.convert('RGBA'), (tile.width + 18, (combined.height - img.height) // 2))
+            combined.thumbnail((W - 112, H), Image.Resampling.LANCZOS)
+            img = combined
         return draw.with_check(img) if m.get('check') else img
     if it['layer'] == 'sky':
         it['img'] = make(m.get('size') or 240)
@@ -513,7 +527,7 @@ def run(plan, stills=None):
     events = {'sfx': spec['sfx'], 'flashes': spec['flashes'], 'moments': sorted({it['t0'] for it in items}),
               'ticks': sorted({x for it in items for x in it.get('ticks', [])}),
               'captions': [(round(c['t0'], 2), round(c['t1'], 2), c['text']) for c in caps], 'sky': decisions, 'look': look,
-              'accent': look['accents'], 'whips': spec['whips']}
+              'accent': look['accents'], 'whips': spec['whips'], 'voices': spec.get('voices', [])}
     if opener.id:
         events['studio_opening'] = opener.receipt()
         if opener.receipt()['state'] == 'applied':

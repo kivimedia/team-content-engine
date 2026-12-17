@@ -262,11 +262,11 @@ def test_km_bot_is_read_while_the_book_opens_not_after():
         browser, page = _open(pw, editor, wait=False)
         _until(page, lambda: editor.held)
         _until(page, lambda: editor.count("KMBOT", "/kmbot-api/history") == 1)
-        assert editor.count("KMBOT", "/kmbot-api/tasks") == 1  # both while the chapters are still out
+        assert editor.count("KMBOT", "/kmbot-api/tasks") == 0  # the board is unrelated to chapter progress
         editor.hold_list = False
         editor(editor.held.pop())
         page.locator("#bookMic").wait_for()
         _everything(page)
         page.locator("#agentCatchup").wait_for()
-        assert "Writing episode 15" in page.inner_text("#agentCatchup")
+        assert "Ready for your next chapter." in page.inner_text("#agentCatchup")
         browser.close()

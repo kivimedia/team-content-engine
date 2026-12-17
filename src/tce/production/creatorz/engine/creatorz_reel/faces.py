@@ -31,6 +31,19 @@ def summarize(found, n_samples):
     }
 
 
+def glimpse(found):
+    """A face seen in too few samples to trust for the crop (summarize gave None), kept for LAYOUT only: its extremes,
+    marked weak. 14-Dec (T-29120): such a shot counted as no face, its caption went to chest height, and with the head
+    low in the frame that was the mouth. Pure. None when no sample found a face."""
+    if not found:
+        return None
+    fh = max(f['y1'] - f['y0'] for f in found)
+    return {'weak': True, 'top': min(f['y0'] for f in found), 'chin': max(f['y1'] for f in found),
+            'left': min(f['x0'] for f in found), 'right': max(f['x1'] for f in found),
+            'eye_y': min(f['eye_y'] for f in found), 'mouth': max(f['mouth_y'] for f in found),
+            'fh': fh, 'fw': max(f['x1'] - f['x0'] for f in found)}
+
+
 def _detector():
     try:
         import cv2
@@ -127,6 +140,6 @@ def detect(mezz, shots, fps, w=1080, h=1920):
     out = []
     for s, ks in zip(shots, shot_samples(shots, t_first, len(seen))):
         found = [dict(seen[k], k=max(0, round((t_first + k / RATE - s['src_in']) * fps))) for k in ks if seen[k]]
-        out.append(summarize(found, len(ks)))
+        out.append(summarize(found, len(ks)) or glimpse(found))
     back = [float(v) for v in np.mean(bg, axis=0)] if bg else None
     return out, back

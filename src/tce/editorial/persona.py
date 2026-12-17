@@ -41,6 +41,9 @@ class Persona:
     humor: str = ""
     register: str = ""
     aside_names: tuple[str, ...] = ()
+    # 14-Dec (T-29120): a client workspace with no profile of its own yet. Every prompt
+    # still swaps the owner out (no Ziv, no dogs); only the post writer waits for a voice.
+    placeholder: bool = False
 
     def who(self) -> str:
         """One paragraph: who he is."""
@@ -153,8 +156,27 @@ def persona_from_rows(
     )
 
 
+PLACEHOLDER_NAME = "the creator"
+
+
+def placeholder_persona(workspace_id: uuid.UUID, *, language: str = "en") -> Persona:
+    """A client workspace before its profile is written (14-Dec, T-29120). None means the
+    owner's own text (his name, his two dogs), so a new client was edited as Ziv; this
+    neutral persona keeps him out of every prompt until the client's own rows exist."""
+    return Persona(
+        workspace_id=workspace_id,
+        name=PLACEHOLDER_NAME,
+        full_name=PLACEHOLDER_NAME,
+        language=language,
+        aside_names=workspace_aside_names(workspace_id),
+        placeholder=True,
+    )
+
+
 async def load_persona(db: Any, workspace_id: uuid.UUID | str | None) -> Persona | None:
-    """The persona of a client workspace, or None (owner workspaces, no own rows).
+    """The persona of a client workspace, or None (owner workspaces, and an unconfigured
+    workspace with no rows of its own). A client workspace (its own login, idea lanes or
+    language) with no rows yet gets placeholder_persona, never None.
 
     `db` is an AsyncSession. Each pick is `scoped_pick` under that workspace's context
     and limited to its own rows: the NULL-workspace rows are the owner's profile.
@@ -185,12 +207,20 @@ async def load_persona(db: Any, workspace_id: uuid.UUID | str | None) -> Persona
         return None
     finally:
         workspace_filter._workspace_id_var.reset(token)
-    return persona_from_rows(
+    language = workspace_filter.workspace_language(ws)
+    found = persona_from_rows(
         ws,
         *rows,
-        language=workspace_filter.workspace_language(ws),
+        language=language,
         aside_names=workspace_aside_names(ws),
     )
+    if found is not None:
+        return found
+    # 14-Dec (T-29120): a client's (its own login, idea lanes or language) before its
+    # profile is written. An unconfigured workspace keeps None, exactly as before.
+    from tce.production.publishing import is_client_workspace
+
+    return placeholder_persona(ws, language=language) if is_client_workspace(ws, None) else None
 
 
 async def load_persona_from(source: Any, workspace_id: uuid.UUID | str | None) -> Persona | None:

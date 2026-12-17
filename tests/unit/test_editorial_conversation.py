@@ -127,7 +127,7 @@ async def test_a_turn_is_stored_before_the_model_is_called(editorial_session):
     assert editor.status == "complete"
     assert assistant.status == "queued"
     assert assistant.text == ""
-    assert "PC worker" in assistant.status_detail
+    assert assistant.status_detail == "Thinking about this. It usually takes a minute."
     messages = await conversation.list_messages(editorial_session, ws, thread.id)
     assert [m.seq for m in messages] == [1, 2]
 

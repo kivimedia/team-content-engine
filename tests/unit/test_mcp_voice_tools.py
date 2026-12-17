@@ -172,14 +172,19 @@ def test_the_voice_family_registers_every_tool():
         [
             "tce_week",
             "tce_trend_action",
+            "tce_trends",
             "tce_topic",
             "tce_edit",
             "tce_decide",
             "tce_put_away",
             "tce_restore_idea",
             "tce_choose_hook",
+            # 9-Dec: his visual openings, up to three per video (T-28289).
+            "tce_openings",
+            "tce_set_openings",
             "tce_reorder_week",
             "tce_undo",
+            "tce_set_length",
             "tce_write_script",
             "tce_more_hooks",
             "tce_research",
@@ -332,6 +337,75 @@ def test_the_week_brings_up_a_trend_he_said_yes_to_with_tces_idea():
         "GET /editorial/today": week, "GET /editorial/topics": {"ok": True, "status": 200, "data": {"topics": []}},
     }})
     assert "Trends he said yes to" not in out["texts"][0]
+
+
+# T-29568 (Ziv, 16-Dec): the workshop read came back about 80,000 characters and the call
+# named one trend. Twelve trends and ten full ideas, the way the engine sends them.
+TREND_NAMES = ["Good, better, best", "Things I would never do again", "What it really costs",
+               "Answer a search with a demo", "What they think vs the reality", "Test a viewer's comment",
+               "Follow a progress challenge", "A day in my life", "Run a blind A/B comparison",
+               "Build a beat-timed montage", "React with a source on screen", "A book for every letter"]
+
+
+def _trend_rows():
+    return [{"trend_id": f"t{n}", "trend": name, "what": "A way to film it, said in one long line. " * 6,
+             "decision": "want" if n == 0 else None, "idea_state": "ready" if n else "writing"}
+            for n, name in enumerate(TREND_NAMES)]
+
+
+def _trend_ideas():
+    return [{"trend_id": f"t{n}", "trend": TREND_NAMES[n], "at": "2026-12-16T10:00:00+00:00", "idea": {
+        "pillar": "Build", "topic": f"Topic {n} " + "x" * 150, "why": "Why it fits. " * 20,
+        "idea": f"Idea {n}. " + "It goes like this. " * 30, "said": "You ranked AI agents on six qualities.",
+        "from_calls": [{"id": "11111111", "moment_id": "m", "on": "2026-12-16", "where": "a talk with TCE",
+                        "said": "Ranks agents"}],
+        "steps": [{"step": f"s{k}", "label": f"Step {k}", "line": "Film it.", "say": "Say this. " * 30}
+                  for k in range(10)],
+        "confirm": ["The six qualities, in your order", "Which agent you rank best"]}}
+        for n in range(1, 11)]
+
+
+def test_the_call_reads_every_trend_and_tces_ideas_small():
+    trends = {"ok": True, "status": 200, "data": {"supported": 12, "trends": _trend_rows(),
+                                                "ideas_ready": 10, "suggestions": _trend_ideas()}}
+    out = run({"steps": [step("tce_trends"), step("tce_trends", trend="t3"), step("tce_trends", trend="t0"),
+                         step("tce_trends", trend="nope")],
+               "responses": {"GET /hooks/trend-list": trends}})
+    text, seen = out["texts"][0], out["seen"][0]
+    assert text.startswith("TCE supports 12 trends. In order:")
+    assert all(f"{n + 1}. {name}:" in text for n, name in enumerate(TREND_NAMES))
+    assert "(he said yes, idea being written; trend ID t0)" in text and "(not decided, idea ready; trend ID t3)" in text
+    assert "TCE has 10 trend ideas ready for trends he has not decided on:" in text
+    assert "Builds on: You ranked AI agents on six qualities.." in text and "To confirm: The six qualities" in text
+    assert "Say this." not in text  # no steps in the list: one trend in full is its own read
+    assert len(seen) < 12000, len(seen)  # what the model is handed, against the 80,000 of the workshop
+    one = out["texts"][1]
+    assert one.startswith("Answer a search with a demo (trend ID t3). TCE's idea: Idea 3.")
+    assert "- Step 0: Say this." in one and "To confirm with him, one at a time: The six qualities" in one
+    assert "What it builds on: You ranked AI agents on six qualities." in one
+    assert out["texts"][2] == ("Good, better, best: TCE has no idea of its own ready for it. "
+                               "He said yes to it: its idea is in tce_week.")
+    assert out["texts"][3].startswith("That is not one of the trends TCE supports.")
+    assert [s["key"] for s in out["sent"]] == ["GET /hooks/trend-list"] * 4  # read only
+    empty = run({"steps": [step("tce_trends")], "responses": {"GET /hooks/trend-list": {"ok": True, "status": 200, "data": {
+        "supported": 12, "trends": _trend_rows(), "suggestions": []}}}})
+    assert "No trend idea of TCE's own is ready yet; they are being written." in empty["texts"][0]
+
+
+def test_the_week_always_names_every_trend_tce_supports():
+    week = {"ok": True, "status": 200, "data": {"week": {"primary": [], "reserve": []},
+                                                "attention": {"waiting": 0, "pending_reviews": 0}}}
+    trends = {"ok": True, "status": 200, "data": {"trends": [], "supported": TREND_NAMES, "suggestions_ready": 9}}
+    out = run({"steps": [step("tce_week")], "responses": {
+        "GET /editorial/today": week, "GET /editorial/topics": {"ok": True, "status": 200, "data": {"topics": []}},
+        "GET /hooks/trend-ideas": trends,
+    }})
+    text = out["texts"][0]
+    assert ("TCE supports 12 trends: Good, better, best, Things I would never do again, What it really costs, "
+            "Answer a search with a demo,") in text
+    assert ("TCE has 9 trend ideas of its own ready for ones he has not decided on. "
+            "Read every trend and those ideas with tce_trends.") in text
+    assert "tce_trends, not the workshop" in out["descs"]["tce_week"]
 
 
 def test_the_week_counts_the_waiting_ideas_per_pillar_for_a_lane_client():
@@ -2293,6 +2367,25 @@ def test_find_ideas_starts_research_and_reports_what_it_found():
     assert 'Looking for ideas for "pricing for coaches" looked at 6 pages' in out["texts"][2]
 
 
+def test_find_ideas_build_window_reaches_300_days_and_says_when_it_cuts():
+    """T-27536: "last three months of commits" was sent as 60 days and said back as
+    60. Ziv, 5-Dec: "I need it to be 180 days." Past 180 the call says so."""
+    out = run({
+        "steps": [step("tce_find_ideas", type="build", days=90),
+                  step("tce_find_ideas", type="build", days=180),
+                  step("tce_find_ideas", type="build", days=365)],
+        "responses": {
+            "POST /editorial/idea-research": {"ok": True, "status": 202, "data": {"run_id": RUN}},
+        },
+    })
+    bodies = [s["body"]["days"] for s in out["sent"] if s["key"] == "POST /editorial/idea-research"]
+    assert bodies == [90, 180, 300]
+    assert "commits of the last 90 days" in out["texts"][0]
+    assert "commits of the last 180 days" in out["texts"][1]
+    assert "commits of the last 300 days" in out["texts"][2]
+    assert "furthest" in out["texts"][2] and "furthest" not in out["texts"][0]
+
+
 def test_find_ideas_takes_how_many_and_what_type():
     """27-Sep: "research new topics, decide how many, choose a specific type of videos"."""
     out = run({
@@ -3219,7 +3312,17 @@ BOX_CONTEXTS = {
 def test_the_seat_has_a_video_context_for_any_upload_and_keeps_the_ones_on_the_box():
     seat = json.loads(SEAT_FILE.read_text(encoding="utf-8"))
     contexts = seat["contexts"]
-    assert {k: contexts[k] for k in BOX_CONTEXTS} == BOX_CONTEXTS
+    for kind in ("default", "topic"):
+        assert contexts[kind].startswith(BOX_CONTEXTS[kind])
+    for kind in ("default", "week", "topic"):
+        assert "10 to 20 seconds" in contexts[kind] and "30 to 60 seconds" in contexts[kind]
+        assert "2 to 3 minutes" in contexts[kind] and "exclude regular" in contexts[kind]
+    # His week context reaches the realtime speaker as well as the TCE brain.
+    # In the Dec 7 rehearsal the brain wrote twelve and the speaker read three.
+    assert contexts["week"].startswith(BOX_CONTEXTS["week"])
+    assert "read every title aloud" in contexts["week"]
+    assert "on this turn" in contexts["week"]
+    assert "every source and date he requested" in contexts["week"]
     video = contexts["video"]
     assert "{id}" in video and "tce_video_moment" in video and "never answer it yourself" in video
     upload = str(uuid.uuid4())
@@ -3533,7 +3636,10 @@ def test_the_installer_holds_the_video_context_until_km_bots_voice_client_can_mu
     proc, out = _install(tmp_path, _box_seats(), client=old)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     tce = next(s for s in json.loads(out.read_text(encoding="utf-8"))["seats"] if s["id"] == "tce")
-    assert "video" not in tce["contexts"] and tce["contexts"] == BOX_CONTEXTS
+    # The old client's mute capability gates the video context only. The
+    # improved week read-back installs even while video waits for that client.
+    repo_contexts = json.loads(SEAT_FILE.read_text(encoding="utf-8"))["contexts"]
+    assert tce["contexts"] == {k: v for k, v in repo_contexts.items() if k != "video"}
     assert all(f"mcp__tce__{name}" in tce["allowedTools"] for name in VIDEO_TOOLS)
     assert "the video context waits" in proc.stdout and "KM BOT K1" in proc.stdout
 
@@ -3701,13 +3807,14 @@ def test_a_client_seat_on_the_box_gets_its_tools_and_contexts_and_keeps_its_logi
     assert "[voice-seat tce-connie] tools 1 -> " in proc.stdout
 
 
-STUDIO_ACTION = "mcp__tce__tce_trend_action"
+# T-29568: the trends read is the owner's too (the trend studio is his only).
+OWNER_ACTIONS = {"mcp__tce__tce_trend_action", "mcp__tce__tce_set_length", "mcp__tce__tce_trends"}
 
 
 def test_only_the_owner_seat_grants_the_studio_action():
     for path in SEAT_FILE.parent.glob("tce*.json"):
         tools = json.loads(path.read_text(encoding="utf-8"))["allowedTools"]
-        assert (STUDIO_ACTION in tools) == (path == SEAT_FILE), path.name
+        assert OWNER_ACTIONS.intersection(tools) == (OWNER_ACTIONS if path == SEAT_FILE else set()), path.name
 
 
 def test_connies_seat_has_the_shared_tools_in_her_words():
@@ -3715,7 +3822,7 @@ def test_connies_seat_has_the_shared_tools_in_her_words():
     nothing in her seat speaks of a "he" or of Ziv."""
     owner = json.loads(SEAT_FILE.read_text(encoding="utf-8"))
     connie = json.loads(CLIENT_SEAT_FILE.read_text(encoding="utf-8"))
-    assert connie["allowedTools"] == [t for t in owner["allowedTools"] if t != STUDIO_ACTION]
+    assert connie["allowedTools"] == [t for t in owner["allowedTools"] if t not in OWNER_ACTIONS]
     assert set(connie["contexts"]) == set(owner["contexts"]) and "week" in connie["contexts"]
     assert all(len(text) <= 2000 for text in connie["contexts"].values())
     he = re.compile(r"\b(he|his|him|Ziv)\b")
@@ -3726,7 +3833,7 @@ def test_connies_seat_has_the_shared_tools_in_her_words():
 
 
 CLIENT_SEATS = {"tce-connie": "Connie", "tce-matan": "Matan", "tce-brant": "Brant", "tce-tim": "Tim",
-                "tce-chris": "Chris"}
+                "tce-chris": "Chris", "tce-malki": "Malki", "tce-joanne": "Joanne"}
 
 
 @pytest.mark.parametrize(("seat_id", "person"), sorted(CLIENT_SEATS.items()))
@@ -3735,7 +3842,7 @@ def test_every_client_seat_has_shared_tools_and_its_own_brief(seat_id, person):
     login's seat holds the shared tools, and its brief is about that person."""
     owner = json.loads(SEAT_FILE.read_text(encoding="utf-8"))
     seat = json.loads(SEAT_FILE.with_name(f"{seat_id}.json").read_text(encoding="utf-8"))
-    assert seat["allowedTools"] == [t for t in owner["allowedTools"] if t != STUDIO_ACTION]
+    assert seat["allowedTools"] == [t for t in owner["allowedTools"] if t not in OWNER_ACTIONS]
     assert set(seat["contexts"]) == set(owner["contexts"])
     assert all(len(text) <= 2000 for text in seat["contexts"].values())
     brief = SEAT_FILE.with_name(f"{seat_id}-brief.md").read_text(encoding="utf-8")
@@ -4132,6 +4239,22 @@ def test_find_ideas_passes_a_clown_poets_lane_types():
     assert not any("_" in t.split(".")[0] for t in out["texts"])
 
 
+def test_find_ideas_passes_the_ih4u_lane_types():
+    """17-Dec (IH4U): Joanne's and Malki's lanes reach the API by name, from their own approved ideas."""
+    out = run({
+        "steps": [step("tce_find_ideas", count=3, type="joanne_questions"),
+                  step("tce_find_ideas", count=1, type="malki_projects")],
+        "responses": {
+            "POST /editorial/idea-research": {"ok": True, "status": 202, "data": {"run_id": RUN}},
+        },
+    })
+    bodies = [s["body"]["type"] for s in out["sent"] if s["key"] == "POST /editorial/idea-research"]
+    assert bodies == ["joanne_questions", "malki_projects"]
+    assert "3 new family question topics from your approved ideas" in out["texts"][0]
+    assert "1 new project topic from your approved ideas" in out["texts"][1]
+    assert not any("_" in t.split(".")[0] for t in out["texts"])
+
+
 def test_find_ideas_passes_a_wedding_coachs_lane_types():
     """06-Nov (demo creator): her three lanes reach the API by name, and the spoken line says them plainly."""
     out = run({
@@ -4240,3 +4363,416 @@ def test_settle_hold_posts_his_choice_and_a_video_with_no_hold_changes_nothing()
         "GET /production/recordings/": _hold_talk(hold=None)}})
     assert "not waiting on a choice" in out["texts"][0] and "Nothing was changed" in out["texts"][0]
     assert not [s for s in out["sent"] if s["key"].startswith("POST ")]
+
+
+def test_week_workshop_reads_unsaved_formats_and_source_lanes():
+    result = run({
+        "steps": [{"tool": "tce_week", "args": {"workshop": True}}],
+        "responses": {
+            "GET /editorial/today": {"ok": True, "data": {"week": {"primary_slots": 12}}},
+            "GET /editorial/topics?filter=best": {"ok": True, "data": {"topics": []}},
+            "GET /editorial/topics?filter=software": {"ok": True, "data": {"topics": [
+                {"candidate_id": CID, "title": "Show the lesson access check", "big_idea": "Compare access before moving a student."},
+                {"candidate_id": CS, "title": "Parked", "decision": "discuss"},
+            ]}},
+            "GET /editorial/topics?filter=news": {"ok": True, "data": {"topics": []}},
+            "GET /hooks/workshop": {"ok": True, "data": {"formats": [{"name": "Blind comparison"}],
+                                                       "openings": [], "signals": []}},
+        },
+    })
+    seen = result["seen"][0]
+    assert "Blind comparison" in seen and "Show the lesson access check" in seen
+    assert "Compare access before moving a student" in seen and "Parked" not in seen
+    assert all(request["key"].startswith("GET ") for request in result["sent"])
+
+
+def test_week_workshop_provides_unassigned_copy_topics_for_voice_planning():
+    result = run({
+        "steps": [step("tce_week", workshop=True)],
+        "responses": {
+            "GET /editorial/today": {"ok": True, "data": {"week": {"primary_slots": 10}}},
+            "GET /editorial/topics?filter=copy": {"ok": True, "data": {"topics": [
+                {"candidate_id": CID, "title": "Shortening copy can turn usually into a promise",
+                 "big_idea": "Show the two versions of a guarantee.", "source_category_label": "From my calls"},
+                {"candidate_id": CS, "title": "Saved for later", "decision": "later"},
+            ]}},
+            "GET /editorial/topics?filter=news": {"ok": True, "data": {"topics": [
+                {"candidate_id": "first", "news_kind": "ai", "title": "A dated AI release"},
+                {"candidate_id": "second", "news_kind": "ai", "title": "Expired", "freshness_note": "Went stale on Monday"},
+                {"candidate_id": "third", "news_kind": "software", "title": "Ordinary software update"},
+            ]}},
+            "GET /hooks/workshop": {"ok": True, "data": {"formats": [], "signals": [], "openings": [],
+                "primary_announcements": [{"title": "A stable release", "date": "2026-12-04"}]}},
+        },
+    })
+    workshop = json.loads(result["seen"][0])["data"]["workshop"]
+    assert [topic["candidate_id"] for topic in workshop["copy"]] == [CID]
+    assert workshop["copy"][0]["source_category_label"] == "From my calls"
+    assert [topic["title"] for topic in workshop["news"]] == ["A dated AI release"]
+    assert workshop["studio"]["primary_announcements"][0]["date"] == "2026-12-04"
+    assert all(request["key"].startswith("GET ") for request in result["sent"])
+
+
+def test_requested_week_preserves_public_evidence_for_saved_news():
+    source = {"publisher": "Google Workspace release notes", "date": "2026-12-03",
+              "url": "https://workspaceupdates.googleblog.com/2026/12/meet-video-recaps.html"}
+    result = run({"steps": [step("tce_week", workshop=True, mix={"build": 0, "copy": 0, "news": 2}),
+                            step("tce_topic", topic=CID)], "responses": {
+        "GET /editorial/voice/topic": {"ok": True, "data": {"status": "found",
+            "topic": {**TOPIC, "news_source": source, "decision_pack": {"evidence": ["Mentioned again on December 4."]}}}},
+        "GET /editorial/today": {"ok": True, "data": {"week": {"primary_slots": 12}}},
+        "GET /editorial/topics?filter=news": {"ok": True, "data": {"topics": [
+            {"candidate_id": "parked-story", "news_kind": "ai", "title": "Reworded previously parked story",
+             "news_source": {**source, "url": "https://workspaceupdates.googleblog.com/previous-story"},
+             "news_story_parked": True},
+            {"candidate_id": CID, "news_kind": "ai", "title": "Watch a meeting recap", "news_source": source,
+             "private_notes": "never repeat the private digest"},
+            {"candidate_id": CS, "news_kind": "ai", "title": "An older story awaiting a primary source"},
+        ]}},
+    }})
+    workshop = json.loads(result["seen"][0])["data"]["workshop"]
+    assert workshop["news"][0]["news_source"] == source
+    verified, legacy = workshop["draft"]["ideas"]
+    assert verified["id"] == CID and verified["state"] == "topic"
+    assert {key: verified[key] for key in source} == source
+    assert "Watch a meeting recap" in result["texts"][0] and source["publisher"] in result["texts"][0]
+    assert source["date"] in result["texts"][0]
+    assert all(key not in legacy for key in source)
+    assert "never repeat the private digest" not in result["seen"][0]
+    assert "Reworded previously parked story" not in result["seen"][0]
+    assert source["publisher"] in result["texts"][1] and source["date"] in result["texts"][1]
+    assert source["url"] in result["texts"][1]
+
+
+def test_requested_week_is_numbered_unique_and_prefers_demonstrable_builds():
+    def topics(prefix, count, **fields):
+        return [{"candidate_id": f"{prefix}-{i}", "title": f"{prefix} {i}", **fields} for i in range(count)]
+    result = run({"steps": [step("tce_week", workshop=True, mix={"build": 4, "copy": 4, "news": 4})], "responses": {
+        "GET /editorial/today": {"ok": True, "data": {"week": {"primary_slots": 10}}},
+        "GET /editorial/topics?filter=copy": {"ok": True, "data": {"topics": topics("copy", 4)}},
+        "GET /editorial/topics?filter=software": {"ok": True, "data": {"topics": topics("generic-coaching", 6)}},
+        "GET /editorial/topics?filter=news": {"ok": True, "data": {"topics": topics("news", 2, news_kind="ai")}},
+        "GET /hooks/workshop": {"ok": True, "data": {
+            "build_demos": [{"moment_id": f"build-{i}", "product": f"Product {i}", "behavior": "Shows the changed screen."}
+                            for i in range(4)],
+            "primary_announcements": [{"url": f"https://example.org/change-{i}", "title": f"Official AI change {i}",
+                                       "date": "2026-12-04"} for i in range(2)]}},
+    }})
+    plan = json.loads(result["seen"][0])["data"]["workshop"]["draft"]
+    assert [row["number"] for row in plan["ideas"]] == list(range(1, 13))
+    assert [row["subject"] for row in plan["ideas"]] == ["build"] * 4 + ["copy"] * 4 + ["news"] * 4
+    assert all("generic-coaching" not in row["title"] for row in plan["ideas"])
+    assert plan["ideas"][-1]["state"] == "proposed experiment"
+    assert plan["missing"] == {"build": 0, "copy": 0, "news": 0}
+    assert all(request["key"].startswith("GET ") for request in result["sent"])
+
+
+def test_owner_week_does_not_present_a_login_code_as_the_code_review_queue():
+    result = run({"steps": [step("tce_week"), step("tce_week", subject="code")], "responses": {
+        "GET /editorial/today": {"ok": True, "data": {"week": {"source_counts": {"builds": 2}}}},
+        "GET /editorial/topics?filter=best": {"ok": True, "data": {"total": 87, "topics": [
+            {"candidate_id": CS, "title": "Use an email code to recover your account", "lane_label": "Build"}]}},
+        "GET /editorial/topics?filter=software": {"ok": True, "data": {"filter": "software", "total": 2, "topics": [
+            {"candidate_id": CID, "title": "Point at a button on the live page",
+             "big_idea": "Mark the live button, then take the screenshot.",
+             "source_category_label": "From my builds", "solution_label": "Feature Pointer"},
+            {"candidate_id": "22222222-2222-3333-4444-555555555555", "title": "Find a page you visited yesterday",
+             "source_category_label": "From my builds"}]}},
+    }})
+    default, focused = [json.loads(item)["data"] for item in result["seen"]]
+    assert default["code_review"]["topics"][0]["candidate_id"] == CID
+    assert "Point at a button" in result["texts"][0]
+    assert focused["code_review"]["topics"][0]["candidate_id"] == CID
+    assert focused["code_review"]["saved_total"] == 2
+    assert "email code" not in result["seen"][1]
+    assert "Mark the live button" in result["texts"][1]
+    assert "From my builds" in result["texts"][1]
+    assert "one at a time" in result["texts"][1].lower()
+    assert all(request["key"].startswith("GET ") for request in result["sent"])
+
+
+@pytest.mark.parametrize(("stock", "saved_total"), [
+    ({"ok": True, "data": {"filter": "software", "topics": [], "total": 0}}, 0),
+    ({"ok": False, "status": 503}, None),
+])
+def test_code_review_offers_an_actual_demo_without_making_it_a_saved_candidate(stock, saved_total):
+    result = run({"steps": [step("tce_week", subject="code")], "responses": {
+        "GET /editorial/topics?filter=software": stock,
+        "GET /hooks/workshop": {"ok": True, "data": {"build_demos": [
+            {"moment_id": CS, "product": "Feature Pointer", "behavior": "Marks the live button before taking a screenshot.",
+             "public_url": "https://example.com/feature-pointer"}]}},
+    }})
+    review = json.loads(result["seen"][0])["data"]["code_review"]
+    assert review["saved_total"] == saved_total and not review["topics"]
+    assert review["proposals"][0]["moment_id"] == CS
+    assert "candidate_id" not in review["proposals"][0]
+    assert "proposed demo" in result["texts"][0].lower()
+    assert "Marks the live button" in result["texts"][0]
+    assert ("unavailable" in result["texts"][0].lower()) == (saved_total is None)
+    assert all(request["key"].startswith("GET ") for request in result["sent"])
+
+
+def test_done_build_research_keeps_candidate_ids_for_one_by_one_feedback():
+    result = run({"steps": [step("tce_find_ideas", count=2, type="build"), step("tce_jobs")], "responses": {
+        "POST /editorial/idea-research": {"ok": True, "status": 202, "data": {"run_id": RUN}},
+        f"GET /editorial/idea-runs/{RUN}": {"ok": True, "data": {"state": "done", "said": "Two topics are saved.",
+            "result": {"kind": "build", "ideas": [
+                {"candidate_id": CID, "title": "Mark the button before taking the screenshot"},
+                {"candidate_id": CS, "title": "Test the change before routing live calls"}]}}},
+    }})
+    job = json.loads(result["seen"][1])["data"]["jobs"][0]
+    assert job["ideas"][0]["candidate_id"] == CID and job["ideas"][1]["candidate_id"] == CS
+    assert "Open the first saved topic" in result["texts"][1]
+
+
+def test_while_reviewing_code_a_news_job_does_not_interrupt_or_consume_the_next_build():
+    news_run = "22222222-3333-4444-5555-666666666666"
+    result = run({"steps": [step("tce_find_ideas", type="news"), step("tce_find_ideas", type="build"),
+                            step("tce_jobs", idea_type="build"), step("tce_jobs", new_only=True)], "responses": {
+        "POST /editorial/idea-research": [{"ok": True, "data": {"run_id": news_run}},
+                                          {"ok": True, "data": {"run_id": RUN}}],
+        f"GET /editorial/idea-runs/{RUN}": {"ok": True, "data": {"state": "done",
+            "said": "Found a build.", "result": {"kind": "build", "ideas": [{"candidate_id": CID, "title": "The live page pointer"}]}}},
+        f"GET /editorial/idea-runs/{news_run}": {"ok": True, "data": {"state": "done",
+            "said": "Found news.", "result": {"kind": "news", "ideas": [{"candidate_id": CS, "title": "A news launch"}]}}},
+    }})
+    assert "Found a build" in result["texts"][2] and "Found news" not in result["texts"][2]
+    assert "Found news" in result["texts"][3] and "Found a build" not in result["texts"][3]
+
+
+def test_owner_studio_reads_only_when_opted_in_and_returns_evidence_to_the_brain():
+    memory = {
+        "preferences": [{"scope": "angle", "title": "Proof", "note": "Show the inbox first"}],
+        "decisions": [{"decision": "away", "title": "Twelve tips"}],
+    }
+    out = run({
+        "steps": [
+            step("tce_week"),
+            step("tce_topic", topic=SID),
+            step("tce_week", studio=True),
+            step("tce_topic", topic=SID, studio=True),
+        ],
+        "responses": {
+            "GET /editorial/today": {"ok": True, "data": {"week": {"source_counts": {}}}},
+            "GET /editorial/voice/topic": FOUND,
+            "GET /hooks/studio-memory": {"ok": True, "data": memory},
+        },
+    })
+    for tool in ("tce_week", "tce_topic"):
+        assert out["schemas"][tool]["properties"]["studio"]["type"] == "boolean"
+    reads = [r["key"] for r in out["sent"] if "studio-memory" in r["key"]]
+    assert reads == ["GET /hooks/studio-memory", f"GET /hooks/studio-memory?topic={CID}"]
+    for i in (0, 1):
+        assert "Show the inbox first" not in out["seen"][i]
+    for i in (2, 3):
+        assert "Show the inbox first" in out["seen"][i]
+        assert "Twelve tips" in out["seen"][i]
+    assert "Nobody opens the report" in out["seen"][3]
+    assert all(row["key"].startswith("GET ") for row in out["sent"])
+
+
+def test_studio_memory_unavailable_or_denied_keeps_the_normal_answer():
+    out = run({
+        "steps": [
+            step("tce_topic", topic=SID),
+            step("tce_topic", topic=SID, studio=True),
+            step("tce_topic", topic=SID, studio=True),
+            step("tce_topic", topic=SID, studio="true"),
+        ],
+        "responses": {
+            "GET /editorial/voice/topic": FOUND,
+            "GET /hooks/studio-memory": [
+                {"ok": False, "status": 403, "data": {"detail": "private owner material"}},
+                {"ok": False, "status": 503, "data": {"detail": "offline"}},
+            ],
+        },
+    })
+    assert out["seen"] == [out["seen"][0]] * 4
+    assert out["texts"] == [out["texts"][0]] * 4
+    assert len([r for r in out["sent"] if "studio-memory" in r["key"]]) == 2
+
+
+def test_talk_week_and_topic_name_actual_and_suggested_lengths_with_their_hooks():
+    short = {"candidate_id": CID, "title": "Open the report", "video_format": "short",
+             "video_length": "short", "video_length_suggested": False, "script_state": "ready",
+             "assigned_visual_hook_name": "Big number", "assigned_trend_name": "One clear example"}
+    medium = {"candidate_id": CS, "title": "Compare two offers", "video_length": "medium",
+              "video_length_suggested": True}
+    regular = {"candidate_id": RW, "title": "Show a full walkthrough", "video_length": "regular"}
+    result = run({"steps": [step("tce_week"), step("tce_topic", topic=SID)], "responses": {
+        "GET /editorial/today": {"ok": True, "data": {"week": {
+            "source_counts": {}, "primary": [short], "reserve": [medium]}}},
+        "GET /editorial/topics?filter=best": {"ok": True, "data": {"topics": [regular]}},
+        "GET /editorial/voice/topic": {"ok": True, "data": {
+            "status": "found", "topic": {**TOPIC, **short}}},
+    }})
+    weekly, detail = result["texts"]
+    assert "Short" in weekly and "Medium" in weekly and "Regular" in weekly
+    assert "suggested" in weekly.lower()
+    assert "Big number" in weekly and "One clear example" in weekly
+    assert "10 to 20 seconds" in detail and "Short" in detail
+    data = json.loads(result["seen"][0])["data"]
+    assert data["week"][0]["video_format"] == "short"
+    assert data["reserve"][0]["video_length_suggested"] is True
+    assert data["needs_decision"][0]["video_length"] == "regular"
+    assert all(request["key"].startswith("GET ") for request in result["sent"])
+
+
+def test_talk_resize_requires_consent_and_sends_one_rewrite_request():
+    result = run({"steps": [
+        step("tce_write_script", topic=SID, video_format="medium"),
+        step("tce_write_script", topic=SID, video_format="medium", replace=True),
+        step("tce_jobs"),
+    ], "responses": {
+        "GET /editorial/voice/topic": FOUND,
+        PACKET: REWRITE_STARTED,
+        f"GET /editorial/candidates/{CID}/packet-status": {"ok": True, "data": {
+            "job": {"state": "waiting", "current_activity": "Waiting for a writer"}}},
+    }})
+    first, started, jobs = result["texts"]
+    assert "Medium" in first and "version 3" in first and "Nothing was started" in first
+    assert "Medium" in started and "replaces version 3" in started
+    assert "still going" in jobs and "is ready" not in jobs
+    assert [r["body"] for r in result["sent"] if r["key"].startswith("POST ")] == [
+        {"replace": True, "by": "voice", "video_format": "medium",
+         "expected_packet_id": TOPIC["script"]["packet_id"]}]
+
+
+def test_talk_new_idea_reads_length_before_writing_and_tracks_it_in_research_results():
+    result = run({"steps": [
+        step("tce_new_idea", said="Make a one-minute video on feedback",
+             idea="How to get useful feedback", video_format="medium"),
+        step("tce_find_ideas", type="news", count=1, video_formats=["short"]),
+        step("tce_jobs", idea_type="news"),
+    ], "responses": {
+        "POST /editorial/idea-research": {"ok": True, "status": 202, "data": {"run_id": RUN}},
+        f"GET /editorial/idea-runs/{RUN}": {"ok": True, "data": {
+            "state": "done", "said": "Saved one idea.", "result": {"kind": "news", "ideas": [
+                {"candidate_id": CID, "title": "Show the new feature", "video_format": "short"}]}}},
+    }})
+    assert "Medium" in result["texts"][0] and "30 to 60 seconds" in result["texts"][0]
+    assert "Nothing is saved" in result["texts"][0]
+    assert [r["key"] for r in result["sent"] if r["key"].startswith("POST ")] == [
+        "POST /editorial/idea-research"]
+    assert json.loads(result["seen"][2])["data"]["jobs"][0]["ideas"][0]["video_format"] == "short"
+
+
+def test_talk_scope_combines_builds_with_short_or_medium_in_list_and_week():
+    rows = [{"candidate_id": CID, "title": "A release", "video_format": "short", "source_category": "builds"},
+            {"candidate_id": CS, "title": "An upgrade", "video_length": "medium",
+             "video_length_suggested": True, "source_category": "builds"},
+            {"candidate_id": RW, "title": "Wrong length", "video_length": "regular", "source_category": "builds"},
+            {"candidate_id": RUN, "title": "Wrong lane", "video_length": "short", "source_category": "calls"}]
+    result = run({"steps": [step("tce_week", source="builds", video_formats=["short", "medium"], count=4)],
+                  "responses": {
+        "GET /editorial/today": {"ok": True, "data": {"week": {
+            "source_counts": {}, "primary": [rows[0], *rows[2:]], "reserve": []}, "attention": {"waiting": 88}}},
+        "GET /editorial/topics?filter=builds": {"ok": True, "data": {"topics": rows[1:], "total": 1}},
+    }})
+    keys = [request["key"] for request in result["sent"]]
+    assert any("?filter=builds" in key and "video_formats=short,medium" in key for key in keys)
+    assert all(key.startswith("GET ") for key in keys)
+    data = json.loads(result["seen"][0])["data"]
+    assert [t["candidate_id"] for t in data["week"]] == [CID]
+    assert [t["candidate_id"] for t in data["needs_decision"]] == [CS]
+    assert "Wrong" not in result["seen"][0] and "88" not in result["texts"][0]
+
+
+def test_talk_scoped_workshop_never_pads_with_unsized_demos_or_other_lengths():
+    result = run({"steps": [step("tce_week", workshop=True, video_formats=["short", "medium"],
+                                 mix={"build": 2, "copy": 0, "news": 1})], "responses": {
+        "GET /editorial/today": {"ok": True, "data": {"week": {"source_counts": {}}}},
+        "GET /editorial/topics?filter=software": {"ok": True, "data": {"topics": [
+            {"candidate_id": CID, "title": "Real demo", "video_format": "short", "about_software": True},
+            {"candidate_id": RW, "title": "Long demo", "video_format": "regular", "about_software": True}]}},
+        "GET /editorial/topics?filter=news": {"ok": True, "data": {"topics": []}},
+        "GET /hooks/workshop": {"ok": True, "data": {
+            "build_demos": [{"moment_id": "demo-1", "product": "App", "behavior": "Proposed demo."}],
+            "primary_announcements": [{"url": "https://example.com/a", "title": "News"}]}},
+    }})
+    draft = json.loads(result["seen"][0])["data"]["workshop"]["draft"]
+    assert [t["id"] for t in draft["ideas"]] == [CID]
+    assert draft["ideas"][0]["video_format"] == "short"
+    assert draft["missing"] == {"build": 1, "copy": 0, "news": 1}
+    assert "Short" in result["texts"][0]
+
+
+def test_talk_explicit_length_sets_only_one_topic_and_can_undo_before_scripting():
+    found = {"ok": True, "data": {"status": "found", "topic": {
+        **TOPIC, "script": None, "video_format": None, "video_length": "short", "video_length_suggested": True}}}
+    path = f"POST /editorial/topics/{CID}/length"
+    result = run({"steps": [step("tce_set_length", topic=SID, video_format="regular"),
+                            step("tce_undo")], "responses": {
+        "GET /editorial/voice/topic": found,
+        path: {"ok": True, "data": {}},
+    }})
+    assert "Regular" in result["texts"][0] and "2 to 3 minutes" in result["texts"][0]
+    assert [r for r in result["sent"] if r["key"].startswith("POST ")] == [
+        {"key": path, "body": {"video_format": "regular", "by": "voice", "expect_video_format": "auto"}},
+        {"key": path, "body": {"video_format": "auto", "by": "voice", "expect_video_format": "regular"}},
+    ]
+
+
+def test_talk_changing_a_scripted_topic_never_relabels_without_rewriting():
+    result = run({"steps": [step("tce_set_length", topic=SID, video_format="short")],
+                  "responses": {"GET /editorial/voice/topic": FOUND}})
+    assert all(r["key"].startswith("GET ") for r in result["sent"])
+    assert "tce_write_script" in result["texts"][0] and "Short" in result["texts"][0]
+
+
+def test_talk_status_views_keep_length_and_source_outside_needs_review():
+    result = run({"steps": [
+        step("tce_week", view="improve", source="calls", video_formats=["short", "medium"]),
+        step("tce_week", view="discuss", video_formats=["regular"]),
+    ], "responses": {
+        "GET /editorial/today": {"ok": True, "data": {"week": {"source_counts": {}}}},
+        "GET /editorial/topics?filter=improve": {"ok": True, "data": {"topics": [
+            {"candidate_id": CID, "title": "Try the pricing story", "video_format": "short",
+             "source_category": "calls", "decision": "improve"},
+            {"candidate_id": CS, "title": "Another source", "video_format": "medium",
+             "source_category": "news", "decision": "improve"}]}},
+        "GET /editorial/topics?filter=discuss": {"ok": True, "data": {"topics": [
+            {"candidate_id": CS, "title": "Tell the backstory", "video_format": "regular",
+             "source_category": "builds", "decision": "discuss"}]}},
+    }})
+    ai, thinking = [json.loads(item) for item in result["seen"]]
+    assert [t["candidate_id"] for t in ai["data"]["view_topics"]] == [CID]
+    assert "Needs AI work" in ai["said"] and "Another source" not in ai["said"]
+    assert [t["candidate_id"] for t in thinking["data"]["view_topics"]] == [CS]
+    assert "Needs my thinking" in thinking["said"]
+    assert not ai["data"]["needs_decision"] and not thinking["data"]["needs_decision"]
+    assert all(req["key"].startswith("GET ") for req in result["sent"])
+
+
+def test_talk_length_rehearsal_cannot_rewrite_or_relabel_a_real_topic():
+    fresh = {"ok": True, "data": {"status": "found", "topic": {**TOPIC, "script": None}}}
+    result = run({"steps": [
+        step("tce_set_length", topic=SID, video_format="regular"),
+        step("tce_write_script", topic=SID, video_format="short", replace=True),
+    ], "responses": {"GET /editorial/voice/topic": [fresh, FOUND]}}, env={"TCE_REHEARSAL": "1"})
+    assert all(req["key"].startswith("GET ") for req in result["sent"])
+    assert all(json.loads(item)["data"]["rehearsal"] for item in result["seen"])
+
+
+def test_talk_resize_declines_stale_confirmation_after_a_script_change():
+    result = run({"steps": [
+        step("tce_write_script", topic=SID, video_format="medium", replace=True, expected_packet_id=CS),
+    ], "responses": {"GET /editorial/voice/topic": FOUND, PACKET: REWRITE_STARTED}})
+    assert not any(r["key"].startswith("POST ") for r in result["sent"])
+    assert "changed" in result["texts"][0] and "version 3" in result["texts"][0]
+
+
+def test_talk_script_keeps_suggested_length_after_a_filtered_read_unless_overridden():
+    row = {**TOPIC, "script": None, "decision": None, "in_this_week": False,
+           "video_length_suggested": True, "video_format": None, "video_length": "short"}
+    result = run({"steps": [
+        step("tce_week", view="best", video_formats=["short", "medium"]),
+        step("tce_write_script", topic=SID),
+        step("tce_write_script", topic=SID, video_format="medium"),
+    ], "responses": {
+        "GET /editorial/topics?filter=best": {"ok": True, "data": {"topics": [row]}},
+        "GET /editorial/voice/topic": {"ok": True, "data": {"status": "found", "topic": row}},
+        PACKET: {"ok": True, "status": 200, "data": {"status": "running"}},
+    }})
+    assert [req["body"]["video_format"] for req in result["sent"] if req["key"] == PACKET] == [
+        "short", "medium"]

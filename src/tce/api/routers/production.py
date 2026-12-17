@@ -42,9 +42,10 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tce.editorial.recording_length import recording_details
 from tce.api.private_access import refuse_lane_workspace, require_private_workspace, scoped_editor_workspace
 from tce.db.session import get_db
-from tce.db.workspace_filter import workspace_language
+from tce.db.workspace_filter import workspace_asr_hints, workspace_language
 from tce.editorial import editor_rules
 from tce.editorial import library as library_service
 from tce.editorial.common import ORIGIN_TECHNICAL_VALIDATION
@@ -73,11 +74,13 @@ from tce.production import (
     wordbox,
 )
 from tce.production import delivery
+from tce.production import hootsuite
 from tce.production import laughs as laugh_rules
 from tce.production import rules as rule_text
 from tce.production.backdrop import config as backdrop_config
 from tce.production.backdrop import trial as backdrop_trial
 from tce.production.creatorz import reels as creatorz_reels
+from tce.production.creatorz import style_examples
 from tce.production import sessions as recording_sessions
 from tce.production.export import GoogleDocsClient, GwsDocsClient, export_packet_durable
 from tce.production.retakes import (
@@ -409,6 +412,8 @@ def upload_json(u: RecordingUpload) -> dict[str, Any]:
         "video_url": f"/api/v1/production/uploads/{u.id}/video" if u.storage_path else None,
         "edited_url": f"/api/v1/production/uploads/{u.id}/edited" if u.edited_path else None,
         "render_ref": u.render_ref,
+        # T-27469: the speed the edit plays at (1 for an edit made before speeds).
+        "speed": media.speed_value((plan or {}).get("rendered_speed")) if u.edited_path else 1.0,
         # 3-Oct: what Jennifer found on this render (the verdict, one line, the numbers).
         "qc": library_service.qc_json(u),
         # 3-Oct: "agent_talk" for a filmed voice call with an agent, null for a walk.
@@ -460,6 +465,36 @@ async def export_packet_route(
             )
         )
     ).scalar_one_or_none()
+    # An owner can press Export immediately after a rewrite, before the next
+    # background pass. Resolve the existing identity first so it cannot fork.
+    from tce.editorial import doc_sync, news_rules
+    from tce.models.editorial import ExportIntent
+
+    if candidate and news_rules.owner_policy(ws) and google_client() is not None:
+        linked = await db.scalar(
+            select(RecordingPacket.id)
+            .outerjoin(ExportIntent, (ExportIntent.packet_id == RecordingPacket.id)
+                       & (ExportIntent.workspace_id == ws))
+            .where(RecordingPacket.workspace_id == ws,
+                   RecordingPacket.candidate_id == candidate.id,
+                   RecordingPacket.version < packet.version,
+                   RecordingPacket.google_doc_id.is_not(None) | ExportIntent.document_id.is_not(None))
+            .limit(1)
+        )
+        if linked and not packet.google_doc_id:
+            outcome = await doc_sync.sync_candidate(db, ws, candidate.id)
+            if (outcome["status"] not in {"current", "synced"}
+                    or outcome.get("packet_id") != str(packet_id)):
+                raise HTTPException(
+                    status_code=409,
+                    detail="The linked Google Doc could not be updated safely. "
+                           "Your TCE script and the existing Doc are both kept.",
+                )
+            await db.refresh(packet)
+            return {
+                "status": "exported", "google_doc_id": packet.google_doc_id,
+                "google_doc_url": packet.google_doc_url, "access": packet.google_doc_access,
+            }
     try:
         result = await export_packet_durable(
             db,
@@ -759,27 +794,39 @@ async def _run_leased(upload_id: uuid.UUID, ws: uuid.UUID, step: str, attempt: s
 
 
 def _asr_language(ws: uuid.UUID | None) -> str | None:
-    """The language the recogniser is asked for: Hebrew in a Hebrew workspace (4-Oct,
-    never auto-detected, so a Hebrew stretch is never heard as English), else the
-    server setting, exactly as before."""
-    if workspace_language(ws) == "he":
-        return "he"
+    """The language the recogniser is asked for: the workspace's own in a Hebrew or
+    French workspace (4-Oct, 8-Dec: never auto-detected, so a Hebrew or French stretch
+    is never heard as English), else the server setting, exactly as before."""
+    language = workspace_language(ws)
+    if language != "en":
+        return language
     return settings.production_transcribe_language or None
 
 
 def _main_language(ws: uuid.UUID | None, words: list[dict[str, Any]]) -> str:
-    """The second listen's main language. A Hebrew workspace is Hebrew: no stretch of
-    it is tagged as another language, so none is dropped as an aside."""
-    if workspace_language(ws) == "he":
-        return "he"
+    """The second listen's main language. A Hebrew or French workspace is its own
+    language (8-Dec: a French take was "NOT ENGLISH" and went as an aside); a stretch is
+    compared with it, never with English."""
+    language = workspace_language(ws)
+    if language != "en":
+        return language
     latin = sum(1 for w in words if wordbox.usable([{"text": w.get("text")}]))
     return "en" if latin >= 0.8 * len(words) else "other"
 
 
 def _clip_language(ws: uuid.UUID | None) -> dict[str, str]:
-    """Extra arguments for a clip heard again: Hebrew in a Hebrew workspace; none (auto,
-    as before) elsewhere."""
-    return {"language": "he"} if workspace_language(ws) == "he" else {}
+    """Extra arguments for a clip heard again: the workspace's own language in a Hebrew
+    or French workspace; none (auto, as before) elsewhere."""
+    language = workspace_language(ws)
+    return {"language": language} if language != "en" else {}
+
+
+def _asr_hints(ws: uuid.UUID | None) -> dict[str, str]:
+    """Extra arguments for any listen in the workspace's own language (9-Dec, IH4U): the
+    names its speakers use, so "Malki" is not written "Maliki". None listed: nothing, the
+    recogniser is asked exactly as before."""
+    words = workspace_asr_hints(ws)
+    return {"hotwords": words} if words else {}
 
 
 async def _run_transcription(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str) -> None:
@@ -796,6 +843,7 @@ async def _run_transcription(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str) 
             language=_asr_language(ws),
             duration_s=duration,
             on_status=report,
+            **_asr_hints(ws),
         )
         async with session_factory()() as s:
             row = await _load(s, upload_id, ws)
@@ -912,8 +960,9 @@ def aside_names(persona: Any = None) -> list[str]:
 
 
 async def _persona(ws: uuid.UUID | None, db: AsyncSession | None = None) -> Any:
-    """The client workspace's persona (5-Oct), or None: every owner workspace, and a
-    workspace with no profile of its own, keeps every prompt exactly as it was."""
+    """The client workspace's persona (5-Oct), or None: every owner workspace keeps every
+    prompt exactly as it was. A client workspace with no profile of its own gets a neutral
+    persona (14-Dec, T-29120), never the owner's text."""
     from tce.db.workspace_filter import owner_workspace_ids
     from tce.editorial import persona as persona_service
 
@@ -1145,6 +1194,13 @@ async def _compute_plan(
         plan["backdrop_delivery"] = previous["backdrop_delivery"]
     if "studio_revisions" in previous:
         plan["studio_revisions"] = previous["studio_revisions"]
+    # 14-Dec ("Listen harder before you offer your way": Creatorz chosen, Pill made, and the
+    # card lit Creatorz so a tap on it did nothing): the style the edit on the card was made
+    # in, and why Creatorz was not, describe that file, which a new plan does not change.
+    # Only the next render rewrites them.
+    for key in ("rendered_style", "style_failure"):
+        if key in previous:
+            plan[key] = previous[key]
     row.edit_plan = plan
     mc = plan["meaning_check"]
     drops = [d for d in plan["dropped"] if d["reason"] != "pause"]
@@ -1170,7 +1226,7 @@ def _caption_text(row: RecordingUpload, fmt: str) -> str:
             pass  # older recordings might only have the plan
     if not row.edit_plan:
         raise HTTPException(status_code=409, detail="No edit plan yet")
-    cues = build_cues(row.edit_plan)
+    cues = build_cues(row.edit_plan, workspace_language(getattr(row, "workspace_id", None)))
     return to_srt(cues) if fmt == "srt" else to_vtt(cues)
 
 
@@ -1283,6 +1339,44 @@ class _Styled:
         )[:500]
 
 
+async def _interviewer_room(fmt: Any, tight: list[list[float]], words: list[dict[str, Any]], src: Path, report) -> tuple[
+        list[list[float]], list[Any], str]:
+    """The keep with room for the interviewer's questions, the questions placed, and one
+    plain sentence on it ("" when this video has no questions). Never fails the render."""
+    from tce.hooks import trend_voice
+    from tce.services.tts import TTSService
+
+    wanted = trend_voice.asks(fmt)
+    if not wanted:
+        return tight, [], ""
+    too_long = [a for a in wanted if len(a.text) > settings.interviewer_max_chars]
+    wanted = [a for a in wanted if a not in too_long]
+    note = " ".join(f"No question before round {a.round or 1}: it is too long to read out." for a in too_long)
+    if not settings.elevenlabs_api_key or not settings.interviewer_voice_id:
+        return tight, [], " ".join(filter(None, [note, "The interviewer's voice was not added: no voice is set up."]))
+    if not wanted:
+        return tight, [], note
+    await report(f"Making the interviewer's {len(wanted)} question{'s' if len(wanted) > 1 else ''}")
+    folder = src.with_name(f".{src.stem}-interviewer")
+
+    async def speak(text: str, path: Path) -> float:
+        svc = TTSService(api_key=settings.elevenlabs_api_key, voice_id=settings.interviewer_voice_id,
+                         model=settings.elevenlabs_model, output_dir=str(folder / "tmp"))
+        made = await svc.generate([{"narratorText": text}])
+        os.replace(made.file_path, path)
+        shutil.rmtree(Path(made.file_path).parent, ignore_errors=True)
+        return made.duration_seconds
+
+    files, lengths, failed = await trend_voice.voice_files(
+        wanted, folder, settings.interviewer_voice_id, settings.elevenlabs_model, speak
+    )
+    if failed:
+        return tight, [], " ".join(filter(None, [note, failed]))
+    at = trend_voice.line_starts(fmt, words, tight, wanted)
+    new, holds, left = trend_voice.make_room(tight, words, at, wanted, lengths, files)
+    return new, holds, " ".join(filter(None, [trend_voice.said(holds, left, ""), note]))
+
+
 async def _render_creatorz(
     upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, src: Path, plan: dict[str, Any], keep: list[list[float]],
     size: tuple[int, int], out: Path, lang: str, transcript: list[dict[str, Any]], report,
@@ -1296,7 +1390,9 @@ async def _render_creatorz(
 
     if size[1] < size[0]:
         return None, "it needs an upright recording"
-    words = creatorz_reels.engine_words(plan.get("words") or [])
+    words = creatorz_reels.engine_words(
+        plan.get("words") or [], lang, (plan.get("overrides") or {}).get("caption_anchors")
+    )
     if not words:
         return None, "this video has no word-by-word transcript"
     levels = await _levels(src)
@@ -1308,6 +1404,9 @@ async def _render_creatorz(
         )
     if not tight:
         return None, "there is no voice in this edit"
+    # T-29310: the interviewer's question goes into his pause before each round, so the
+    # ranges that open a round reach back into it before anything is cut to shots.
+    tight, holds, asked_note = await _interviewer_room(fmt, tight, words, src, report)
     pictures = creatorz_reels.pictures_of(plan)
     key = creatorz_reels.moments_key(tight, words, pictures)
     if hook is not None:  # T-25711: a hook picked for this topic asks the moments again
@@ -1334,7 +1433,15 @@ async def _render_creatorz(
         reuse_moments = saved.get("key") == key and saved.get("moments")
         shots = await asyncio.to_thread(creatorz_reels.shots_for, tight, words) if hook or fmt or not reuse_moments else []
         inputs = (plan.get("overrides") or {}).get("studio_inputs") or (plan.get("studio_opening") or {}).get("inputs") or {}
-        recipe = edit_open.recipe(hook, shots, pictures, inputs) if hook is not None else None
+        from tce.hooks import auto_inputs
+        assets = list(pictures)
+        approved = auto_inputs.studio_proof(
+            ws, (plan.get("studio_opening") or {}).get("candidate_id"),
+            hook.id if hook else None, inputs, assets,
+        )
+        if approved:
+            assets.append({"id": approved.stem, "file": approved.name})
+        recipe = edit_open.recipe(hook, shots, assets, inputs) if hook is not None else None
         if recipe and fmt:
             from tce.hooks import format_edit
             recipe["format_labels"] = format_edit.ensure_beats([], shots, fmt)[2]
@@ -1343,9 +1450,15 @@ async def _render_creatorz(
             if saved.get("opening"):
                 chosen["opening"] = saved["opening"]
         else:
-            await report("Creatorz style: choosing the words that pop, on the subscription")
+            examples = style_examples.for_workspace(ws) if fmt is None else []
+            await report(
+                "Creatorz style: choosing the words that pop, on the subscription"
+                + (f", in the style of your {len(examples)} example reels" if examples else "")
+            )
             try:
-                chosen = await creatorz_reels.get_moments(shots, lang, ask, pictures=pictures, hook=hook, fmt=fmt)
+                chosen = await creatorz_reels.get_moments(
+                    shots, lang, ask, pictures=pictures, hook=hook, fmt=fmt, style=style_examples.directive(ws)
+                )
             except creatorz_reels.CreatorzFailed:
                 if recipe is None:
                     raise
@@ -1353,6 +1466,9 @@ async def _render_creatorz(
                 beats, detail, _ = format_edit.ensure_beats([], shots, fmt) if fmt else ([], "", [])
                 chosen = {"moments":beats, "punchline":None, "opening":detail}
         # 11-Nov: the engine gets each picture as its file; the saved moments keep the ids.
+        if fmt is not None and fmt.id == "what-it-costs":
+            from tce.hooks import format_edit
+            chosen["moments"] = format_edit.price_cards(chosen["moments"], shots, pictures)
         moments, missing = creatorz_reels.with_picture_files(
             chosen["moments"], pictures, creatorz_reels.pictures_dir(src)
         )
@@ -1360,10 +1476,18 @@ async def _render_creatorz(
             _log.warning("creatorz %s: left out picture(s) %s, the file is gone", upload_id, ", ".join(missing))
         if fmt is not None:
             chosen["format_receipt"] = format_edit.receipt(fmt, shots, moments)
+            if asked_note:
+                receipt = chosen["format_receipt"]
+                receipt["interviewer"] = {"asked": [h.round or 1 for h in holds], "note": asked_note}
+                receipt["detail"] = " ".join(filter(None, [receipt.get("detail"), asked_note]))
+        if holds:
+            from tce.hooks import trend_voice
+            moments = [*moments, *trend_voice.moments(holds, shots)]
         made = await creatorz_reels.render_reel(
             src=src, words=words, keep=tight, lang=lang, work=work, moments=moments,
             **({"studio_opening":recipe, "studio_pictures":{
-                str(p["id"]):str(creatorz_reels.pictures_dir(src) / Path(str(p["file"])).name) for p in pictures
+                str(p["id"]): str(approved if approved and p["id"] == approved.stem else
+                                  creatorz_reels.pictures_dir(src) / Path(str(p["file"])).name) for p in assets
             }} if recipe else {}),
             punchline=chosen["punchline"], bed=None if fmt and fmt.id=="beat-montage" else creatorz_reels.bed_for(upload_id), on_status=report,
             caption_gap_s=caption_gap_s(plan.get("overrides")),
@@ -1409,6 +1533,8 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
             row = await _load(s, upload_id, ws)
             src, plan, duration = Path(row.storage_path), dict(row.edit_plan or {}), row.duration_s
             candidate_id, packet_id = row.candidate_id, row.packet_id
+            from tce.hooks import spoken_results
+            spoken_packet = await spoken_results.source(s, ws, packet_id, candidate_id)
             packet_lines = None
             if packet_id and mode == "cut" and src.suffix.lower() not in media.AUDIO_EXTS:
                 packet_lines = await s.scalar(select(RecordingPacket.script_phrases).where(
@@ -1445,7 +1571,7 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
         # Keep the bytes of a Studio revision immutable even if a superseded attempt finishes late.
         from tce.hooks import format_edit
         fmt = format_edit.format_on(ws, candidate_id, packet_id, packet_lines) if mode == "cut" and not audio_only else None
-        studio_revision = bool(requested_opening.get("hook_id") or fmt or plan.get("studio_revisions"))
+        studio_revision = bool(spoken_packet or requested_opening.get("hook_id") or fmt or plan.get("studio_revisions"))
         file_tag = "-" + hashlib.sha256(attempt.encode()).hexdigest()[:14] if studio_revision else ""
         out = src.with_name(f"{src.stem}{file_tag}-edited.mp4")
         # TJ's look (28-Sep): the word being said on an orange box, when every caption
@@ -1459,11 +1585,11 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
             ] if is_word_level(words) else []
         else:
             spoken = list(plan.get("words") or [])
-        cues = build_cues({**plan, "words": spoken} if spoken else plan)
-        srt_text = to_srt(cues)
-        on_edit = wordbox.on_edit_timeline(spoken, keep, (plan.get("overrides") or {}).get("caption_anchors"))
-        pages = None
         lang = workspace_language(ws)
+        cues = build_cues({**plan, "words": spoken} if spoken else plan, lang)
+        srt_text = to_srt(cues)
+        on_edit = wordbox.on_edit_timeline(spoken, keep, (plan.get("overrides") or {}).get("caption_anchors"), lang)
+        pages = None
         # 10-Nov: Creatorz style, when he chose it for this video. It never decides what
         # stays, only how the edit looks; if it cannot run he gets the Pill version and why.
         styled: _Styled | None = None
@@ -1498,6 +1624,13 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
                 from tce.production.creatorz.engine.creatorz_reel.opening import overlay_encoded
                 pictures = creatorz_reels.pictures_of(plan)
                 files = {str(p["id"]):creatorz_reels.pictures_dir(src)/Path(str(p["file"])).name for p in pictures}
+                from tce.hooks import auto_inputs
+                approved = auto_inputs.studio_proof(
+                    ws, requested_opening.get("candidate_id"), hook.id, requested_opening.get("inputs"), pictures,
+                )
+                if approved:
+                    files[approved.stem] = approved
+                    pictures.append({"id": approved.stem, "file": approved.name})
                 recipe = edit_open.recipe(hook, creatorz_reels.shots_for(keep, []), pictures, requested_opening.get("inputs"))
                 if hook.id == "hands-sound-first" and (not source_media.get("has_audio") or silent_montage):
                     recipe.update(state="needs_input", reason="Use an edit that keeps the recorded action sound.")
@@ -1524,7 +1657,9 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
             plan = {**plan, "keep": keep}
             cues = [{"start": a, "end": b, "lines": [text]} for a, b, text in styled.captions]
             srt_text = to_srt(cues)
-            on_edit = wordbox.on_edit_timeline(spoken, keep, (plan.get("overrides") or {}).get("caption_anchors"))
+            on_edit = wordbox.on_edit_timeline(
+                spoken, keep, (plan.get("overrides") or {}).get("caption_anchors"), lang
+            )
         top = None
         made: dict[str, Any] = {}
         if styled is None and not (silent_montage or plain_footage):
@@ -1607,6 +1742,20 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
         ]
         if late_ms:
             sidecar["sound_delay_ms"] = late_ms
+        # T-27469 (Ziv, 3-Dec): the edit plays at 1.25x unless a note chose another speed.
+        # The file above stays on the recording's clock for every reader; the copy that is
+        # downloaded and posted is made at the speed, and the player plays at it.
+        # Not a cut on the beat (its 120 BPM is the point) nor footage kept as it was shot.
+        speed = (autoedit.speed_of(plan.get("overrides"))
+                 if mode == "cut" and not audio_only and not (silent_montage or plain_footage) else 1.0)
+        try:
+            await media.make_speed_copy(out, speed, report)
+        except (RuntimeError, OSError) as exc:
+            _log.warning("speed copy for %s failed: %s", upload_id, exc)
+            await report(f"Edit ready at normal speed; the {speed:g}x copy failed ({str(exc)[:120]})")
+            media.clear_speed_copies(out)
+            speed = 1.0
+        sidecar["speed"] = speed
         _write_render_sidecar(out, sidecar)
         async with session_factory()() as s:
             row = (await s.execute(select(RecordingUpload).where(
@@ -1615,6 +1764,7 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
                 if studio_revision:
                     for path in (out,srt,out.with_suffix(".vtt"),media.preview_path(out),render_sidecar(out),creatorz_voice_path(out)):
                         path.unlink(missing_ok=True)
+                    media.clear_speed_copies(out)
                 return
             if styled is not None:
                 row.edit_plan = {**dict(row.edit_plan or {}), "creatorz": styled.cache}
@@ -1635,10 +1785,25 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
             # say it is the file he watches.
             row.rendered_keep = frame_keep(keep)
             row.render_ref = delivered_ref
+            # T-27469: the speed this file plays at, for the player and the Library.
+            row.edit_plan = {**dict(row.edit_plan or {}), "rendered_speed": speed}
             actual_opening = montage_opening or (styled.cache.get("studio_receipt") if styled is not None else None) or {}
             revisions = dict((row.edit_plan or {}).get("studio_revisions") or {})
+            spoken_info = {}
+            if spoken_packet:
+                source_packet, source_length = spoken_packet
+                raw_line = " ".join(str(w.get("text") or "") for w in words if not w.get("sound"))
+                kept_line = publishing.spoken_text(words, row.rendered_keep, spoken if mode == "cut" else None) if not montage_opening else ""
+                spoken_info = spoken_results.receipt(source_packet, raw_line, kept_line, source_length)
             revisions[delivered_ref] = {
+                **({"spoken": spoken_info} if spoken_info else {}),
                 **requested_opening, "render_ref": delivered_ref, "requested_hook_id":requested_opening.get("hook_id"),
+                "rendered_at": _utcnow().isoformat(),
+                # Comparisons require the same source take, kept frames, captions, speed, style and format.
+                "body_signature": hashlib.sha256(json.dumps([
+                    str(upload_id), frame_keep(keep), srt_text, speed, row.edit_plan["rendered_style"],
+                    fmt.id if fmt else None,
+                ], separators=(",", ":")).encode()).hexdigest(),
                 "hook_id":actual_opening.get("id") if actual_opening.get("state")=="applied" else None,
                 "state": actual_opening.get("state") or ("needs_input" if requested_opening.get("hook_id") else "none"),
                 "reason": actual_opening.get("reason") or (style_failure or ""),
@@ -1647,7 +1812,7 @@ async def _run_render(upload_id: uuid.UUID, ws: uuid.UUID, attempt: str, mode: s
             }
             if sidecar.get("backdrop") or "backdrop_delivery" in (row.edit_plan or {}):
                 row.edit_plan = {**(row.edit_plan or {}), "backdrop_delivery": sidecar.get("backdrop")}
-            if studio_revision:
+            if studio_revision or actual_opening.get("state") == "applied":
                 row.edit_plan = {**(row.edit_plan or {}), "studio_opening":requested_opening, "studio_revisions":revisions}
             kept_s = sum(e - b for b, e in keep)
             what = (
@@ -2411,6 +2576,12 @@ async def edited_file(
         if not edited.is_file() or _read_render_sidecar(edited).get("render_ref") != revision:
             raise HTTPException(404, detail="This opening version is unavailable.")
     light = media.preview_path(edited)
+    if download:
+        # T-27469: what is saved is the edit at its speed (1.25x unless a note chose
+        # another); the player plays the edit itself at that speed.
+        fast = media.speed_path(edited, _read_render_sidecar(edited).get("speed"))
+        if fast != edited and fast.is_file() and fast.stat().st_mtime >= edited.stat().st_mtime:
+            return serve_video(request, fast, "video/mp4", fast.name, download=True)
     if preview and not download and light.exists() and light.stat().st_mtime >= edited.stat().st_mtime:
         edited = light
     return serve_video(request, edited, "video/mp4", edited.name, download=download)
@@ -2591,12 +2762,17 @@ async def recording_queue(
         for r in week.get("primary") or []
         if r.get("script_state") == "ready"
         and r.get("packet_id")
-        and (not r.get("filmed") or r["candidate_id"] == named)
+        # 11-Dec (T-28457): one recorded whose video is still coming from his phone is
+        # left out like a filmed one. Listed last it still read as "record this again".
+        and (not (r.get("filmed") or r.get("on_the_way")) or r["candidate_id"] == named)
     ]
     if candidate is not None and candidate not in {cid for cid, _ in wanted}:
         packet = await lineup_service.ready_script(db, ws, candidate)
         if packet is not None:
             wanted.append((candidate, packet.id))
+    # Only when he names it: marked, and last.
+    arriving = await lineup_service.on_the_way_candidate_ids(db, ws, [cid for cid, _ in wanted])
+    wanted.sort(key=lambda pair: pair[0] in arriving)
     rows = []
     for candidate_id, packet_id in wanted:
         candidate = await db.get(TopicCandidate, candidate_id)
@@ -2611,6 +2787,7 @@ async def recording_queue(
 
     hook_week = lineup_service.week_start_for(None).date().isoformat()
     owner_view = owner_proofs.allowed(ws, scoped_editor_workspace(editor_key))
+    pickable = {v["candidate_id"] for v in hook_library.week_videos(week)}
     for candidate, packet in rows:
         active = (
             await db.execute(
@@ -2633,6 +2810,19 @@ async def recording_queue(
         hook_number.attach(visual_hooks, packet)
         if owner_view:
             await owner_proofs.attach(ws, visual_hooks)
+        trend_formats = format_library.for_video(ws, hook_week, str(candidate.id), packet.id, packet.script_phrases)
+        # T-28433: with no visual hook on it, TCE recommends one before he records,
+        # unless a trend format opens it or he said no visual hook. Only a video the
+        # hook pick can reach (this week's, not filmed) gets the offer.
+        visual_offer = None
+        if not visual_hooks and str(candidate.id) in pickable:
+            script_text = " ".join(map(str, packet.script_phrases or [])).strip()
+            opening = hook_number.opening_text(packet).strip()
+            if opening and not script_text.startswith(opening):
+                script_text = f"{opening} {script_text}".strip()
+            visual_offer = hook_library.recommend(ws, str(candidate.id), script_text, has_format=bool(trend_formats))
+            if visual_offer is not None:
+                visual_offer["preview_url"] = f"hooks/{visual_offer['id']}/preview"
         ideas.append(
             {
                 "candidate_id": str(candidate.id),
@@ -2649,9 +2839,13 @@ async def recording_queue(
                 "packet_format": "v2" if packet.hook_options and packet.beats else "legacy",
                 "active_session_id": str(active.id) if active else None,
                 "active_session_status": active.status if active else None,
+                "on_the_way": candidate.id in arriving,
+                **recording_details(candidate, packet),
                 "visual_hooks": visual_hooks,
+                "visual_hook_offer": visual_offer,
+                "no_visual_hook": hook_library.no_visual(ws, str(candidate.id)),
                 # T-25834: the trend format on this video, step by step for the recording cards
-                "trend_formats": format_library.for_video(ws, hook_week, str(candidate.id), packet.id, packet.script_phrases),
+                "trend_formats": trend_formats,
             }
         )
     # 25-Nov: the studio's "To continue recording" tab. Videos he stopped partway
@@ -3033,10 +3227,10 @@ def _review_request(
         **({"persona": persona} if persona is not None else {}),
     )
     if voices is None:
-        return autoedit.review_prompt(words, context), system
+        return autoedit.review_prompt(words, context, language=language), system
     speakers = voices.speaker_names() if voices.known else None
     system += "\n\n" + autoedit.conversation_rules(voices.agent, known=voices.known)
-    return autoedit.review_prompt(words, context, speakers), system
+    return autoedit.review_prompt(words, context, speakers, language=language), system
 
 
 def _review_key(upload_id: uuid.UUID, prompt: str, system: str) -> str:
@@ -3487,6 +3681,7 @@ async def _qc_listen(
             edited, 0.0, duration_s, ws_url=url,
             language=_asr_language(ws),
             timeout_s=QC_LISTEN_TIMEOUT_S,
+            **_asr_hints(ws),
         )
     except Exception as exc:  # noqa: BLE001 - the check goes on without the second listen
         return None, f"the recogniser did not answer ({exc.__class__.__name__})"
@@ -3714,8 +3909,8 @@ async def _qc_measure(
         if plan_words and not uncut
         else None
     )
-    checks["captions"] = qc.check_captions(sidecar.get("captions"), expected)
-    playback = qc.caption_playback(sidecar.get("captions"), delivered_words)
+    checks["captions"] = qc.check_captions(sidecar.get("captions"), expected, workspace_language(ws))
+    playback = qc.caption_playback(sidecar.get("captions"), delivered_words, workspace_language(ws))
     checks["captions"]["playback_state"] = playback["state"]
     if playback.get("why"):
         checks["captions"]["playback_why"] = playback["why"]
@@ -4094,15 +4289,16 @@ async def _second_listen(upload_id: uuid.UUID, ws: uuid.UUID) -> None:
     for n, win in enumerate(wins, 1):
         await _note(
             upload_id, ws, "proofreading",
-            f"Listening again to stretch {n} of {len(wins)} the first pass may have misheard "
-            f"({win.why[0]})",
+            relisten.note_misheard(n, len(wins)),
         )
         if failures >= 3:
             heard.append(None)  # the worker is not answering: leave the rest as heard
             continue
         try:
-            res = await media.transcribe_clip(src, win.start, win.end, ws_url=url, **_clip_language(ws))
-            if main_language == "en" and not relisten.english(res):
+            res = await media.transcribe_clip(
+                src, win.start, win.end, ws_url=url, **_clip_language(ws), **_asr_hints(ws)
+            )
+            if relisten.checks_language(main_language) and not relisten.heard_in(res, main_language):
                 he = await media.transcribe_clip(src, win.start, win.end, ws_url=url, language="he")
                 res["hebrew"] = said(he)
                 if len(win.utts) > 1:
@@ -4111,12 +4307,11 @@ async def _second_listen(upload_id: uuid.UUID, ws: uuid.UUID) -> None:
                     for k, (a, b) in enumerate(relisten.utterance_clips(words, win), 1):
                         await _note(
                             upload_id, ws, "proofreading",
-                            f"Stretch {n} is not all English: hearing its line {k} of {len(win.utts)} "
-                            "on its own for which language it is",
+                            relisten.note_language(n, k, len(win.utts)),
                         )
                         try:
                             part = await media.transcribe_clip(src, a, b, ws_url=url)
-                            if not relisten.english(part):
+                            if not relisten.heard_in(part, main_language):
                                 part["hebrew"] = said(
                                     await media.transcribe_clip(src, a, b, ws_url=url, language="he")
                                 )
@@ -4141,7 +4336,7 @@ async def _second_listen(upload_id: uuid.UUID, ws: uuid.UUID) -> None:
         pairs = []
         for n, win in enumerate(restarts, 1):
             await _note(upload_id, ws, "proofreading",
-                        f"Listening to both takes around {qc.clock(win.split_s)} ({n} of {len(restarts)})")
+                        relisten.note_restart(win.split_s, n, len(restarts)))
             pair = []
             for a, b in ((win.start, win.split_s), (win.split_s, win.end)):
                 result = None
@@ -4257,7 +4452,9 @@ async def _hear_to_the_end_once(upload_id: uuid.UUID, ws: uuid.UUID) -> int:
             f"Listening to the rest of the original recording ({n} of {len(stretches)})",
         )
         try:
-            heard.append((a, b, await media.transcribe_clip(src, a, b, ws_url=url, **_clip_language(ws))))
+            heard.append((a, b, await media.transcribe_clip(
+                src, a, b, ws_url=url, **_clip_language(ws), **_asr_hints(ws)
+            )))
         except Exception:  # noqa: BLE001 - an unheard stretch leaves the words as they were
             failures += 1
     added = tail.place(words, heard)
@@ -4303,6 +4500,7 @@ async def auto_edit(upload_id: uuid.UUID, ws: uuid.UUID) -> None:
         return
     _auto_editing.add(upload_id)
     review_state = "skipped"
+    cut_short = False
     try:
         async with session_factory()() as s:
             row = await _load(s, upload_id, ws)
@@ -4332,15 +4530,22 @@ async def auto_edit(upload_id: uuid.UUID, ws: uuid.UUID) -> None:
             start_draft_posts(upload_id, ws)
     except Exception as exc:  # noqa: BLE001 - lands on the row
         await _note(upload_id, ws, "failed", f"Automatic edit stopped: {str(exc)[:300]}. The recording is safe.")
+    except asyncio.CancelledError:
+        # 16-Dec (T-29665): a release restart cancels this edit on its way down. The
+        # mark stays so the restart's resume carries the edit on; clearing it here left
+        # a just-recorded take with no words, and it was offered for recording again.
+        cut_short = True
+        raise
     finally:
         # Let go of the video in this process before its mark is cleared: a start that
         # finds no mark then never finds this edit still holding it (it would skip, and
         # leave the mark it just wrote with nothing running).
         _auto_editing.discard(upload_id)
-        async with session_factory()() as s:
-            row = await _load(s, upload_id, ws)
-            row.job_ids = [j for j in row.job_ids or [] if j != AUTO_MARK]
-            await s.commit()
+        if not cut_short:
+            async with session_factory()() as s:
+                row = await _load(s, upload_id, ws)
+                row.job_ids = [j for j in row.job_ids or [] if j != AUTO_MARK]
+                await s.commit()
     if review_state == "waiting":
         _spawn(_await_review(upload_id, ws))
 
@@ -4459,6 +4664,7 @@ async def _request_inputs(request_id: uuid.UUID, ws: uuid.UUID) -> dict[str, Any
             "denoise": ((row.edit_plan or {}).get("overrides") or {}).get("denoise"),
             "top_caption": ((row.edit_plan or {}).get("overrides") or {}).get("top_caption"),
             "caption_gap_s": ((row.edit_plan or {}).get("overrides") or {}).get("caption_gap_s"),
+            "speed": autoedit.speed_of((row.edit_plan or {}).get("overrides")),
             "context": await _script_context(s, ws, row),
             "speakers": await _speakers(row),
             "text": req.request,
@@ -4513,6 +4719,7 @@ async def _apply_request(
             plan["overrides"] = autoedit.merge_overrides(
                 plan.get("overrides"), cut, restore, hold, trim, denoise, top,
                 (result or {}).get("caption_gap_s"), (result or {}).get("caption_anchors"),
+                speed=(result or {}).get("speed"),
             )
             row.edit_plan = plan
             if result is not None and req is not None:
@@ -4630,6 +4837,7 @@ async def run_edit_request(request_id: uuid.UUID, ws: uuid.UUID) -> None:
                 end_s=got["end_s"], kept=got["kept"], marks=marks, history=got["history"],
                 speakers=got.get("speakers"), denoise_now=got.get("denoise"),
                 top_caption_now=got.get("top_caption"), laughs=got.get("laughs"),
+                speed_now=got.get("speed"),
             )
             system = autoedit.edit_request_system(await _persona(ws))
             try:
@@ -4656,6 +4864,7 @@ async def run_edit_request(request_id: uuid.UUID, ws: uuid.UUID) -> None:
             denoise = autoedit.noise_change(got.get("denoise"), out.get("denoise"))
             top = autoedit.top_caption_change(got.get("top_caption"), out.get("top_caption"))
             gap = autoedit.caption_gap_change(got.get("caption_gap_s"), out.get("caption_gap"))
+            speed = autoedit.speed_change(got.get("speed"), out.get("speed"))
             if gap is not None and not is_word_level(words):
                 await settle("needs_you", {"question": autoedit.CAPTION_WORD_TIMES_NEEDED})
                 return
@@ -4663,7 +4872,7 @@ async def run_edit_request(request_id: uuid.UUID, ws: uuid.UUID) -> None:
             if bad_anchors:
                 await settle("needs_you", {"question": ". ".join(bad_anchors)})
                 return
-            looks = top is not None or gap is not None or bool(anchors)
+            looks = top is not None or gap is not None or bool(anchors) or speed is not None
             if not (applied or cut or restore or hold or trim or denoise or looks) and str(out.get("reply") or "").strip():
                 # An answer, not a change (30-Sep: "the phone cut the 's' off 'course'; no
                 # cut can bring it back" is the whole answer, not a question back to him).
@@ -4696,6 +4905,7 @@ async def run_edit_request(request_id: uuid.UUID, ws: uuid.UUID) -> None:
                 "top_caption": top,
                 "caption_gap_s": gap,
                 "caption_anchors": anchors,
+                "speed": speed,
                 "file": f"/api/v1/production/uploads/{upload_id}/edited",
                 "correction_targets": delivery.correction_targets(words, applied),
                 "restore_words": delivery.restored_words(words, restore),
@@ -4961,6 +5171,7 @@ async def _talk_inputs(session_id: uuid.UUID, ws: uuid.UUID) -> dict[str, Any] |
             "laughs": laugh_rules.spans(plan),
             "denoise": (plan.get("overrides") or {}).get("denoise"),
             "top_caption": (plan.get("overrides") or {}).get("top_caption"),
+            "speed": autoedit.speed_of(plan.get("overrides")),
             "plan_moved": bool(watched) and bool(plan_keep) and kept is None,
             "context": await _script_context(s, ws, row),
             "speakers": await _speakers(row),
@@ -5106,6 +5317,7 @@ def _note_outcome(
             "top_caption": o.get("top_caption"),
             "caption_gap_s": o.get("caption_gap_s"),
             "caption_anchors": o.get("caption_anchors") or [],
+            "speed": o.get("speed"),
             **({"backdrop_scene": o["backdrop_scene"]} if o.get("backdrop_scene") else {}),
             "file": file_url,
         }
@@ -5299,6 +5511,7 @@ async def run_talk_session(session_id: uuid.UUID, ws: uuid.UUID) -> None:
                     kept=got["kept"], marks=marks, history=got["history"], plan_moved=got["plan_moved"],
                     speakers=got.get("speakers"), denoise_now=got.get("denoise"),
                     top_caption_now=got.get("top_caption"), laughs=got.get("laughs"),
+                    speed_now=got.get("speed"),
                 )
                 system = autoedit.edit_batch_system(await _persona(ws))
                 key = talk_key(session_id, prompt, system, got["attempt"])
@@ -5762,7 +5975,16 @@ async def resume_auto_work() -> None:
             # "If the leads are cheap..." on all four at once, a day before he chose.
             resume: dict[tuple[uuid.UUID, uuid.UUID, datetime | None], list[str]] = {}
             for pub in stuck:
-                if (pub.detail or "").endswith(" now"):
+                if hootsuite.message_id(pub.external_id):
+                    # 9-Dec (T-28067): Hootsuite gave it a message id: it is booked there.
+                    pub.status, pub.detail = "scheduled", "Scheduled in Hootsuite"
+                elif pub.detail == HOOTSUITE_BOOKING:
+                    pub.status = "failed"
+                    pub.detail = (
+                        "A restart stopped this while it was being booked in Hootsuite. Look in Hootsuite's "
+                        "planner before scheduling it again; it may be there already."
+                    )
+                elif (pub.detail or "").endswith(" now"):
                     pub.status = "failed"
                     pub.detail = (
                         "A restart stopped this while it was uploading. Check the platform before "
@@ -5805,10 +6027,35 @@ def _posts_from_tce(ws: uuid.UUID, persona: Any = None) -> bool:
     return not publishing.is_client_workspace(ws, persona)
 
 
+async def _hootsuite_routes(ws: uuid.UUID, db: AsyncSession | None = None) -> dict[str, dict[str, str]]:
+    """9-Dec (T-28067): a client's posts that go into ITS OWN Hootsuite (confirmed profile,
+    switched on), {platform: {profile_id, label}}. {} for everyone else, and whenever it
+    cannot be read: then the card stays on Download and Copy, exactly as before."""
+    if not hootsuite.enabled(ws):
+        return {}
+    try:
+        if db is not None:
+            return await hootsuite.routes(db, ws)
+        async with session_factory()() as s:
+            return await hootsuite.routes(s, ws)
+    except Exception:  # noqa: BLE001 - not read is not routed
+        _log.warning("hootsuite routes for %s could not be read", ws, exc_info=True)
+        return {}
+
+
+def _hootsuite_off(ws: uuid.UUID, off: list[str]) -> str:
+    names = " and ".join(publishing.LABELS.get(p, p) for p in off)
+    one = len(off) == 1
+    return (f"{names} {'is' if one else 'are'} not set up to go through your Hootsuite. Download the video and "
+            f"copy {'its' if one else 'their'} post instead.")
+
+
 def _no_owner_writer(ws: uuid.UUID, persona: Any) -> str | None:
     """Why a client's posts cannot be written now, or None. Its posts are written only
     by its own writer (copy_system(persona)); with no persona (no profile rows of its
     own) the owner's writer (COPY_SYSTEM, his name and rules) would run, so it never does."""
+    if persona is not None and getattr(persona, "placeholder", False):
+        persona = None  # 14-Dec (T-29120): no profile yet, so no voice to write posts in
     if persona is not None or not publishing.is_client_workspace(ws, None):
         return None
     if workspace_language(ws) == "he":
@@ -6081,7 +6328,8 @@ def _social_print(edited: Path) -> dict[str, Any]:
         size = os.fstat(f.fileno()).st_size
         for block in iter(lambda: f.read(1 << 20), b""):
             digest.update(block)
-    encode = " ".join(publishing.social_encode_args(Path("in"), Path("out")))
+    speed = _read_render_sidecar(edited).get("speed")
+    encode = " ".join(publishing.social_encode_args(Path("in"), Path("out"), speed))
     return {"edit_sha256": digest.hexdigest(), "edit_size": size,
             "encode": hashlib.sha256(encode.encode()).hexdigest()[:16]}
 
@@ -6116,8 +6364,10 @@ async def _pre_encode_social(upload_id: uuid.UUID, ws: uuid.UUID) -> None:
     """The upload copy, made while he is still looking at the edit. Never a stop and never a
     claim: whatever goes wrong here, his tap makes the copy the old way."""
     try:
-        if not settings.production_social_preencode or not _posts_from_tce(ws, await _persona(ws)):
-            return  # a client posts by hand: no copy is needed
+        if not settings.production_social_preencode:
+            return
+        if not _posts_from_tce(ws, await _persona(ws)) and not await _hootsuite_routes(ws):
+            return  # a client posts by hand: no copy is needed (one with Hootsuite does)
         ff = media.ffmpeg_path()
         async with session_factory()() as s:
             row = await _load(s, upload_id, ws)
@@ -6133,7 +6383,7 @@ async def _pre_encode_social(upload_id: uuid.UUID, ws: uuid.UUID) -> None:
                 return  # already made from this very edit
             stamp.unlink(missing_ok=True)  # whatever copy is there is no longer this edit's
             part = ready.with_name(f"{ready.name}.{os.getpid()}-{uuid.uuid4().hex[:8]}.part.mp4")
-            argv = [ff, *publishing.social_encode_args(edited, part)]
+            argv = [ff, *publishing.social_encode_args(edited, part, _read_render_sidecar(edited).get("speed"))]
             nice = shutil.which("nice")
             proc = await asyncio.create_subprocess_exec(
                 *([nice, "-n", "10", *argv] if nice else argv),
@@ -6177,7 +6427,7 @@ async def _social_copy(upload_id: uuid.UUID, ws: uuid.UUID) -> Path:
             raise RuntimeError("ffmpeg is not installed")
         tmp = out.with_name(f".{out.name}.part.mp4")
         proc = await asyncio.create_subprocess_exec(
-            ff, *publishing.social_encode_args(edited, tmp),
+            ff, *publishing.social_encode_args(edited, tmp, _read_render_sidecar(edited).get("speed")),
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
         )
         _o, err = await proc.communicate()
@@ -6261,16 +6511,38 @@ async def publish_video(
         async with rows:
             async with session_factory()() as s:
                 pub = (await _publications(s, ws, upload_id))[platform]
+                sent_ref = fields.pop("_submitted_render", None)
                 for k, v in fields.items():
                     setattr(pub, k, v)
+                if sent_ref:
+                    # Pin at scheduler handoff, before a later edit can replace render_ref.
+                    # A scheduled row contributes nothing until a public permalink is confirmed.
+                    from tce.hooks.studio_outcomes import pin
+                    current = (await s.execute(select(RecordingUpload).where(
+                        RecordingUpload.workspace_id == ws, RecordingUpload.id == upload_id
+                    ).with_for_update())).scalar_one_or_none()
+                    if current is not None and current.render_ref == sent_ref:
+                        pin(current, pub, sent_ref)
                 await s.commit()
 
     # Review 5-Oct: the schedule-* skills post to the owner's accounts. A client's post
     # left on "posting" (the restart resume path) never goes out through them.
+    # 9-Dec (T-28067): a client's post goes into ITS OWN Hootsuite only on a confirmed,
+    # switched-on profile; every other one stays as before. A row already scheduled in
+    # Hootsuite is never marked failed by this.
+    routed: dict[str, dict[str, str]] = {}
     if not _posts_from_tce(ws, await _persona(ws)):
-        for platform in platforms:
-            await mark(platform, status="failed", detail=client_posting_detail(ws))
-        return
+        routed = await _hootsuite_routes(ws)
+        for platform in [p for p in platforms if p not in routed]:
+            async with rows:
+                async with session_factory()() as s:
+                    pub = (await _publications(s, ws, upload_id)).get(platform)
+                    if pub is not None and pub.status == "posting":
+                        pub.status, pub.detail = "failed", client_posting_detail(ws)
+                        await s.commit()
+        platforms = [p for p in platforms if p in routed]
+        if not platforms:
+            return
 
     # Each platform once. One this process is posting already is waited for, then its row
     # is read again like every other: only what is still "posting" goes out.
@@ -6293,7 +6565,9 @@ async def publish_video(
         for platform in wanted:
             if platform not in live:
                 let_go(platform)  # out already, or stopped: nothing to post
-        if live:
+        if live and routed:
+            await _publish_hootsuite(upload_id, ws, live, at, mark, rows, routed)
+        elif live:
             await _publish_side_by_side(upload_id, ws, live, at, mark, rows, let_go)
     finally:
         for platform in wanted:
@@ -6346,6 +6620,9 @@ async def _publish_side_by_side(
             return
         if at:
             await mark(platform, status="scheduled", scheduled_for=at, external_id=result["row_id"],
+                       # LinkedIn retrieves a mutable URL asynchronously. Without a file
+                       # acknowledgement the upload cannot be credited to a particular cut.
+                       _submitted_render=opening_sent["render_ref"] if opening_sent and platform != "linkedin" else None,
                        detail=f"Scheduled for {at_iso}")
             return
         url = result["url"]
@@ -6385,6 +6662,87 @@ async def _publish_side_by_side(
             let_go(platform)  # a tap after this one may post it again (the route decides)
 
     await asyncio.gather(*(one(p) for p in platforms))
+
+
+HOOTSUITE_BOOKING = "Booking it in Hootsuite now"  # ends in " now": the restart rule reads it
+
+
+async def _publish_hootsuite(
+    upload_id: uuid.UUID, ws: uuid.UUID, platforms: list[str], at: datetime | None,
+    mark: Any, rows: asyncio.Lock, routed: dict[str, dict[str, str]],
+) -> None:
+    """9-Dec (T-28067): a client with its own Hootsuite connected. Each ticked post is
+    booked in HIS Hootsuite at the time he picked, on the profile confirmed for this person
+    and platform, and Hootsuite posts it then. One platform failing never touches another.
+
+    Never twice (design review point 6): a row holding a Hootsuite message id is booked
+    already and is never sent again; the id is written before the row says scheduled."""
+    if at is None:
+        for platform in platforms:
+            await mark(platform, status="failed", detail=(
+                "Hootsuite posts go out at a time you pick, and this one had none (or its time passed during "
+                "a restart). Pick a time and schedule it again."))
+        return
+    async with rows:
+        async with session_factory()() as s:
+            found = await _publications(s, ws, upload_id)
+            held = {p: hootsuite.message_id(found[p].external_id) for p in platforms if p in found}
+    todo = []
+    for platform in platforms:
+        if held.get(platform):
+            await mark(platform, status="scheduled", scheduled_for=at,
+                       detail=f"Scheduled in Hootsuite on {routed[platform]['label']}")
+        else:
+            todo.append(platform)
+    if not todo:
+        return
+    try:
+        for platform in todo:
+            await mark(platform, detail="Making the upload copy of the video")
+        social = await _social_copy(upload_id, ws)
+    except Exception as exc:  # noqa: BLE001
+        for platform in todo:
+            await mark(platform, status="failed", detail=str(exc)[:500])
+        return
+
+    async def book(platform: str) -> None:
+        async with rows:
+            async with session_factory()() as s:
+                pub = (await _publications(s, ws, upload_id))[platform]
+                if pub.status != "posting" or hootsuite.message_id(pub.external_id):
+                    return  # out already, booked already, or stopped meanwhile
+                copy = dict(pub.copy or {})
+        route = routed[platform]
+        await mark(platform, detail=f"Uploading the video to Hootsuite for {publishing.LABELS[platform]}")
+
+        async def booking() -> None:
+            await mark(platform, detail=HOOTSUITE_BOOKING)
+
+        try:
+            async with session_factory()() as s:
+                message = await hootsuite.schedule_video(
+                    s, ws, video=social, text=hootsuite.message_text(platform, copy),
+                    profile_id=route["profile_id"], at=at, before_booking=booking,
+                )
+        except hootsuite.HootsuiteError as exc:
+            await mark(platform, status="failed", detail=f"Did not go into Hootsuite: {exc}"[:1000])
+            hootsuite.tell_agent(
+                f"{hootsuite.person_name(ws)}'s {publishing.LABELS[platform]} post did not go into Hootsuite: {exc}. "
+                "It shows as Did not go out on the video card in TCE."
+            )
+            return
+        # The id first: from here on this row is never booked again, whatever happens next.
+        await mark(platform, external_id=hootsuite.MESSAGE_PREFIX + message)
+        await mark(platform, status="scheduled", scheduled_for=at,
+                   detail=f"Scheduled in Hootsuite on {route['label']}")
+
+    async def one(platform: str) -> None:
+        try:
+            await book(platform)
+        except Exception:  # noqa: BLE001 - its row keeps its last line; the restart rule reads it
+            _log.warning("booking %s on %s in Hootsuite stopped", upload_id, platform, exc_info=True)
+
+    await asyncio.gather(*(one(p) for p in todo))
 
 
 class PublishBody(BaseModel):
@@ -6443,6 +6801,10 @@ async def get_publishing(
 ):
     await _upload(db, ws, upload_id)
     await reconcile_linkedin(ws, upload_id)
+    async with session_factory()() as s:
+        from tce.editorial.library import settle_due_schedules
+
+        await settle_due_schedules(s, ws)
     await db.rollback()  # the reconcile wrote in its own session; read the rows fresh
     pubs = await _publications(db, ws, upload_id)
     persona = await _persona(ws, db)
@@ -6456,6 +6818,9 @@ async def get_publishing(
     }
     if not _posts_from_tce(ws, persona):
         out["post_by_hand"] = client_posting_detail(ws)
+        routed = await _hootsuite_routes(ws, db)
+        if routed:
+            out["hootsuite"] = {p: r["label"] for p, r in routed.items()}
     return out
 
 
@@ -6539,8 +6904,20 @@ async def publish_route(
     # workspace (a persona or its own language) right after its video is found.
     refuse_lane_workspace(ws, "Posting", "פרסום")
     row = await _upload(db, ws, upload_id)
+    # 9-Dec (T-28067): a client posts through TCE only into its own Hootsuite, only on a
+    # confirmed, switched-on profile, and only at a time it picks; anything else is refused
+    # exactly as before.
+    routed: dict[str, dict[str, str]] = {}
     if not _posts_from_tce(ws, await _persona(ws, db)):
-        raise HTTPException(status_code=409, detail=client_posting_detail(ws))
+        routed = await _hootsuite_routes(ws, db)
+        if not routed:
+            raise HTTPException(status_code=409, detail=client_posting_detail(ws))
+        off = [p for p in dict.fromkeys(body.platforms) if p not in routed]
+        if off:
+            raise HTTPException(status_code=409, detail=_hootsuite_off(ws, off))
+        if body.at is None:
+            raise HTTPException(status_code=409, detail=(
+                "Hootsuite posts go out at the time you pick. Choose a time at least 20 minutes ahead."))
     if not row.edited_path:
         raise HTTPException(status_code=409, detail="There is no edited video to post")
     # 28-Sep review: a post tapped while the video is being edited again would upload
@@ -6563,6 +6940,10 @@ async def publish_route(
         raise HTTPException(status_code=400, detail=f"Unknown platform: {', '.join(unknown)}")
     if body.at is not None:
         at = body.at.astimezone(UTC).replace(tzinfo=None) if body.at.tzinfo else body.at
+        if routed and at < _utcnow() + hootsuite.TAP_LEAD:
+            raise HTTPException(status_code=400, detail=(
+                "Schedule at least 20 minutes ahead: Hootsuite needs 15 minutes for a video, and it takes a few "
+                "minutes to upload."))
         if at < _utcnow() + timedelta(minutes=15):
             raise HTTPException(status_code=400, detail="Schedule at least 15 minutes ahead")
     else:

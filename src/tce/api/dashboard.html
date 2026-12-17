@@ -329,7 +329,11 @@ img{background:var(--card);border-radius:4px}
 .ed *{min-width:0}
 .ed-top{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;justify-content:space-between}
 .ed-week{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.ed-actions{display:flex;flex-wrap:wrap;gap:8px}
+.ed-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.ed-lengths:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;min-width:0;margin:0;padding:6px 10px;border:1px solid var(--border);border-radius:8px}
+.ed-lengths legend{font-size:12px;padding:0 4px;color:var(--text)}
+.ed-lengths label{display:flex;align-items:center;gap:5px;cursor:pointer;font-size:13px;min-height:32px}
+.ed-lengths input{width:16px;height:16px;margin:0;accent-color:var(--accent)}
 .ed-layout{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;align-items:start}
 @media(max-width:1100px){.ed-layout{grid-template-columns:minmax(0,1fr)}}
 .ed-side{display:flex;flex-direction:column;gap:16px}
@@ -10573,6 +10577,12 @@ function renderEditorial() {
     <div class="ed-actions">
       <button class="btn btn-blue" id="ed-collect-btn" onclick="edCollect()">Collect week</button>
       <button class="btn btn-blue" id="ed-extract-btn" onclick="edExtract()">Extract moments</button>
+      <fieldset id="ed-lengths" class="ed-lengths" hidden onchange="edRenderSelectState()">
+        <legend>Video length · Leave blank for any</legend>
+        <label><input type="checkbox" value="short"> Short · 10-20 sec</label>
+        <label><input type="checkbox" value="medium"> Medium · 30-60 sec</label>
+        <label><input type="checkbox" value="regular"> Regular · 2-3 min</label>
+      </fieldset>
       <button class="btn btn-primary" id="ed-select-btn" onclick="edSelect()">Select ideas</button>
     </div>
     <div id="ed-select-state" aria-live="polite"></div>
@@ -10665,11 +10675,19 @@ function edJobLabel(row) {
   if (row.shards && row.shards > 1) return 'Shard ' + (row.shard || 1) + ' of ' + row.shards;
   return row.kind === 'packet' ? 'Packet job' : 'Selection job';
 }
-function edSelectAction(job, maxCandidates) {
+function edRequestedLengths() {
+  const box = document.getElementById('ed-lengths');
+  if (!box || box.hidden) return [];
+  return Array.from(box.querySelectorAll('input:checked'), input => input.value);
+}
+function edSelectAction(job, maxCandidates, lengths = []) {
   if (job && job.state === 'running') return { label: 'Selecting...', disabled: true, resume: false, note: '' };
   if (!job || job.source !== 'durable') return { label: 'Select ideas', disabled: false, resume: false, note: '' };
   if (job.state === 'done') return { label: 'Select ideas again', disabled: false, resume: false, note: 'Starts a new selection run.' };
   if (!job.resumable) return { label: 'Start new selection', disabled: false, resume: false, note: 'The last run cannot be resumed; a new run starts fresh jobs.' };
+  if (job.scoped || [...(job.video_formats || [])].sort().join() !== [...lengths].sort().join()) {
+    return { label: 'Start new selection', disabled: false, resume: false, note: 'The last search had different filters. This starts a new search.' };
+  }
   if (job.max_candidates != null && job.max_candidates !== maxCandidates) {
     return { label: 'Start new selection', disabled: false, resume: false, note: 'The interrupted run asked for ' + job.max_candidates + ' ideas, so it cannot be resumed with ' + maxCandidates + '.' };
   }
@@ -10713,7 +10731,17 @@ function edRenderSelectState() {
   const el = document.getElementById('ed-select-state');
   const btn = document.getElementById('ed-select-btn');
   const job = ED.selectStatus && ED.selectStatus.job;
-  const action = edSelectAction(job, 6);
+  const box = document.getElementById('ed-lengths');
+  if (box) {
+    box.hidden = !ED.selectStatus?.can_choose_lengths;
+    if (!box.hidden && box.dataset.week !== ED.week) {
+      box.dataset.week = ED.week;
+      const saved = job && !job.scoped && (job.resumable || job.state === 'running') ? job.video_formats || [] : [];
+      for (const input of box.querySelectorAll('input')) input.checked = saved.includes(input.value);
+    }
+    box.disabled = !!(job && job.state === 'running');
+  }
+  const action = edSelectAction(job, 6, edRequestedLengths());
   if (btn && !btn.dataset.busy) {
     btn.textContent = action.label;
     btn.disabled = action.disabled;
@@ -10724,6 +10752,7 @@ function edRenderSelectState() {
   if (ED.selectStatusError) { el.innerHTML = '<div class="ed-panel"><div class="ed-err">Selection status unavailable: ' + edEsc(ED.selectStatusError) + '</div></div>'; return; }
   if (!job || job.state === 'idle') { el.innerHTML = ''; return; }
   let h = '<div class="ed-panel" id="ed-select-state-panel"><div class="ed-row"><strong>Idea selection</strong> ' + edBadge(edHuman(job.state), edStatusClass(job.state));
+  if (job.video_formats?.length) h += ' ' + edBadge(job.video_formats.map(k => edHuman(k)).join(' or '), 'ed-neutral');
   if (job.source === 'durable') h += ' ' + edBadge(job.resumable ? 'resumable' : (job.state === 'done' ? 'saved' : 'not resumable'), job.resumable ? 'ed-warn' : 'ed-neutral');
   h += '<div>' + edEsc(job.current_activity || '') + '</div>';
   if (job.detail) h += '<div class="ed-sub">' + edEsc(job.detail) + '</div>';
@@ -10892,7 +10921,10 @@ function edSelect() {
   const resuming = !!(btn && btn.dataset.resume);
   if (btn) btn.dataset.busy = '1';
   edRunAction('ed-select-btn', resuming ? 'Resuming selection...' : 'Starting selection...', async () => {
-    const r = await edApi('/editorial/select', { method: 'POST', body: JSON.stringify({ week_start: ED.week, max_candidates: 6 }) });
+    const lengths = edRequestedLengths();
+    const request = { week_start: ED.week, max_candidates: 6 };
+    if (lengths.length) request.video_formats = lengths;
+    const r = await edApi('/editorial/select', { method: 'POST', body: JSON.stringify(request) });
     ED._selecting = true;
     toast(r && r.resumed ? 'Resumed the interrupted selection run. Its existing jobs are reused, none duplicated.' : 'Selecting ideas. Live activity shows each step.');
     edPoll();
@@ -10918,13 +10950,15 @@ function edCandidate(id) { return ED.candidates.find(c => c.id === id); }
 function edCardHtml(c) {
   const open = ED.open.has(c.id);
   const gates = c.gates || {};
-  const gateVals = Object.values(gates);
+  const gateVals = Object.entries(gates).filter(([key]) => !key.startsWith('_')).map(([, gate]) => gate);
   const passed = gateVals.filter(g => g && g.pass).length;
   let h = '<div class="ed-card" id="ed-card-' + c.id + '">';
   h += '<button class="ed-card-head" aria-expanded="' + open + '" onclick="edToggle(\'' + c.id + '\')">';
   h += '<span class="ed-rank">' + edEsc(c.rank != null ? '#' + c.rank : '-') + '</span><span style="flex:1">';
   h += '<span class="ed-title" style="display:block">' + edEsc(c.title) + '</span><span class="ed-meta">';
   h += edBadge(edHuman(c.status), edStatusClass(c.status)) + edBadge('For ' + edHuman(c.audience), 'ed-neutral');
+  const length = { short: 'Short · 10-20 sec', medium: 'Medium · 30-60 sec', regular: 'Regular · 2-3 min' }[c.video_format];
+  if (length) h += edBadge(length, 'ed-neutral');
   h += edBadge(passed + ' of ' + (gateVals.length || 4) + ' gates passed', passed === gateVals.length && gateVals.length ? 'ed-ok' : 'ed-warn');
   h += edBadge((c.citations_private || []).length + ' citations', 'ed-neutral');
   if (c.freshness_role === 'news') h += edBadge('News: verify claims', 'ed-warn');

@@ -688,6 +688,10 @@ async def _write_packet_version(
         values["hook_options"] = hook_scripts.switch_options(
             options, packet.selected_hook_id, packet, str(chosen), target
         )
+        for option in values["hook_options"]:
+            option.pop("chosen_by", None)
+            if str(option.get("id")) == str(chosen):
+                option["chosen_by"] = "owner"
 
     highest = await db.execute(
         select(RecordingPacket.version)

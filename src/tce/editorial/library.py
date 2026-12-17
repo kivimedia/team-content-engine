@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tce.editorial import continuation
 from tce.editorial.common import ORIGIN_TECHNICAL_VALIDATION
 from tce.models.editorial import (
+    PublicationReceipt,
     RecordingPacket,
     RecordingUpload,
     TopicCandidate,
@@ -65,6 +66,8 @@ LIBRARY_FILTERS: dict[str, tuple[str, ...]] = {
     "newly_recorded": (),
     "pending_editing": (),
     "pending_publishing": (),
+    # 15-Dec: videos with an error, out of the four steps (ERROR_STAGE below).
+    "errors": (),
 }
 
 # 1-Dec (QC call): "being edited / unedited / unreviewed" confused a new user. The
@@ -79,7 +82,13 @@ STAGE_LABELS = {
     "pending_editing": "Pending editing",
     "pending_publishing": "Pending publishing",
     "published": "Published",
+    "errors": "Videos with an error",
 }
+# 15-Dec (Angel: "Talk with Jack, 24 Nov" and "Talk with TCE, 24 Nov" lost their video
+# while rendering and sat in the steps as if they could still be watched or posted): a
+# video that failed, or whose video file is not on the disk, is listed apart from the
+# four steps, so the pipeline only counts videos that can move on.
+ERROR_STAGE = "errors"
 # The chips over the steps. The other filters still answer (Today's "being edited"
 # card links to ?filter=editing), they are just not offered as chips any more.
 SHOWN_FILTERS = ("todo", "all", "archived")
@@ -99,6 +108,7 @@ FILTER_LABELS = {
     "newly_recorded": STAGE_LABELS["newly_recorded"],
     "pending_editing": STAGE_LABELS["pending_editing"],
     "pending_publishing": STAGE_LABELS["pending_publishing"],
+    "errors": STAGE_LABELS["errors"],
 }
 
 # What each stored state means in his words, not the pipeline's.
@@ -112,6 +122,7 @@ STATE_SENTENCES = {
     "planned": "The cut is planned and waiting to be rendered.",
     "needs_review": "The cut would change what you said. It needs your eyes.",
     "edited": "Edited and ready.",
+    # A failed video's card says failed_sentence(): checked, with the reason.
     "failed": "Something went wrong. The original recording is safe.",
 }
 
@@ -180,11 +191,103 @@ def never_edited_archive(upload: RecordingUpload) -> bool:
     return upload.archived_at is not None and _idle_and_never_edited(upload)
 
 
+def original_on_disk(upload: RecordingUpload) -> bool:
+    """Whether the recording he made is where TCE keeps it. Checked, never assumed."""
+    return bool(upload.storage_path) and Path(upload.storage_path).is_file()
+
+
+FAILED_SAFE = "Something went wrong. The original recording is safe."
+FAILED_MISSING = (
+    "Something went wrong, and the original recording is not where TCE keeps it. "
+    "Nothing more is done to it until it is found."
+)
+
+
+def failed_sentence(upload: RecordingUpload) -> str:
+    """9-Dec ("Talk with Jack, 24 Nov"): a failed video said "The original recording is
+    safe" without looking, and hid the reason it stopped. Now the reason is on the card,
+    and "safe" is said only when the original is on the disk."""
+    reason = (upload.status_detail or "").strip()
+    head = FAILED_SAFE if original_on_disk(upload) else FAILED_MISSING
+    if not reason:
+        return head
+    # The reason the step wrote ends with its own "The recording is safe." when it had a
+    # file; drop that claim so the sentence above, which checked, is the only one.
+    for claim in (" The recording is safe.", " The original upload is kept."):
+        reason = reason.replace(claim, "")
+    return f"{head} What happened: {reason.strip()}"[:600]
+
+
+# 14-Dec: a render the server restart cut off. The step wrote "Click Render edit to retry",
+# a button only the editor has; the Library card has none, so it says its own sentence
+# and offers Edit this now (the same auto-edit route) instead.
+INTERRUPTED_RETRY = (
+    "The edit stopped when the server restarted. The original recording is safe. "
+    "Tap Edit this now to try again."
+)
+INTERRUPTED_EDIT_KEPT = (
+    "The change stopped when the server restarted. Your last edit is kept. "
+    "Ask Jennifer for the change again."
+)
+INTERRUPTED_PLAIN = "The edit stopped when the server restarted. The original recording is safe."
+
+
+def interrupted_sentence(upload: RecordingUpload) -> str:
+    if not original_on_disk(upload):
+        return FAILED_MISSING
+    if offers_edit_now(upload):
+        return INTERRUPTED_RETRY
+    if upload.edited_path:
+        return INTERRUPTED_EDIT_KEPT
+    return INTERRUPTED_PLAIN
+
+
+EDIT_MISSING = (
+    "The edit's video file is missing. The original recording is safe: "
+    "Edit it again to make a new edit."
+)
+VIDEO_MISSING = (
+    "The video is missing: neither the edit nor the original recording is where TCE "
+    "keeps it. Nothing can be watched or posted until it is put back."
+)
+
+
+def video_missing(upload: RecordingUpload) -> bool:
+    """15-Dec: the video the card stands for is not on the disk. Checked, never assumed:
+    the edit when there is one, otherwise the original. Not while a step is running,
+    since a render writes the new edit before the card points at it."""
+    if upload.status in _LIVE_STATUSES:
+        return False
+    if upload.edited_path:
+        return not Path(upload.edited_path).is_file()
+    return bool(upload.storage_path) and not original_on_disk(upload)
+
+
+def has_error(upload: RecordingUpload) -> bool:
+    """Listed under Videos with an error: it failed, or its video is missing."""
+    return upload.status == "failed" or video_missing(upload)
+
+
+def missing_sentence(upload: RecordingUpload) -> str:
+    return EDIT_MISSING if original_on_disk(upload) else VIDEO_MISSING
+
+
 def offers_edit_now(upload: RecordingUpload) -> bool:
     """Archived without an edit, or (4-Oct review) a talk he brought back from Archived
     without one: Bring it back used to leave a card in Still to do that nothing would
     ever edit, with no button that does."""
     if never_edited_archive(upload):
+        return True
+    # 9-Dec: a first edit that failed left the card with no way to try again. With the
+    # original on the disk, one tap starts the edit afresh (the auto-edit route).
+    # 14-Dec: the same for one a server restart interrupted.
+    if (
+        upload.archived_at is None
+        and upload.status in ("failed", "interrupted")
+        and not upload.edited_path
+        and AUTO_EDIT_MARK not in (upload.job_ids or [])
+        and original_on_disk(upload)
+    ):
         return True
     return (
         upload.archived_at is None
@@ -319,6 +422,205 @@ def _publishing_module():
     return publishing
 
 
+# 3-Dec: a post scheduled on Instagram, Facebook or YouTube is handed to kmboards, which
+# posts it at its time and tells TCE nothing back. "Swap the networking event..." went out
+# on 2-Dec and still said Scheduled, its video under Pending publishing. Once its time is
+# this far behind us, it went out. LinkedIn is not guessed: kmboards is asked about it
+# (production.reconcile_linkedin), because "now" there is a queue, not a time.
+SCHEDULE_GRACE = timedelta(minutes=30)
+_GUESSED_PLATFORMS = ("instagram", "facebook", "youtube")
+# 3-Dec (T-27266): a guess can call a failed post Published, so each due post is asked
+# first (production.post_status). The guess stays only for a post the skill cannot be
+# asked about: no row id kept for it, or the skill would not answer. A post still not
+# confirmed is asked again at most every ASK_EVERY, a few at a time, so the library
+# never waits on many slow checks at once.
+ASK_EVERY = timedelta(minutes=5)
+_ASK_AT_ONCE = 6
+_last_asked: dict[uuid.UUID, datetime] = {}
+# 3-Dec (T-27266, second pass): before the asking went live, the guess had already called
+# 12 Facebook and 12 YouTube posts Published with nothing behind it. A Posted row the guess
+# made (no link, posted at exactly its scheduled time, a row id kept) from the last
+# RECHECK_WINDOW is asked once per run of the server too, after the scheduled ones: still
+# not out puts it back to Scheduled (it is then asked like any due post), failed shows
+# Failed with why, out keeps it Posted and adds the link when one comes back.
+RECHECK_WINDOW = timedelta(days=14)
+_rechecked: set[uuid.UUID] = set()
+
+# 14-Dec (T-29161): Angel's 14 Dec video reached Facebook and Facebook never made it
+# public, while Graph kept answering published=false with no error. It read "not
+# confirmed yet" for good and the Post button never came back. A video Facebook answers
+# for and holds unpublished this long past its time is Failed, so it can be posted again.
+FACEBOOK_HELD_LIMIT = timedelta(hours=2)
+
+PostCheck = Callable[[str, str], Awaitable[dict[str, Any] | None]]
+
+
+def _post_check() -> PostCheck:
+    from tce.production import post_status
+
+    return post_status.check_scheduled_post
+
+
+def _hootsuite_row(pub: VideoPublication) -> bool:
+    return str(pub.external_id or "").startswith("hootsuite:")
+
+
+async def _hootsuite_check(ws: uuid.UUID, external_id: str) -> dict[str, Any]:
+    """What Hootsuite says about one booked post, in a session of its own (a token refresh
+    commits the connection, never the rows being settled)."""
+    from tce.db.session import async_session
+    from tce.production import hootsuite
+
+    async with async_session() as s:
+        return await hootsuite.message_outcome(s, ws, external_id)
+
+
+def _fail(pub: VideoPublication, answer: dict[str, Any]) -> None:
+    label = PUBLISH_LABELS.get(pub.platform, pub.platform)
+    pub.status = "failed"
+    pub.detail = f"Did not go out on {label}: {answer.get('reason') or 'it did not say why'}"
+    _last_asked.pop(pub.id, None)
+
+
+def _held_too_long(pub: VideoPublication, answer: dict[str, Any] | None, now: datetime) -> bool:
+    """Facebook answered, holds the post unpublished, and its time is FACEBOOK_HELD_LIMIT
+    behind us. Never a post Facebook did not answer for, nor one booked in Hootsuite."""
+    return bool(
+        answer and answer.get("held") and pub.platform == "facebook" and not _hootsuite_row(pub)
+        and pub.scheduled_for is not None and now - pub.scheduled_for >= FACEBOOK_HELD_LIMIT
+    )
+
+
+def _held_reason() -> dict[str, Any]:
+    hours = int(FACEBOOK_HELD_LIMIT.total_seconds() // 3600)
+    return {"reason": f"Facebook had still not made it public {hours} hours after its time "
+                      "(it is held on the Page unpublished)"}
+
+
+def _not_confirmed(pub: VideoPublication, answer: dict[str, Any], now: datetime) -> None:
+    label = PUBLISH_LABELS.get(pub.platform, pub.platform)
+    mins = int((now - pub.scheduled_for).total_seconds() // 60)
+    why = f" ({answer['reason']})" if answer.get("reason") else ""
+    pub.detail = f"Not confirmed yet: {label} has not shown it as posted, {mins} minutes after its time{why}"
+
+
+async def settle_due_schedules(
+    db: AsyncSession, ws: uuid.UUID, *, now: datetime | None = None, check: PostCheck | None = None
+) -> int:
+    """Settle every scheduled post whose time has passed (by SCHEDULE_GRACE).
+
+    Asked first: Posted when the skill's record says it went out, Failed (with why) when
+    it says it did not, left Scheduled with a "not confirmed yet" line while it waits.
+    Guessed Posted only when it cannot be asked. A Posted row only the guess made is asked
+    once too (RECHECK_WINDOW); a confirmed Posted row is never moved back.
+    Times are stored as naive UTC, as the publish route writes them. Returns how many
+    rows changed status."""
+    now = now or datetime.now(UTC).replace(tzinfo=None)
+    due = (
+        await db.execute(
+            select(VideoPublication).where(
+                VideoPublication.workspace_id == ws,
+                VideoPublication.status == "scheduled",
+                VideoPublication.platform.in_(_GUESSED_PLATFORMS),
+                VideoPublication.scheduled_for.is_not(None),
+                VideoPublication.scheduled_for <= now - SCHEDULE_GRACE,
+            )
+        )
+    ).scalars().all()
+    check = check or _post_check()
+    askable = [p for p in due if p.external_id]
+    ask = [p for p in askable if now - _last_asked.get(p.id, datetime.min) >= ASK_EVERY][:_ASK_AT_ONCE]
+    guessed: list[VideoPublication] = []
+    if len(ask) < _ASK_AT_ONCE:
+        guessed = [
+            p for p in (
+                await db.execute(
+                    select(VideoPublication).where(
+                        VideoPublication.workspace_id == ws,
+                        VideoPublication.status == "posted",
+                        VideoPublication.platform.in_(_GUESSED_PLATFORMS),
+                        VideoPublication.external_id.is_not(None),
+                        VideoPublication.url.is_(None),
+                        VideoPublication.scheduled_for.is_not(None),
+                        VideoPublication.posted_at == VideoPublication.scheduled_for,
+                        VideoPublication.scheduled_for >= now - RECHECK_WINDOW,
+                        VideoPublication.scheduled_for <= now - SCHEDULE_GRACE,
+                    ).order_by(VideoPublication.scheduled_for.desc())
+                )
+            ).scalars().all()
+            if p.id not in _rechecked
+        ][: _ASK_AT_ONCE - len(ask)]
+    if not ask and not guessed and not due:
+        return 0
+    for pub in ask:
+        _last_asked[pub.id] = now
+    for pub in guessed:
+        _rechecked.add(pub.id)
+
+    async def _ask(pub: VideoPublication) -> dict[str, Any] | None:
+        # 9-Dec (T-28067): a post booked in the client's own Hootsuite is asked of Hootsuite,
+        # and never guessed: an answer that does not come leaves it Scheduled, waiting.
+        if _hootsuite_row(pub):
+            try:
+                return await _hootsuite_check(ws, str(pub.external_id))
+            except Exception:  # noqa: BLE001
+                return {"state": "waiting", "post_id": None, "url": None, "reason": "Hootsuite could not be asked just now"}
+        try:
+            return await check(pub.platform, str(pub.external_id))
+        except Exception:  # noqa: BLE001 - a check that broke is a check that did not answer
+            return None
+
+    asked = ask + guessed
+    answers = dict(zip((p.id for p in asked), await asyncio.gather(*(_ask(p) for p in asked)), strict=True))
+    changed = 0
+    touched = False
+    for pub in due:
+        if pub.external_id and pub.id not in answers:
+            continue  # asked a moment ago and still waiting; ask again later
+        answer = answers.get(pub.id)
+        state = answer["state"] if answer else "guess"
+        if state in ("posted", "guess"):
+            pub.status = "posted"
+            pub.posted_at = pub.scheduled_for
+            pub.detail = None
+            if answer and answer.get("url"):
+                pub.url = answer["url"]
+            _last_asked.pop(pub.id, None)
+            _rechecked.add(pub.id)  # settled here: asked, or the skill just would not answer
+            changed += 1
+        elif state == "failed":
+            _fail(pub, answer)
+            changed += 1
+        elif _held_too_long(pub, answer, now):
+            _fail(pub, _held_reason())
+            changed += 1
+        else:
+            _not_confirmed(pub, answer, now)
+        touched = True
+    for pub in guessed:
+        answer = answers.get(pub.id)
+        if not answer:
+            continue  # could not be asked: the guess stands, as it would for a new post
+        if answer["state"] == "posted":
+            if answer.get("url"):
+                pub.url = answer["url"]
+                touched = True
+        elif answer["state"] == "failed" or _held_too_long(pub, answer, now):
+            _fail(pub, answer if answer["state"] == "failed" else _held_reason())
+            changed += 1
+            touched = True
+        else:
+            pub.status = "scheduled"
+            pub.posted_at = None
+            _not_confirmed(pub, answer, now)
+            _last_asked[pub.id] = now
+            changed += 1
+            touched = True
+    if touched:
+        await db.commit()
+    return changed
+
+
 def _publishing_json(pubs: dict[str, VideoPublication]) -> list[dict[str, Any]]:
     """The four posts, in a fixed order; empty until they are written."""
     if not pubs:
@@ -341,6 +643,15 @@ def _publishing_json(pubs: dict[str, VideoPublication]) -> list[dict[str, Any]]:
             }
         )
     return out
+
+
+def _speed(upload: Any) -> float:
+    """The speed the edit plays at (T-27469); 1 before speeds or without an edit."""
+    from tce.production.media import speed_value
+
+    if not getattr(upload, "edited_path", None):
+        return 1.0
+    return speed_value((getattr(upload, "edit_plan", None) or {}).get("rendered_speed"))
 
 
 def _has_preview(upload: RecordingUpload) -> bool:
@@ -462,7 +773,7 @@ def issue_sentence(issue: Any) -> str:
         if m:
             return (
                 f'The take at {m["at"]} ("{m["said"]}") says "{m["neg"]}", and the take the cut keeps at '
-                f'{m["kat"]} ("{m["kept"]}") does not. Keep what you said, or use the script line?'
+                f'{m["kat"]} ("{m["kept"]}") does not.'
             )
     elif kind == "script_order":
         m = _SCRIPT_ORDER.match(detail)
@@ -505,13 +816,20 @@ def meaning_hold(upload: Any) -> dict[str, Any] | None:
     issues = [i for i in (check.get("issues") or []) if isinstance(i, dict)]
     if not issues:
         return None
+    can_use_script = any(i.get("kind") == "negation_differs_from_script" for i in issues)
+    sentence = issue_sentence(issues[0])
+    if not can_use_script:
+        # 14-Dec (James, new-client test): the card asked a two-way question with one
+        # button under it. Without a script line to use, the other way is the
+        # Request an editing change button the card already shows.
+        sentence = sentence.rstrip() + " Keep what you said, or press Request an editing change."
     return {
-        "sentence": issue_sentence(issues[0]),
+        "sentence": sentence,
         "choices": [
             {"key": "keep_mine", "label": "Keep what I said"},
             {"key": "use_script", "label": "Use the script line"},
         ],
-        "can_use_script": any(i.get("kind") == "negation_differs_from_script" for i in issues),
+        "can_use_script": can_use_script,
     }
 
 
@@ -520,6 +838,7 @@ async def list_library(
 ) -> dict[str, Any]:
     if filter_key not in LIBRARY_FILTERS:
         raise LibraryError("bad_filter", f"unknown filter {filter_key}", status=400)
+    await settle_due_schedules(db, ws)
 
     # A synthetic take proving the pipeline works is not something he recorded,
     # and it must not sit in his library looking like one. The older /recorded
@@ -643,18 +962,40 @@ async def list_library(
 
     # 26-Sep: the posts for each edited video, and whether they went out.
     pubs = await db.execute(select(VideoPublication).where(VideoPublication.workspace_id == ws))
+    from tce.hooks import opening_readback
+
+    instagram_results = opening_readback.for_library(ws)
     pubs_by_upload: dict[uuid.UUID, dict[str, VideoPublication]] = {}
     for pub in pubs.scalars().all():
         pubs_by_upload.setdefault(pub.upload_id, {})[pub.platform] = pub
 
     # Count a posted video once across platforms. Manual receipts historically identify
     # the topic, so choose one current take for that topic, never all of its recordings.
-    posted_ids = {uid for uid, platforms in pubs_by_upload.items()
-                  if any(p.status == "posted" for p in platforms.values())}
+    # 11-Dec: a scheduled post has gone out as far as he is concerned - it moves to
+    # Published, where its card says the date it goes (or went) out.
+    delivered_ids = {uid for uid, platforms in pubs_by_upload.items()
+                     if any(p.status == "posted" for p in platforms.values())}
+    posted_ids = delivered_ids | {uid for uid, platforms in pubs_by_upload.items()
+                                  if any(p.status == "scheduled" for p in platforms.values())}
     scheduled_ids = {uid for uid, platforms in pubs_by_upload.items()
                      if any(p.status in ("scheduled", "posting") for p in platforms.values())}
-    published_topics = {u.candidate_id for u in uploads if u.id in posted_ids}
+    # 15-Dec: only a delivered post closes its topic. While one take is only scheduled, the
+    # topic's other takes stay on their own steps: the post can still be refused.
+    published_topics = {u.candidate_id for u in uploads if u.id in delivered_ids}
     manual_topics = out_candidates - published_topics
+    # The date a hand-recorded publication went out, per topic (earliest receipt).
+    receipt_dates: dict[uuid.UUID, datetime] = {}
+    if manual_topics:
+        rows = await db.execute(
+            select(PublicationReceipt.candidate_id, PublicationReceipt.published_at).where(
+                PublicationReceipt.workspace_id == ws,
+                PublicationReceipt.candidate_id.in_(manual_topics),
+                PublicationReceipt.published_at.is_not(None),
+            )
+        )
+        for cid, at in rows.all():
+            if cid not in receipt_dates or at < receipt_dates[cid]:
+                receipt_dates[cid] = at
     current_takes = [u for u in uploads if u.status != "superseded" and not continuation.is_continuing(u)]
     # Uploads are already newest first. Prefer a finished, unarchived take for the receipt.
     for u in sorted(current_takes, key=lambda u: (u.archived_at is not None, not bool(u.edited_path))):
@@ -689,7 +1030,7 @@ async def list_library(
     stage_of = {
         u.id: library_stage(
             u, published=u.id in posted_ids, working=u.id in working, asked=u.id in evidence_of_review,
-            queued=u.id in scheduled_ids
+            queued=u.id in scheduled_ids, errored=has_error(u)
         )
         for u in uploads
     }
@@ -721,7 +1062,7 @@ async def list_library(
             continue
         published = upload.id in posted_ids
         stage = stage_of[upload.id]
-        if filter_key in STAGES and stage != filter_key:
+        if filter_key in COUNT_KINDS and stage != filter_key:
             continue
         if published and filter_key not in ("published", "all", "archived"):
             continue
@@ -743,6 +1084,13 @@ async def list_library(
                     # 4-Oct: archived without an edit says so, and what brings it back.
                     else ARCHIVED_UNEDITED
                     if never_edited_archive(upload) and upload.status == "uploaded"
+                    else failed_sentence(upload)
+                    if upload.status == "failed"
+                    else interrupted_sentence(upload)
+                    if upload.status == "interrupted"
+                    # 15-Dec: a video whose file is gone says so, not "Edited and ready".
+                    else missing_sentence(upload)
+                    if video_missing(upload)
                     else qc_hold(upload) or STATE_SENTENCES.get(upload.status, upload.status_detail or "")
                 ),
                 # What her check found on this render: "Checked by Jennifer" and its numbers.
@@ -758,7 +1106,9 @@ async def list_library(
                 "has_preview": _has_preview(upload),
                 # 30-Sep: the render he would be watching; the player puts it on the address.
                 "render_ref": upload.render_ref if upload.edited_path else None,
+                "speed": _speed(upload),
                 "publishing": _publishing_json(pubs_by_upload.get(upload.id, {})),
+                "instagram_result": instagram_results.get(str(upload.id)),
                 # 9-Nov: where a tap on Write the posts stands, so the card says it
                 # after he leaves and comes back (writing, waiting, or why it failed).
                 "posts_writing": _publishing_module().write_state(upload.id),
@@ -773,6 +1123,11 @@ async def list_library(
                 "recent_take": _is_recent_take(upload),
                 "archived": upload.archived_at is not None,
                 "published": published,
+                # 11-Dec: the day it went out, or the day it is scheduled to.
+                **publish_dates(
+                    pubs_by_upload.get(upload.id, {}),
+                    receipt_dates.get(upload.candidate_id) if published else None,
+                ),
                 # 1-Dec: which of the four steps it is on, and whether he has watched it.
                 "stage": None if upload.id in earlier_ids else stage,
                 "stage_label": STAGE_LABELS[stage],
@@ -808,6 +1163,36 @@ async def list_library(
     }
 
 
+def publish_dates(
+    pubs: dict[str, VideoPublication], receipt_at: datetime | None = None, now: datetime | None = None
+) -> dict[str, Any]:
+    """11-Dec: when a video went out, or when it will.
+
+    A delivered post went out on its posted_at (settle_due_schedules writes it once the
+    platform confirms a scheduled post). If one exists the video is "published" on the
+    earliest; otherwise a scheduled post keeps it "scheduled", with the earliest time it
+    is booked for - including one past its time the platform has not confirmed yet
+    (T-27266: a refused post must never read Published). A publication he recorded by
+    hand counts with its receipt's date.
+    """
+    out_on: list[datetime] = [receipt_at] if receipt_at else []
+    booked: list[datetime] = []
+    for pub in pubs.values():
+        if pub.status == "posted":
+            at = pub.posted_at or pub.scheduled_for
+            if at:
+                out_on.append(at)
+        elif pub.status == "scheduled" and pub.scheduled_for:
+            booked.append(pub.scheduled_for)
+    if out_on:
+        return {"publish_state": "published", "published_on": _iso(min(out_on)), "scheduled_for": None}
+    if any(p.status == "scheduled" for p in pubs.values()):
+        return {"publish_state": "scheduled", "published_on": None, "scheduled_for": _iso(min(booked)) if booked else None}
+    if any(p.status == "posted" for p in pubs.values()) or receipt_at is not None:
+        return {"publish_state": "published", "published_on": None, "scheduled_for": None}
+    return {"publish_state": None, "published_on": None, "scheduled_for": None}
+
+
 def _with_send_back(
     actions: list[dict[str, str]], upload: RecordingUpload, published: bool
 ) -> list[dict[str, str]]:
@@ -826,15 +1211,23 @@ def _with_send_back(
 
 # 1-Dec (QC call): the four steps over the Library's cards replace the 18-Oct tiles
 # ("being edited / unedited / unreviewed": "confusing for a new user").
-COUNT_KINDS = STAGES
+# 15-Dec: and the videos with an error, counted apart from the four steps.
+COUNT_KINDS = (*STAGES, ERROR_STAGE)
 
 
 def library_stage(
-    upload: RecordingUpload, *, published: bool, working: bool = False, asked: bool = False, queued: bool = False
+    upload: RecordingUpload,
+    *,
+    published: bool,
+    working: bool = False,
+    asked: bool = False,
+    queued: bool = False,
+    errored: bool = False,
 ) -> str:
     """Which of the four steps a video is on. Ziv, 1-Dec:
 
-    - Published: a platform delivered a post or the owner recorded publication. This is
+    - Published: a platform delivered a post, a post is scheduled (11-Dec: whether its
+      time has come or not; the card says which), or the owner recorded publication. This is
       checked first and nothing else is looked at, so a video that went out never falls
       back into an earlier step, whatever is done to it afterwards.
     - Newly recorded: everything he records, until he has watched it once (the edit
@@ -846,9 +1239,14 @@ def library_stage(
       video back here from Pending publishing.
     - Pending publishing: watched and edited, nothing being changed. Where a change he
       asked for lands once it is made; never back to Newly recorded.
+    - Videos with an error (15-Dec): it failed or its video is missing (`errored`,
+      has_error). Apart from the four steps; checked after Published, so a video that
+      went out stays Published, and a scheduled one stays where it is.
     """
     if published:
         return "published"
+    if errored and not queued:
+        return ERROR_STAGE
     if upload.reviewed_at is None and not asked and not queued:
         return "newly_recorded"
     if queued and not working:
@@ -882,6 +1280,9 @@ async def mark_watched(db: AsyncSession, ws: uuid.UUID, upload_id: uuid.UUID) ->
     return upload
 
 
+OWNER_SCHEDULE_TIMEZONE = "Asia/Jerusalem"
+
+
 async def _post_by_hand(db: AsyncSession, ws: uuid.UUID) -> dict[str, Any]:
     """5-Oct: a client workspace downloads its finished video and copies its posts; TCE
     never posts for it. {"post_by_hand": what he reads} for a client, {} for the owner,
@@ -891,10 +1292,34 @@ async def _post_by_hand(db: AsyncSession, ws: uuid.UUID) -> dict[str, Any]:
     from tce.production import publishing
 
     if ws in owner_workspace_ids():
-        return {}
+        # 9-Dec: the owner's schedule box is on his clock (Israel), whoever's browser
+        # schedules it; every other workspace keeps the browser's own clock.
+        return {"schedule_timezone": OWNER_SCHEDULE_TIMEZONE}
     if not publishing.is_client_workspace(ws, await load_persona(db, ws)):
         return {}
-    return {"post_by_hand": publishing.client_posting_detail(workspace_language(ws))}
+    out: dict[str, Any] = {"post_by_hand": publishing.client_posting_detail(workspace_language(ws))}
+    # 9-Dec (T-28067): the posts that go into its own Hootsuite, {platform: "profile (network)"}.
+    routed = await _hootsuite_routes(db, ws)
+    if routed:
+        out["hootsuite"] = {p: r["label"] for p, r in routed.items()}
+        names = " and ".join(PUBLISH_LABELS[p].split(" ")[0] for p in PUBLISH_ORDER if p in routed)
+        out["post_by_hand"] = (
+            f"{names} {'goes' if len(routed) == 1 else 'go'} into your Hootsuite at the time you pick, and "
+            "Hootsuite posts it then. For the others, download the video and copy the post."
+        )
+    return out
+
+
+async def _hootsuite_routes(db: AsyncSession, ws: uuid.UUID) -> dict[str, dict[str, str]]:
+    """The client's posts that go through its own Hootsuite; {} when none or unreadable."""
+    from tce.production import hootsuite
+
+    if not hootsuite.enabled(ws):
+        return {}
+    try:
+        return await hootsuite.routes(db, ws)
+    except Exception:  # noqa: BLE001 - not read is not routed: Download and Copy, as before
+        return {}
 
 
 # ---------------------------------------------------------------------------
@@ -1595,6 +2020,7 @@ def sitting_to_json(
         "state": sitting.state,
         "render_ref": sitting.render_ref,
         "file_url": edit_file_url(upload, sitting.render_ref),
+        "speed": _speed(upload),
         "edit_length_s": round(edit_length(keep), 3),
         "last_seen": _iso(sitting.last_seen),
         "submitted_at": _iso(sitting.submitted_at),

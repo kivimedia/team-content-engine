@@ -155,8 +155,17 @@ async def make_video(sm: Any, ws: uuid.UUID, fmt: Format, idea_at: str, lines: d
         already_made = str(episode) in episodes if fmt.id == "progress-series" else bool(want.get("production"))
         if (idea.get("confirm") or episode > 1) and not confirmed and not already_made:
             raise library.HookError("confirm_facts", "Confirm your facts and spoken lines before making the video.", 422)
-        proposed = {step.get("step"): step.get("say") or step.get("line") for step in idea.get("steps") or []}
+        proposed = {step.get("step"): step.get("say", step.get("line")) for step in idea.get("steps") or []}
+        if any("say" in row for row in idea.get("steps") or []):
+            proposed = {row["step"]: row.get("say") for row in idea["steps"]}
+            if not all(str(v or "").strip() for v in proposed.values()):
+                raise library.HookError("missing_speech", "Refresh this idea for complete spoken lines.", 422)
         clean = format_library.clean_lines(fmt, lines if lines is not None else proposed)
+        # T-29310: the edit-only parts (the interviewer's question, the icon) ride with the
+        # script for the edit and never become a spoken line on the prompter.
+        post = format_library.clean_post(fmt, {
+            row.get("step"): row for row in idea.get("steps") or [] if row.get("step") in clean
+        })
         saved_sources = list(dict.fromkeys([*idea.get("source_ids", []), *source_ids]))
         identity = f"trend:{fmt.id}:{version}"
         title = idea["topic"]
@@ -168,7 +177,9 @@ async def make_video(sm: Any, ws: uuid.UUID, fmt: Format, idea_at: str, lines: d
                 if not already_made and (not lines or clean == prior):
                     raise library.HookError("episode_update", "Add the actual progress you want to show in this episode.", 422)
                 identity += f":episode:{episode}"
-        plan = {"format_id": fmt.id, "idea_at": idea_at, "pillar": idea.get("pillar"),
+        plan = {"format_id": fmt.id, "post": post, "idea_at": idea_at, "pillar": idea.get("pillar"),
+                "reference_ids": saved_sources, "started_at": datetime.now(UTC).isoformat(),
+                "edits": sum(clean[k] != proposed.get(k) for k in clean),
                 "source_ids": saved_sources, "lines": clean, "confirmation": list(idea.get("confirm") or []),
                 "asset_mode": asset_mode, "source_credit": source_credit.strip()[:120]}
         result = await _save(sm, ws, identity, title, idea["idea"], list(clean.values()), plan,
@@ -182,7 +193,7 @@ async def make_video(sm: Any, ws: uuid.UUID, fmt: Format, idea_at: str, lines: d
                 truth = (row.gates or {})["_studio_draft"]
             data["format_packets"][result["packet_id"]] = {
                 "format_id": fmt.id, "candidate_id": result["candidate_id"], "packet_id": result["packet_id"],
-                "script": {"state": "approved", "lines": truth["lines"]},
+                "script": {"state": "approved", "lines": truth["lines"], "post": truth.get("post") or {}},
                 "asset_mode": truth["asset_mode"], "source_credit": truth["source_credit"],
             }
         persisted = data["format_packets"][result["packet_id"]]
