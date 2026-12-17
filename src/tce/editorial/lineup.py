@@ -92,6 +92,16 @@ LANE_LABELS = {
     "dance_floor_stories": "Stories from the Dance Floor",
     "wedding_news": "Weddings in the News",
     "party_craft": "The Craft of a Great Party",
+    # The family_home profiles' lanes (17-Dec): each one's three approved pillars, in the
+    # language she works in, and the ideas she says herself.
+    "family_decision": "La décision",
+    "why_israel_now": "Pourquoi l'Alyah, pourquoi maintenant",
+    "family_questions": "Les questions des familles",
+    "her_ideas_fr": "Mes idées",
+    "buying_steps": "הרכישה, צעד אחר צעד",
+    "homes_they_love": "הפרויקטים שמשפחות מצרפת אוהבות",
+    "after_the_keys": "אחרי המפתח",
+    "her_ideas_he": "הרעיונות שלי",
 }
 
 
@@ -1447,6 +1457,14 @@ async def lineup_to_json(
             extra = f"{source_counts['other']} other idea"
             ending = "s" if source_counts["other"] != 1 else ""
             mix = " · ".join(filter(None, (mix, extra + ending)))
+
+    else:
+        from tce.editorial.lane_profile import planned_length
+
+        for row in rendered:
+            candidate = candidates.get(uuid.UUID(row["candidate_id"])) if row["candidate_id"] else None
+            if length := planned_length(candidate):
+                row["video_format"] = row["video_length"] = length
 
     return {
         "lineup_id": str(lineup.id),

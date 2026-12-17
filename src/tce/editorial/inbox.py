@@ -38,6 +38,7 @@ from tce.editorial.common import (
     ORIGIN_SELECTOR_REJECTED,
     ORIGIN_TECHNICAL_VALIDATION,
 )
+from tce.editorial.lane_profile import PILLAR_KINDS
 from tce.editorial.lineup import (
     LANE_LABELS,
     filmed_candidate_ids,
@@ -356,11 +357,11 @@ def _provenance(candidate: TopicCandidate) -> str:
     cites = [c for c in (candidate.citations_private or []) if isinstance(c, dict)]
     titles: list[str] = []
     for cite in cites:
-        if cite.get("source_kind") in ("standing_fact", "spoken_idea"):
+        if cite.get("source_kind") in ("standing_fact", "spoken_idea", *PILLAR_KINDS):
             # One synthetic source holds every standing fact; its title says
             # nothing about where this idea came from. A spoken idea's title IS the
             # idea, so naming it repeats the card's own title (the "From Your idea"
-            # tag already says where it came from).
+            # tag already says where it came from). So is an approved pillar idea's.
             continue
         # The selector stores `source_title`. Reading only `title` left this line
         # empty on every selector idea until 14-Oct.
@@ -434,7 +435,7 @@ async def list_topics(
     offset: int = 0,
 ) -> dict[str, Any]:
     """The inbox. Read-only: no brief row is written by looking at the list."""
-    from tce.editorial import news_rules
+    from tce.editorial import lane_profile, news_rules
 
     owner = news_rules.owner_policy(ws)
     if owner and filter_key == "evergreen":
@@ -510,9 +511,13 @@ async def list_topics(
         if not _matches(filter_key, candidate, decision):
             continue
         row = _row_to_json(candidate, brief, decision, counts.get(candidate.id, 0))
+        if not owner and (length := lane_profile.planned_length(candidate)):
+            row["video_format"] = row["video_length"] = length
         row.update(progress)
         rows.append(row)
 
+    if not owner and video_formats:
+        rows = [r for r in rows if r.get("video_length") in video_formats]
     if owner and filter_key == "best":
         rows.sort(key=lambda r: r.get("pitch_revision", {}).get("updated_at", ""), reverse=True)
     by_id = {c.id: c for c in candidates}

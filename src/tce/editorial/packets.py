@@ -1013,7 +1013,9 @@ async def build_packet(
         news_block, news_format = await news_block_for(session, ws, cand)
         try:
             if lane_ws:
-                clean = lane_packets.validate(data, lane, news_terms=news_terms)
+                clean = lane_packets.validate(
+                    data, lane, news_terms=news_terms, length=lane_profile.planned_length(cand)
+                )
             else:
                 clean = validate_packet_output(
                     data, news_terms=news_terms, forbid_asks=True, video_format=target_length

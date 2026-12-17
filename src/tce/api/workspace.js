@@ -348,7 +348,7 @@
   function takeFilterFromUrl() {
     var query = new URLSearchParams(window.location.search);
     var name = parse().name;
-    if (!window.TCE_SCOPED && (name === "topics" || name === "week")) {
+    if (!noLengths() && (name === "topics" || name === "week")) {
       var requested = (query.get("video_formats") || "").split(",");
       state.lengthFilters[name] = Object.keys(lengths).filter(function (key) { return requested.indexOf(key) >= 0; });
     }
@@ -453,7 +453,8 @@
       html += '<p class="notice">' + esc(data.worker.detail) + "</p>";
     }
 
-    if (!owner || action.key !== "record") {
+    // Home already offers the first script to a client who may record without one (17-Dec).
+    if (action.key !== "record" || (!owner && !window.TCE_SOLO)) {
       html += '<button class="next-action" type="button" data-go="' + esc(action.href || "/topics") + '">'
         + "<strong>" + esc(action.label || "Choose this week's topics") + "</strong>"
         + "<span>" + esc(action.detail || "") + "</span></button>";
@@ -505,6 +506,19 @@
     return html;
   }
 
+  /* 17-Dec (Ziv, showing the app to two clients): "on Home you can just press and start
+     recording, with a script or without one". The first script ready to film, then the
+     camera alone. */
+  function clientRecordNow(primary) {
+    var first = (primary || []).filter(toFilmNow)[0];
+    return '<section class="creator-desk client-record"><p class="record-now">Record a video</p>'
+      + (first ? '<h2>' + esc(first.title) + '</h2>' + recordingLength(first)
+          + '<a class="creator-primary" href="' + prefix + '/record?candidate=' + encodeURIComponent(first.candidate_id)
+          + '"><span aria-hidden="true"></span>Record this script</a>' : "")
+      + '<a class="creator-solo' + (first ? "" : " creator-primary") + '" href="' + prefix
+      + '/record/solo">Record without a script</a></section>';
+  }
+
   async function renderToday() {
     var view = $("view");
     var owner = !window.TCE_SCOPED;
@@ -526,6 +540,8 @@
     var counts = data.attention || {};
     if (!owner) {
       await refreshTodayDetails(shell, data, false);
+      // 17-Dec: a client who may record without a script starts from Home, with or without one.
+      if (window.TCE_SOLO && shell.isConnected) shell.insertAdjacentHTML("afterbegin", clientRecordNow((data.week || {}).primary));
       if (window.TCE_STUDIO_PILOT && shell.isConnected) shell.insertAdjacentHTML("afterbegin", '<a class="btn primary make-entry" href="make" data-go="/make">Make one video</a>');
       if (shell.isConnected) status(counts.waiting + " " + plural(counts.waiting, "idea") + " waiting");
       return;
@@ -877,6 +893,7 @@
       html += '<div class="chips" role="group" aria-label="Filter topics">';
       filters.forEach(function (f) { html += chip(f); });
       html += "</div>";
+      html += lengthChips("topics");
     }
 
     if (ownerFilters && data.filter === "improve" && data.total) {
@@ -1184,11 +1201,14 @@
 
   // Format is independent of where the topic came from. Only the owner's API
   // returns format_targets. Client pages keep their existing recording list.
-  var lengths = {
+  // 17-Dec: a client workspace whose ideas carry a planned length (its lane profile) brings
+  // its own three names and seconds in its own language. Any other client sees no length.
+  var lengths = window.TCE_LENGTHS || {
     short: ["Short", "10–20 sec", "One move. Show the payoff."],
     medium: ["Medium", "30–60 sec", "Teach a rule with an example and a check."],
     regular: ["Regular", "2–3 min", "Tell the story with its evidence and tradeoffs."]
   };
+  function noLengths() { return !!window.TCE_SCOPED && !window.TCE_LENGTHS; }
 
   // Both forms use the same checked idea pipeline as Talk. Their progress
   // survives moving around the workspace while a search is running.
@@ -1292,7 +1312,7 @@
   // A length is independent of source and status. Multi-select works with
   // pagination because Topics filters at the server. The week is already local.
   function lengthChips(page) {
-    if (window.TCE_SCOPED) return "";
+    if (noLengths()) return "";
     var selected = state.lengthFilters[page];
     var html = '<div class="filter-group length-filters"><p class="filter-group-label">Video length</p>'
       + '<div class="chips" role="group" aria-label="Filter by video length">';
@@ -1308,7 +1328,7 @@
   function filterLengths(key) {
     var page = state.route;
     var selected = state.lengthFilters[page];
-    if (!selected || window.TCE_SCOPED) return;
+    if (!selected || noLengths()) return;
     if (!key) selected.length = 0;
     else if (selected.indexOf(key) >= 0) selected.splice(selected.indexOf(key), 1);
     else selected.push(key);
@@ -1329,7 +1349,7 @@
   // label on Today and in the batch picker needs these length details.
   function recordingLength(item) {
     var kind = lengths[item.video_length || item.video_format];
-    if (!kind || window.TCE_SCOPED) return "";
+    if (!kind || noLengths()) return "";
     var seconds = item.estimated_seconds || (item.timing || {}).seconds;
     return '<small class="recording-length">' + (item.video_length_suggested ? 'Suggested ' : '')
       + kind[0] + ' · ' + kind[1] + (seconds > 0 ? ' · Script estimate ' + Math.round(seconds) + ' sec' : '')
@@ -1339,7 +1359,9 @@
   function lengthControl(item, readOnly) {
     var key = item.video_length || item.video_format;
     var kind = lengths[key];
-    if (!kind || window.TCE_SCOPED) return "";
+    if (!kind || noLengths()) return "";
+    // A client reads the length; changing it on a written script is the owner's tool.
+    if (window.TCE_SCOPED) readOnly = true;
     var summary = (item.video_length_suggested ? '<span>Suggested</span> ' : '')
       + '<strong>' + kind[0] + '</strong> <span>' + kind[1] + '</span>';
     var timing = item.timing || {};
@@ -1411,6 +1433,7 @@
   function videoFacts(item, readOnly) {
     var control = lengthControl(item, readOnly);
     if (!control) return "";
+    if (window.TCE_SCOPED) return '<div class="video-facts">' + control + '</div>';
     var html = '<div class="video-facts">' + control;
 
     function badge(label, name) {
@@ -1730,7 +1753,7 @@
       html += "<h2>Record first</h2>";
       html += '<p class="section-hint">The order here is the order you record in.</p>';
       html += catChips(primary.concat(reserve));
-      if (data.format_targets) html += lengthChips("week");
+      if (data.format_targets || (window.TCE_SCOPED && window.TCE_LENGTHS)) html += lengthChips("week");
       var shownWeek = catList(primary, "Nothing in your list matches that.");
       if (typeof shownWeek === "string") html += shownWeek;
       else {

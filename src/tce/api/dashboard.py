@@ -132,6 +132,20 @@ def _lane_tabs_head(ws) -> str:
     return "<script>window.TCE_LANE_TABS = " + json.dumps(tabs) + ";</script>"
 
 
+def _lengths_head(ws) -> str:
+    """17-Dec: a client workspace whose ideas carry a planned length gets the three names
+    and their seconds in its own language: {key: [name, seconds]}. Nothing for any other."""
+    import json
+
+    from tce.editorial.lane_profile import profile_for
+
+    profile = profile_for(ws)
+    if profile is None or profile.length_names is None:
+        return ""
+    names = {key: list(value) for key, value in profile.length_names.items()}
+    return "<script>window.TCE_LENGTHS = " + json.dumps(names) + ";</script>"
+
+
 PERSON_SLUG = re.compile(r"^[a-z][a-z0-9-]{0,20}$")
 PERSON_LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.'-]{0,23}$")
 
@@ -182,7 +196,7 @@ def _localize(html: str, request: Request) -> str:
     ws = _scoped_workspace(request)
     if ws is None:
         return html
-    from tce.api.private_access import hootsuite_workspace, studio_pilot
+    from tce.api.private_access import hootsuite_workspace, solo_allowed, studio_pilot
 
     scoped_head = _scoped_head(ws)
     if hootsuite_workspace(ws):
@@ -193,7 +207,15 @@ def _localize(html: str, request: Request) -> str:
         scoped_head = scoped_head.replace(",.hooks-entry", "").replace(
             "</head>", "<script>window.TCE_STUDIO_PILOT = true;</script></head>"
         )
-    html = html.replace("</head>", _lane_tabs_head(ws) + _person_switch_head(ws, request) + scoped_head, 1)
+    if solo_allowed(ws):
+        scoped_head = scoped_head.replace(",.solo-entry", "").replace(
+            "</head>", "<script>window.TCE_SOLO = true;</script></head>"
+        )
+    html = html.replace(
+        "</head>",
+        _lane_tabs_head(ws) + _lengths_head(ws) + _person_switch_head(ws, request) + scoped_head,
+        1,
+    )
     language = _page_language(request)
     if language == "fr":
         html = html.replace('<html lang="en">', '<html lang="fr">', 1)
@@ -242,11 +264,19 @@ async def recording_studio(request: Request):
 
 @router.get("/record/solo", response_class=HTMLResponse)
 async def recording_solo(request: Request):
-    """12-Oct: Record without a script. A client login never reaches it: the scoped
-    fence allows only its listed pages, and this one is listed when Ziv says go."""
-    if _scoped_workspace(request) is not None and not settings.production_solo_for_clients:
+    """12-Oct: Record without a script. A client login reaches it only where Ziv said so:
+    the setting for every client, or a workspace whose lane profile has it (17-Dec)."""
+    from tce.api.private_access import solo_allowed
+
+    ws = _scoped_workspace(request)
+    if ws is not None and not solo_allowed(ws):
         return RedirectResponse(url="/record")
-    return HTMLResponse(_localize(_SOLO_HTML_PATH.read_text(encoding="utf-8"), request))
+    html = _localize(_SOLO_HTML_PATH.read_text(encoding="utf-8"), request)
+    if ws is not None:
+        # This page sits one level down, so the head's own files are one level up.
+        for name in ("i18n-he.js", "i18n-he.css", "i18n-fr.js", "person-switch.js", "person-switch.css"):
+            html = html.replace(f'"{name}"', f'"../{name}"')
+    return HTMLResponse(html)
 
 
 @router.get("/book", response_class=HTMLResponse)

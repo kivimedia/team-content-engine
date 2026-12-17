@@ -78,7 +78,7 @@ class IdeaLengthRequest(BaseModel):
 
 def _idea_lengths(ws: uuid.UUID, requested: Any, *, single: bool = False) -> list[str]:
     """Validate before starting work, even on a rehearsal or a reserve count."""
-    from tce.editorial import news_rules, video_formats
+    from tce.editorial import lane_profile, news_rules, video_formats
 
     if not requested:
         return []
@@ -88,7 +88,7 @@ def _idea_lengths(ws: uuid.UUID, requested: Any, *, single: bool = False) -> lis
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if single and len(lengths) > 1:
         raise HTTPException(status_code=422, detail="Choose one length for this idea.")
-    if lengths and not news_rules.owner_policy(ws):
+    if lengths and not (news_rules.owner_policy(ws) or lane_profile.has_lengths(ws)):
         raise HTTPException(status_code=404, detail="Length selection is unavailable here.")
     return lengths
 

@@ -27,4 +27,12 @@ def recording_details(candidate, packet):
             estimated_seconds=timing["seconds"],
             length_in_range=timing["in_range"],
         )
+    else:
+        from tce.editorial.lane_profile import has_lengths, planned_length
+
+        if has_lengths(getattr(candidate, "workspace_id", None)):
+            # 17-Dec: the length planned for this client's idea, or none at all (never the
+            # "regular" every unplanned idea falls back to).
+            planned = planned_length(candidate) or None
+            fields = {"video_length": planned, "video_format": planned}
     return fields

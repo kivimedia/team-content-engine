@@ -203,7 +203,19 @@ def hootsuite_workspace(workspace_id: uuid.UUID | None) -> bool:
     return str(workspace_id) in {entry.strip().lower() for entry in settings.hootsuite_workspaces.split(",")}
 
 
+def solo_allowed(workspace_id: uuid.UUID | None) -> bool:
+    """May this client login record without a script? Off since 12-Oct until Ziv says a
+    client gets it: the setting turns it on for all, a lane profile for its own (17-Dec)."""
+    if workspace_id is None:
+        return False
+    from tce.editorial.lane_profile import records_without_script
+
+    return settings.production_solo_for_clients or records_without_script(workspace_id)
+
+
 def scoped_path_allowed(path: str, workspace_id: uuid.UUID | None = None) -> bool:
+    if path in {"/record/solo", "/recording-solo.js"}:
+        return solo_allowed(workspace_id)
     if path in {"/make", "/hooks", "/trends", "/api/v1/hooks"} or path.startswith("/api/v1/hooks/"):
         return studio_pilot(workspace_id)
     if path in {"/hootsuite", "/hootsuite/callback"} or path.startswith("/api/v1/hootsuite/"):

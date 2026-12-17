@@ -1767,7 +1767,8 @@ export function register(server, call, { reply, failure, shortId }) {
   const FIND_TYPES = ['news', 'coaching', 'build', 'any', 'trend_reaction', 'magic_clip', 'behind_scenes',
     'in_the_wild', 'from_teaching', 'practice_room', 'taming_fire', 'sacred_flame', 'keeper_of_flame',
     'smart_ideas', 'from_my_courses', 'coaching_room', 'parent_artist', 'creative_life', 'typewriter_poetry',
-    'dance_floor_stories', 'wedding_news', 'party_craft'];
+    'dance_floor_stories', 'wedding_news', 'party_craft', 'family_decision', 'why_israel_now',
+    'family_questions', 'buying_steps', 'homes_they_love', 'after_the_keys'];
 
   server.tool(
     'tce_find_ideas',
@@ -1786,7 +1787,9 @@ export function register(server, call, { reply, failure, shortId }) {
       + 'in the news), "parent_artist" (from his parent and artist prompts) and "typewriter_poetry" '
       + '(from typewriter and poem pages). A wedding emcee and coach\'s: "wedding_news" (weddings in the '
       + 'news), "dance_floor_stories" (from her dance floor prompts) and "party_craft" (from party craft '
-      + 'pages). "news" on either is its news lane. '
+      + 'pages). "news" on either is its news lane. A home-buying adviser\'s workspace has her three pillars: '
+      + '"family_decision", "why_israel_now" and "family_questions", or "buying_steps", "homes_they_love" and '
+      + '"after_the_keys"; "any" reads all three of hers. '
       + 'For owner video lengths use video_formats independently of type. Default to any type unless his seat says otherwise. '
       + 'Give the topic or angle he named; leave it out for "surprise me". Every idea goes through the '
       + 'four checks and is saved only if it passes; a repeat of one on his list is not saved twice. Takes '
@@ -1816,7 +1819,11 @@ export function register(server, call, { reply, failure, shortId }) {
         smart_ideas: 'smart idea', from_my_courses: 'course', coaching_room: 'coaching',
         parent_artist: 'parent and artist', creative_life: 'creative life', typewriter_poetry: 'typewriter poetry',
         dance_floor_stories: 'dance floor', wedding_news: 'wedding news', party_craft: 'party craft',
+        family_decision: 'family decision', why_israel_now: 'why Israel now', family_questions: 'family question',
+        buying_steps: 'buying step', homes_they_love: 'project', after_the_keys: 'after the keys',
       };
+      const PILLARS = ['family_decision', 'why_israel_now', 'family_questions', 'buying_steps', 'homes_they_love',
+        'after_the_keys'];
       // T-27536 (Ziv, 5-Dec): "I need it to be 180 days." Past that, say so out loud.
       const MAX_DAYS = kind === 'build' ? 300 : 180;
       const asked = Number.isInteger(days) ? Math.max(1, days) : 21;
@@ -1846,6 +1853,7 @@ export function register(server, call, { reply, failure, shortId }) {
         : kind === 'typewriter_poetry' ? ' from your typewriter and poem pages'
         : kind === 'dance_floor_stories' ? ' from your dance floor prompts'
         : kind === 'party_craft' ? ' from your party craft pages'
+        : PILLARS.includes(kind) ? ' from your pillar'
         : about ? ` about "${about}"` : ' about what you have been working on lately';
       return reply(
         `Started looking for ${what}${where}. It takes a few minutes; I will say what it found. `

@@ -23,12 +23,17 @@ from typing import Any
 
 from sqlalchemy import select
 
+from tce.editorial.lane_profile import PILLAR_KINDS
 from tce.editorial.safety import scan_public_text
 from tce.evidence.common import stable_hash
 from tce.models.editorial import EvidenceMoment, EvidenceSource
 
-LANE_KINDS = ("curated_clip", "story_seed")
-CLAIM_TYPES = {"curated_clip": "demonstrated", "story_seed": "inferred"}
+# 17-Dec: pillar_one, pillar_two and pillar_three are an idea or a prompt from a creator's
+# approved pillar document (lane_profile.PILLAR_KINDS), "inferred" like a seed: it can never
+# support a stated outcome.
+LANE_KINDS = ("curated_clip", "story_seed", *PILLAR_KINDS)
+CLAIM_TYPES = {"curated_clip": "demonstrated", "story_seed": "inferred",
+               **dict.fromkeys(PILLAR_KINDS, "inferred")}
 
 
 class LaneItemRejectedError(ValueError):
@@ -37,7 +42,7 @@ class LaneItemRejectedError(ValueError):
 
 @dataclass(frozen=True)
 class LaneItem:
-    kind: str  # curated_clip | story_seed
+    kind: str  # curated_clip | story_seed | a pillar kind
     key: str  # stable id inside the workspace (a URL or a slug)
     title: str
     lesson: str  # what the selector reads: why it plays / the seed question

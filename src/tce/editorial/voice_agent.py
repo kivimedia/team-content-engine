@@ -644,6 +644,11 @@ async def topic_detail(
         solution = solution_names.solution_label_for_candidate(candidate)
         if not focus and solution:
             focus = solution["evidence"]["source_kind"]
+    else:
+        from tce.editorial.lane_profile import planned_length
+
+        if length := planned_length(candidate):
+            detail["video_format"] = detail["video_length"] = length
     detail["decision_pack"] = decision_pack.build(
         detail, evidence, focus=focus, solution=solution["name"] if solution else ""
     )

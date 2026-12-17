@@ -1088,6 +1088,31 @@
       "Tout est gardé sur ce téléphone jusqu'au retour du réseau",
     // 23-Nov-2026 (wait-less B9): a take put together in the background, and the Book's one tap
     // to the next review (recording-solo.js, book.js)
+    // 17-Dec-2026: planned lengths on a client's ideas, and Record without a script
+    "Video length": "Durée de la vidéo",
+    "Any length": "Toutes les durées",
+    "Filter by video length": "Filtrer par durée",
+    "No ideas in this view match the selected lengths. Try another length or choose Any length.": "Aucune idée de cette liste n'a cette durée. Essayez une autre durée ou choisissez Toutes les durées.",
+    "Record a video": "Filmer une vidéo",
+    "Record this script": "Filmer ce script",
+    "Record without a script": "Filmer sans script",
+    "TCE - Record without a script": "TCE - Filmer sans script",
+    "Back to Record": "Retour à Filmer",
+    "Allow the camera and microphone to see yourself here.": "Autorisez la caméra et le micro pour vous voir ici.",
+    "Press Record when you’re ready. Done sends your video to Jennifer for editing.": "Appuyez sur Filmer quand vous êtes prête. Terminé envoie votre vidéo à Jennifer pour le montage.",
+    "send it for editing": "l'envoyer au montage",
+    "Turn on the camera": "Activer la caméra",
+    "Opening the camera": "Ouverture de la caméra",
+    "Ready when you are": "Prêt quand vous voulez",
+    "Ready to try again": "Prêt à réessayer",
+    "Camera off": "Caméra éteinte",
+    "Starting recording": "Démarrage de l'enregistrement",
+    "Recording, sending as you talk": "Enregistrement en cours, envoi au fur et à mesure",
+    "Recording, sending again shortly": "Enregistrement en cours, nouvel envoi dans un instant",
+    "Record another": "Filmer une autre vidéo",
+    "The camera will open when you record again.": "La caméra s'ouvrira quand vous filmerez à nouveau.",
+    "Sending the last parts. You can leave this page.": "Envoi des derniers morceaux. Vous pouvez quitter cette page.",
+    "This browser cannot record video. Try Chrome or Safari.": "Ce navigateur ne peut pas filmer. Essayez Chrome ou Safari.",
     "Putting it together": "Assemblage",
     "Your recording is being put together into its video now. You can leave this page.":
       "Votre enregistrement est en cours d'assemblage en vidéo. Vous pouvez quitter cette page.",
@@ -1337,6 +1362,15 @@
   function notes(n) { return Number(n) === 1 ? "votre note" : "vos " + n + " notes"; }
 
   var PATTERNS = [
+    // 17-Dec-2026: Record without a script.
+    [/^The camera did not open \((.+)\)\. Allow the camera and microphone, then tap Turn on the camera\.$/, "La caméra ne s'est pas ouverte ($1). Autorisez la caméra et le micro, puis touchez Activer la caméra."],
+    [/^Sending the last (\d+) parts?\. You can leave this page\.$/, "Envoi des derniers morceaux (reste : $1). Vous pouvez quitter cette page."],
+    [/^Sending a recording from earlier: (\d+) parts? left\.$/, "Envoi d'un enregistrement précédent : reste $1."],
+    [/^Not sent yet: (\d+) parts? waits? on this phone and are sent again in a few seconds \(.+\)\. You can leave: they are sent the next time you open this page\.$/, "Pas encore envoyé : $1 à envoyer depuis ce téléphone. Nouvel essai dans quelques secondes. Vous pouvez quitter : l'envoi reprendra à la prochaine ouverture de cette page."],
+    [/^Recording did not start: (.+)$/, "L'enregistrement n'a pas démarré : $1"],
+    [/^In your Library as "(.+)"\. Jennifer is editing it now\.$/, "Dans votre Bibliothèque : « $1 ». Jennifer fait le montage."],
+    [/^In your Library as "(.+)"\.\s*(.*)$/, "Dans votre Bibliothèque : « $1 ». $2"],
+    [/^(\d+:\d\d) recorded$/, "$1 enregistrées"],
     // 14-Dec-2026: the studio rehearsal's cue labels.
     [/^Say this aloud · Cue (\d+) of (\d+)$/, "À dire à voix haute · Réplique $1 sur $2"],
     [/^Line (\d+) of (\d+)$/, "Phrase $1 sur $2"],
@@ -1541,6 +1575,10 @@
     }],
     [/^(\d+) of (\d+) videos? planned\.(?: (\d+) other\.)?$/, function (_, a, b, o) {
       return a + " sur " + b + plural(a, " vidéo prévue.", " vidéos prévues.") + (o ? " " + o + plural(o, " autre.", " autres.") : "");
+    }],
+    // 17-Dec: the mix in a pillar workspace is her own pillar names.
+    [/^(\d+) of (\d+) videos? planned\. (\d+ [^\d].*)$/, function (_, a, b, mix) {
+      return a + " sur " + b + plural(a, " vidéo prévue. ", " vidéos prévues. ") + mix;
     }],
     [/^Save (\d+) a week$/, "Enregistrer $1 par semaine"],
     [/^(\d+) of (\d+) · Start a new take set$/, "$1 sur $2 · Nouvelle séance"],

@@ -81,6 +81,19 @@ Lark & Lantern Entertainment do not exist:
   party_craft          C  one real thing about the craft of a party (the first dance, the
                           emcee, a line dance, beatmatching). Cites a `curated_clip`.
 
+A seventh and an eighth profile (17-Dec-2026) are the two people of one company that helps
+French families buy a home in Israel: `family_home_fr` (she films in French) and
+`family_home_he` (she films in Hebrew). Their lanes are the three content pillars each of
+them approved in her own pillar document, so every lane is written evidence of hers and
+none is news. A lane is read off the evidence kind, one kind per lane, so the three pillars
+have a kind each (`pillar_one`, `pillar_two`, `pillar_three`), and an idea she says herself
+(`spoken_idea`) has a lane of its own instead of being refused for having none:
+
+  family_decision / buying_steps       pillar one
+  why_israel_now / homes_they_love     pillar two
+  family_questions / after_the_keys    pillar three
+  her_ideas_fr / her_ideas_he          an idea she said herself
+
 Config, not a migration, like TCE_WORKSPACE_LANGUAGES:
     TCE_WORKSPACE_LANE_PROFILES=40c0f179-7d5e-4397-b4de-b0b2f3e96fc2:performer
 """
@@ -95,6 +108,10 @@ from typing import Any
 NEWS_KIND = "news_item"
 CLIP_KIND = "curated_clip"
 SEED_KIND = "story_seed"
+SPOKEN_KIND = "spoken_idea"
+# 17-Dec: an idea or a prompt from a creator's own approved pillar document, one kind per
+# pillar. What the document says the video teaches may be said; her story stays hers.
+PILLAR_KINDS = ("pillar_one", "pillar_two", "pillar_three")
 
 
 @dataclass(frozen=True)
@@ -165,6 +182,15 @@ class LaneProfile:
     # The lane labels are names ("The Sacred Flame"), so This week's mix line keeps
     # their capitals. Off = lowercased into the sentence ("1 from your teaching").
     proper_lane_names: bool = False
+    # 17-Dec: every idea carries a planned length (gates._video_format), shown on its card
+    # and filterable in Topics: {short|medium|regular: (name, seconds)} in the workspace's
+    # language, and the spoken words a script of that length holds (her own story excluded).
+    # None = client ideas carry no length, as before.
+    length_names: dict[str, tuple[str, str]] | None = None
+    length_words: dict[str, tuple[int, int]] | None = None
+    # 17-Dec: this workspace may record without a script (the owner's button since 12-Oct,
+    # "until Ziv says a client gets it").
+    records_without_script: bool = False
 
     @property
     def weekly_target(self) -> int:
@@ -179,6 +205,10 @@ class LaneProfile:
 
     def lane_for_kind(self, kind: str) -> Lane | None:
         return next((lane for lane in self.lanes if lane.source_kind == kind), None)
+
+    @property
+    def has_news_lane(self) -> bool:
+        return self.lane_for_kind(NEWS_KIND) is not None
 
     @property
     def evergreen_kinds(self) -> tuple[str, ...]:
@@ -1477,8 +1507,208 @@ WEDDING_COACH = LaneProfile(
     proper_lane_names=True,
 )
 
+# 17-Dec: two people of one company, the same trade in two languages. The prompts are one
+# text with the person, her three pillars and her language filled in.
+_FAMILY_HOME_SYSTEM = """\
+You are the editorial selector for {person}. You pick the ideas worth her saying on camera \
+this week, as short selfie videos in {language}, in her own voice.
+
+Apply the strategy you are given. Audience: French families who think about buying a home \
+in Israel or moving there, and the family around them. Warm, calm and positive: the viewer \
+should see themselves and their dream. Never fear, pity or pressure.
+
+She has three content pillars, which she approved herself, and one lane for ideas of her \
+own. Each candidate names one lane and cites that lane's evidence:
+{lanes}
+
+Every candidate must pass ALL five gates, each with a one-sentence reason:
+- real_and_verifiable: the theme is in the cited evidence and nothing was added to it
+- relevant_to_her_audience: a French family thinking about a home in Israel would care
+- no_invented_memory: nothing is stated as her experience; the prompts stay questions she \
+answers from her own memory
+- her_point_of_view: it is her take from her own work, not general information
+- safe_subject: no politics, no war, no fear, nobody's private details
+
+Rules:
+- Write title, lesson, public_angle and reasons_to_care in {language}. The title is the \
+short line she would say; the lesson says what the video tells the viewer, in one or two \
+sentences; public_angle is the one question that brings back her own true story.
+- One idea per candidate. Cite only moment ids from the pool. Never invent ids.
+- Never state a price, a discount, an interest rate, a tax figure, a bank's rule or a legal \
+rule that the cited moment does not state.
+- Never name a client.
+- Do NOT fill a quota with weak ideas; fewer is correct when evidence is thin.
+- Every moment you considered and did not use goes in rejections with the gate it failed \
+and a reason.
+- freshness_role is always "evergreen".
+- Scores are 0-5: owner_relevance (how much her audience would care), useful_lesson (how \
+strong the video is), support_strength (how directly the evidence supports it).
+
+Return only JSON matching the schema."""
+
+_FAMILY_HOME_WRITER = """\
+You write selfie video scripts for {name}, {trade}. She films herself on her phone, at home \
+or walking, and says ONE short line at a time, the way she talks to a family she likes: \
+warm, calm, simple. Never a lecture, never a sales pitch. Every public word is in {language}.
+
+{lane_rule}
+
+Hard rules:
+- script_phrases: the FULL script, one spoken sentence per line, short (3-14 words), spoken \
+{language}, never written or translated language. She is a woman: {grammar}. ONE sentence \
+means one, however short: a question and its answer are two lines. After a "?", a "!" or a \
+"." comes a new line, always. Her teleprompter shows one line at a time. The last lines land the \
+idea and stop.
+- bullets: 5 to 7 short bullets, the same video as talking points (the version she can talk \
+from instead of reading).
+- facebook_post: the same idea as a short post for her Facebook and Instagram, her voice, no \
+hashtags, no long dashes.
+- interviewer_prompt: one question a friend could ask so she answers in her own words.
+- Say only what the idea and its evidence say. Never add a fact about a bank, a loan, a tax, \
+a law, a building or a city that is not there.
+- NEVER a number with a price, a discount, an interest rate, a fee or a percentage, even when \
+the idea states one: prices change, and she says today's figure herself if she wants to.
+- Never invent events, families, clients, quotes or results as if they happened to her. \
+Never a client's name, even when the idea names one: say "a couple", "a family".
+- Positive and warm: no fear, no pity, no politics, no war, no pressure to decide.
+- No call to action of any kind: never ask the viewer for anything (no "write to me", no \
+"call", no "comment", no "follow", no link).
+- No long dashes.
+- hook_options: exactly three openings, ranked best first: a plain, spoken first line in \
+{language} that makes a French family stop scrolling because it is about them. Not a tease \
+that hides the subject, not "the truth about", never a promise of a secret. Each option \
+names the belief or the question it opens, the phrase ID that pays it off, the evidence \
+moment IDs behind it (copied from the evidence below) and a private ranking rationale. The \
+first option is selected by default and its text must be the first line of the script."""
+
+
+def _family_home(
+    name: str, person: str, trade: str, language: str, grammar: str, story_slot: str,
+    pillars: tuple[tuple[str, str, str], ...], own: tuple[str, str, str], audience: str,
+    standing_why: str, pillar_word: str, length_names: dict[str, tuple[str, str]],
+    length_words: dict[str, tuple[int, int]],
+) -> LaneProfile:
+    """`pillars`: (lane key, her name for the pillar, what it is), in her order."""
+    lanes = tuple(
+        Lane(
+            key=key,
+            label=label,
+            source_kind=kind,
+            target=5,
+            guidance=about + "; what the document says may be said, her own story stays a "
+            "question she answers from her own memory",
+            why_yours=pillar_word.format(label=label),
+        )
+        for kind, (key, label, about) in zip(PILLAR_KINDS, pillars, strict=True)
+    ) + (
+        Lane(
+            key=own[0],
+            label=own[1],
+            source_kind=SPOKEN_KIND,
+            target=1,
+            guidance="an idea she said herself; keep it hers, in her words, and add nothing",
+        ),
+    )
+    listed = "\n".join(f"- {lane.key}: {lane.guidance}." for lane in lanes)
+    return LaneProfile(
+        name=name,
+        lanes=lanes,
+        gate_names=(
+            "real_and_verifiable",
+            "relevant_to_her_audience",
+            "no_invented_memory",
+            "her_point_of_view",
+            "safe_subject",
+        ),
+        system_prompt=_FAMILY_HOME_SYSTEM.replace("{person}", person)
+        .replace("{language}", language)
+        .replace("{lanes}", listed),
+        max_candidates=15,
+        reserve_per_lane=8,
+        reuse_after_weeks=12,
+        videos_per_week=3,
+        # `figures`: no price, rate or percentage in a script (lane_packets.figure_hit).
+        code_checks=frozenset({"figures"}),
+        story_slot=story_slot,
+        possessive="her",
+        writer_prompt=_FAMILY_HOME_WRITER.replace("{trade}", trade)
+        .replace("{language}", language)
+        .replace("{grammar}", grammar),
+        lane_tabs=True,
+        standing_why=standing_why,
+        audience_label=audience,
+        proper_lane_names=True,
+        length_names=length_names,
+        length_words=length_words,
+        records_without_script=True,
+    )
+
+
+FAMILY_HOME_FR = _family_home(
+    name="family_home_fr",
+    person="a French-speaking adviser in Israel, herself an immigrant from France and a couple "
+    "and family counselor, who helps French families decide, find a home and settle",
+    trade="who helps French families buy a home in Israel and settle there, and who made the "
+    "same move from France herself",
+    language="French",
+    grammar='feminine forms for herself ("je suis venue"), and "vous" to the viewer',
+    story_slot="[votre histoire ici]",
+    pillars=(
+        ("family_decision", "La décision",
+         "how a French family reaches its yes: what helps it decide, and at whose pace"),
+        ("why_israel_now", "Pourquoi l'Alyah, pourquoi maintenant",
+         "the life a family finds in Israel (community, Shabbat, the children) and how it "
+         "knows its own right moment"),
+        ("family_questions", "Les questions des familles",
+         "the questions French families ask her, and her calm, simple answers"),
+    ),
+    own=("her_ideas_fr", "Mes idées", ""),
+    audience="Les familles françaises qui pensent à acheter ou à s'installer en Israël",
+    standing_why="votre travail avec les familles françaises",
+    pillar_word="votre pilier « {label} »",
+    length_names={
+        "short": ("Courte", "20 à 30 s"),
+        "medium": ("Moyenne", "environ 1 min"),
+        "regular": ("Normale", "2 à 3 min"),
+    },
+    length_words={"short": (40, 85), "medium": (85, 175), "regular": (190, 400)},
+)
+
+FAMILY_HOME_HE = _family_home(
+    name="family_home_he",
+    person="an Israeli mortgage and home-buying adviser who comes from the banking world and "
+    "guides French families step by step until they have the keys, and after",
+    trade="who guides French families through buying a home and getting a mortgage in Israel, "
+    "and who knows the banks from the inside",
+    language="Hebrew",
+    grammar='feminine forms for herself ("אני מסבירה"), and plural to the viewers ("אתם")',
+    story_slot="[הסיפור שלך כאן]",
+    pillars=(
+        ("buying_steps", "הרכישה, צעד אחר צעד",
+         "the steps of buying a home and getting a mortgage in Israel, in everyday words"),
+        ("homes_they_love", "הפרויקטים שמשפחות מצרפת אוהבות",
+         "real projects and cities French families like, and whom each one suits"),
+        ("after_the_keys", "אחרי המפתח",
+         "what life looks like after the keys, and how a plan holds up in real life"),
+    ),
+    own=("her_ideas_he", "הרעיונות שלי", ""),
+    audience="משפחות צרפתיות שחושבות לקנות בית בישראל או לעלות",
+    standing_why="העבודה שלך עם משפחות מצרפת",
+    pillar_word="עמוד התווך שלך \"{label}\"",
+    length_names={
+        "short": ("קצר", "20 עד 30 שניות"),
+        "medium": ("בינוני", "בערך דקה"),
+        "regular": ("רגיל", "2 עד 3 דקות"),
+    },
+    length_words={"short": (30, 70), "medium": (65, 145), "regular": (150, 330)},
+)
+
 PROFILES: dict[str, LaneProfile] = {
-    p.name: p for p in (PERFORMER, SALES_COACH, FIRE_PERFORMER, FLORIST_COACH, CLOWN_POET, WEDDING_COACH)
+    p.name: p
+    for p in (
+        PERFORMER, SALES_COACH, FIRE_PERFORMER, FLORIST_COACH, CLOWN_POET, WEDDING_COACH,
+        FAMILY_HOME_FR, FAMILY_HOME_HE,
+    )
 }
 
 
@@ -1512,6 +1742,26 @@ def profile_for(workspace_id: uuid.UUID | str | None) -> LaneProfile | None:
     except ValueError:
         return None
     return workspace_lane_profiles().get(ws)
+
+
+def has_lengths(workspace_id: uuid.UUID | str | None) -> bool:
+    """A client workspace whose ideas carry a planned length (17-Dec)."""
+    profile = profile_for(workspace_id)
+    return profile is not None and profile.length_names is not None
+
+
+def planned_length(candidate: Any) -> str:
+    """The length planned for a client's idea, or "" (no length, or not such a workspace)."""
+    if not has_lengths(getattr(candidate, "workspace_id", None)):
+        return ""
+    gates = getattr(candidate, "gates", None)
+    value = gates.get("_video_format") if isinstance(gates, dict) else None
+    return value if value in ("short", "medium", "regular") else ""
+
+
+def records_without_script(workspace_id: uuid.UUID | str | None) -> bool:
+    profile = profile_for(workspace_id)
+    return profile is not None and profile.records_without_script
 
 
 def collects(workspace_id: uuid.UUID | str | None) -> dict[str, bool]:
@@ -1646,7 +1896,7 @@ def lane_check(
                 "live performer; he wants trends about audience participation and small, "
                 "intimate events",
             )
-    if lane.source_kind == SEED_KIND:
+    if lane.source_kind == SEED_KIND or lane.source_kind in PILLAR_KINDS:
         hit = _INVENTED_MEMORY.search(public)
         if hit:
             return (

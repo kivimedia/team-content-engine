@@ -25,6 +25,7 @@ from sqlalchemy.orm import load_only
 from tce.db.workspace_filter import workspace_language
 from tce.editorial import status as job_status
 from tce.editorial.common import current_week_start, open_session
+from tce.editorial.lane_profile import PILLAR_KINDS
 from tce.models.editorial import EvidenceMoment, EvidenceSource, TopicCandidate
 
 logger = structlog.get_logger()
@@ -59,13 +60,19 @@ OWNER_KINDS = ("any", "news", "coaching", "build")
 # 05-Nov: the clown_poet workspace (Chris) the same way: creativity and play in the news,
 # his parent-and-artist prompts and typewriter and poem pages as evergreen.
 # 06-Nov: the wedding_coach demo workspace (a fictional creator) the same way.
+# 17-Dec: the two family_home workspaces: the prompts of each one's three approved pillars.
 LANE_KINDS = ("trend_reaction", "magic_clip", "behind_scenes",
               "in_the_wild", "from_teaching", "practice_room",
               "taming_fire", "sacred_flame", "keeper_of_flame",
               "smart_ideas", "from_my_courses", "coaching_room",
               "parent_artist", "creative_life", "typewriter_poetry",
-              "dance_floor_stories", "wedding_news", "party_craft")
-KINDS = OWNER_KINDS + LANE_KINDS
+              "dance_floor_stories", "wedding_news", "party_craft",
+              "family_decision", "why_israel_now", "family_questions",
+              "buying_steps", "homes_they_love", "after_the_keys")
+# 17-Dec: a workspace whose lanes are all pillars has no news lane and no web search, so
+# "any" (and "news") reads the prompts of every pillar it has.
+ALL_PILLARS = "all_pillars"
+KINDS = (*OWNER_KINDS, *LANE_KINDS, ALL_PILLARS)
 KIND_LABEL = {"any": "", "news": "news", "coaching": "coaching", "build": "build",
               "trend_reaction": "trend", "magic_clip": "clip", "behind_scenes": "story",
               "in_the_wild": "negotiation", "from_teaching": "teaching",
@@ -75,24 +82,36 @@ KIND_LABEL = {"any": "", "news": "news", "coaching": "coaching", "build": "build
               "coaching_room": "coaching", "parent_artist": "parent and artist",
               "creative_life": "creative life", "typewriter_poetry": "typewriter poetry",
               "dance_floor_stories": "dance floor", "wedding_news": "wedding news",
-              "party_craft": "party craft"}
+              "party_craft": "party craft", "family_decision": "family decision",
+              "why_israel_now": "why Israel now", "family_questions": "family questions",
+              "buying_steps": "buying steps", "homes_they_love": "homes they love",
+              "after_the_keys": "after the keys", ALL_PILLARS: ""}
 KIND_SOURCES = {"coaching": ("fathom_meeting",), "build": ("github_commit_group",),
                 "magic_clip": ("curated_clip",), "behind_scenes": ("story_seed",),
                 "from_teaching": ("curated_clip",), "practice_room": ("story_seed",),
                 "sacred_flame": ("curated_clip",), "keeper_of_flame": ("story_seed",),
                 "from_my_courses": ("curated_clip",), "coaching_room": ("story_seed",),
                 "parent_artist": ("story_seed",), "typewriter_poetry": ("curated_clip",),
-                "dance_floor_stories": ("story_seed",), "party_craft": ("curated_clip",)}
+                "dance_floor_stories": ("story_seed",), "party_craft": ("curated_clip",),
+                "family_decision": ("pillar_one",), "why_israel_now": ("pillar_two",),
+                "family_questions": ("pillar_three",), "buying_steps": ("pillar_one",),
+                "homes_they_love": ("pillar_two",), "after_the_keys": ("pillar_three",),
+                ALL_PILLARS: PILLAR_KINDS}
 KIND_WHERE = {"coaching": "calls", "build": "commits", "magic_clip": "clips",
               "behind_scenes": "story seeds", "from_teaching": "teaching pages",
               "practice_room": "practice prompts", "sacred_flame": "fire history pages",
               "keeper_of_flame": "story prompts", "from_my_courses": "course lessons",
               "coaching_room": "coaching prompts", "parent_artist": "parent and artist prompts",
               "typewriter_poetry": "typewriter and poem pages",
-              "dance_floor_stories": "dance floor prompts", "party_craft": "party craft pages"}
+              "dance_floor_stories": "dance floor prompts", "party_craft": "party craft pages",
+              **dict.fromkeys(("family_decision", "why_israel_now", "family_questions",
+                               "buying_steps", "homes_they_love", "after_the_keys",
+                               ALL_PILLARS), "pillar prompts")}
 EVERGREEN_KINDS = ("magic_clip", "behind_scenes", "from_teaching", "practice_room",
                    "sacred_flame", "keeper_of_flame", "from_my_courses", "coaching_room",
-                   "parent_artist", "typewriter_poetry", "dance_floor_stories", "party_craft")
+                   "parent_artist", "typewriter_poetry", "dance_floor_stories", "party_craft",
+                   "family_decision", "why_israel_now", "family_questions",
+                   "buying_steps", "homes_they_love", "after_the_keys", ALL_PILLARS)
 # A lane workspace's "news" is its news lane.
 NEWS_LANES = ("trend_reaction", "in_the_wild", "taming_fire", "smart_ideas", "creative_life",
               "wedding_news")
@@ -105,11 +124,18 @@ def kinds_for(ws: uuid.UUID | str | None) -> tuple[str, ...]:
     profile = profile_for(ws)
     if profile is None:
         return OWNER_KINDS
-    return ("any", *[k for k in LANE_KINDS if k in profile.lane_keys])
+    kinds = ("any", *[k for k in LANE_KINDS if k in profile.lane_keys])
+    return kinds if profile.has_news_lane else (*kinds, ALL_PILLARS)
 
 
 def resolve_kind(ws: uuid.UUID | str | None, kind: str) -> str:
-    """A lane workspace's \"news\" is its news lane; owners' kinds pass through."""
+    """A lane workspace's \"news\" is its news lane; owners' kinds pass through.
+
+    With no news lane there is nothing to look for on the web: "any" and "news" read the
+    prompts of every pillar.
+    """
+    if kind in ("any", "news") and ALL_PILLARS in kinds_for(ws):
+        return ALL_PILLARS
     if kind == "news":
         lane = next((k for k in NEWS_LANES if k in kinds_for(ws)), None)
         if lane is not None:
@@ -441,7 +467,7 @@ async def run_idea_research(
     count = max(1, min(MAX_IDEAS_ASKED, int(count or MAX_RESEARCH_IDEAS)))
     kind = resolve_kind(ws, kind)
     kind = kind if kind in KINDS else "any"
-    if kind in LANE_KINDS and kind not in kinds_for(ws):
+    if kind in (*LANE_KINDS, ALL_PILLARS) and kind not in kinds_for(ws):
         kind = "any"
     # 27-Sep: "five ideas from the last two weeks of Fathom" - his window, not ours.
     days, cut = _window(days, kind)

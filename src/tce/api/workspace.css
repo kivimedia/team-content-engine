@@ -173,7 +173,7 @@ main { width: min(100%, 860px); margin: 0 auto; }
 /* Rank badge on a week item. A position, never a score. */
 .rank {
   display: inline-flex; align-items: center; justify-content: center;
-  min-width: 34px; height: 34px; margin-right: 10px; padding: 0 8px;
+  min-width: 34px; height: 34px; margin-inline-end: 10px; padding: 0 8px;
   border: 2px solid var(--ink); border-radius: 10px; background: var(--paper);
   font-family: Georgia, serif; font-weight: 700; font-size: 1.05rem;
 }
@@ -775,6 +775,12 @@ input,textarea,select { font-size:max(16px,1rem); }
 .batch-picker button:disabled { background: #556173; }
 .batch-picker p:empty { display: none; }
 #creatorScript:has(.creator-primary) + .creator-solo { margin-top: 4px; }
+/* 17-Dec: a client's quick record on Home. One button a row, a full thumb apart. */
+.client-record { margin: 16px 16px 0; }
+.client-record .record-now { margin-top: 0; }
+.client-record a { display: flex; width: fit-content; }
+.client-record .creator-primary + .creator-solo { margin-top: 12px; }
+.client-record .creator-solo.creator-primary { color: white; }
 .creator-book {
   margin: 14px 0; min-height: 74px; background: var(--white); color: var(--ink);
   border: 1px solid var(--line); border-radius: 12px; display: flex; gap: 14px;

@@ -11,10 +11,14 @@ function recordingFacts(idea) {
     .filter(name => typeof name === "string" && name.trim()).map(name => name.trim()))];
   const hooks = names(idea.assigned_visual_hook_name, idea.visual_hooks);
   const trends = names(idea.assigned_trend_name, idea.trend_formats);
-  const [length, range] = idea.video_length === "short" ? ["Super short", "10–20 sec"] :
+  // 17-Dec: a client whose ideas carry a planned length has her own names and seconds.
+  const own = typeof window !== "undefined" && window.TCE_LENGTHS;
+  const [length, range] = own ? own[idea.video_length] || ["", ""] :
+    idea.video_length === "short" ? ["Super short", "10–20 sec"] :
     idea.video_length === "medium" ? ["Medium", "30–60 sec"] : ["Regular", "2–3 min"];
   const estimate = Math.round(idea.estimated_seconds || idea.timing?.seconds || 0);
-  const status = hooks.length || trends.length ? "" :
+  // Visual hooks are not on in that workspace, so "none assigned" is not news to her.
+  const status = hooks.length || trends.length || (own && !window.TCE_STUDIO_PILOT) ? "" :
     idea.no_visual_hook ? "No visual hook" : "No hook assigned";
   return { length, range, estimate, hooks, trends, status };
 }
@@ -1490,7 +1494,7 @@ function rebindIdeas(ideas, next) {
       row.appendChild(tag);
       return tag;
     }
-    chip("length", facts.length, [facts.range]);
+    if (facts.length) chip("length", facts.length, [facts.range]);
     if (facts.estimate > 0) chip("estimate", "Script estimate", [facts.estimate + " sec"]);
     if (facts.trends.length) chip("trend", "Trend", facts.trends);
     if (facts.hooks.length) chip("hook", "Visual hook", facts.hooks);

@@ -220,7 +220,9 @@ async def get_topics(
                 selected = lengths.normalize_formats(video_formats)
             except ValueError as error:
                 raise HTTPException(422, detail=str(error)) from error
-            if selected:
+            from tce.editorial.lane_profile import has_lengths
+
+            if selected and not has_lengths(ws):
                 lengths.require_owner(ws)
             return await inbox_service.list_topics(
                 db, ws, filter_key=filter, limit=limit, offset=offset, video_formats=selected

@@ -2406,7 +2406,12 @@ async def select_candidates(
     from tce.editorial.video_formats import FORMAT_KEY, assignment, normalize_formats
 
     lengths = normalize_formats(video_formats) if video_formats else []
-    if lengths and not owner_editorial:
+    # 17-Dec: a client whose ideas carry a planned length gets one on every idea, and may
+    # ask for one; a run with lengths only adds, so it never withdraws an approved idea.
+    client_lengths = profile is not None and profile.length_names is not None
+    if client_lengths and not lengths:
+        lengths = ["short", "medium", "regular"]
+    if lengths and not (owner_editorial or client_lengths):
         raise ValueError("Length selection is unavailable here.")
     # A targeted search adds to the list. A short search cannot withdraw
     # every medium or regular topic the owner already considered for this week.
@@ -2432,6 +2437,13 @@ async def select_candidates(
         )
     if profile is not None:
         system_prompt = profile.system_prompt
+        if client_lengths:
+            system_prompt += (
+                "\nSet video_format on every candidate to the length that fits the idea best, "
+                f"one of: {', '.join(lengths)}. short = one thought in 20-30 seconds, with no "
+                "story; medium = one complete point in about a minute; regular = the whole "
+                "picture and her own story in 2-3 minutes. Vary the lengths across the ideas."
+            )
     output_schema = (
         lane_profile.output_schema_for(OUTPUT_SCHEMA, profile)
         if profile is not None

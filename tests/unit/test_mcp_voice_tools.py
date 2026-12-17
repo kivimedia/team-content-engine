@@ -4257,6 +4257,21 @@ def test_find_ideas_passes_a_wedding_coachs_lane_types():
     assert not any("_" in t.split(".")[0] for t in out["texts"])
 
 
+def test_find_ideas_passes_a_home_advisers_pillars():
+    """17-Dec: her three pillars reach the API by name, and the spoken line says them plainly."""
+    out = run({
+        "steps": [step("tce_find_ideas", count=3, type="family_decision"),
+                  step("tce_find_ideas", count=2, type="after_the_keys")],
+        "responses": {
+            "POST /editorial/idea-research": {"ok": True, "status": 202, "data": {"run_id": RUN}},
+        },
+    })
+    bodies = [s["body"]["type"] for s in out["sent"] if s["key"] == "POST /editorial/idea-research"]
+    assert bodies == ["family_decision", "after_the_keys"]
+    assert "3 new family decision topics from your pillar" in out["texts"][0]
+    assert "2 new after the keys topics from your pillar" in out["texts"][1]
+
+
 # 15-Oct (T-11694): "what did you get, what are you going to do overall" on the
 # 13-Oct call had nothing to answer from: every video tool read only his notes.
 
