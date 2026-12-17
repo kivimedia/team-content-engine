@@ -25,6 +25,15 @@ def test_the_color_is_read_on_its_own(monkeypatch, store):  # noqa: F811
     assert client.get("/api/v1/hooks/style").json()["style"]["accent"] == got["swatches"][0]["hex"]
 
 
+def test_every_workspace_has_its_color_even_without_the_studios(monkeypatch, store):  # noqa: F811
+    """17-Dec (Angel): the QC fixes apply to every workspace, now and future."""
+    client = _client(monkeypatch, store, scoped=True)  # a client login, studios not switched on
+    assert client.get("/api/v1/hooks").status_code == 403  # the hook page stays the owner's
+    got = client.get("/api/v1/hooks/style").json()["style"]
+    saved = client.post("/api/v1/hooks/style", json={"accent": got["swatches"][2]["hex"]}).json()
+    assert saved == {"style": {**got, "accent": got["swatches"][2]["hex"]}}
+
+
 def test_the_color_is_on_settings_and_not_on_hooks(store, monkeypatch):  # noqa: F811
     playwright = pytest.importorskip("playwright.sync_api")
 

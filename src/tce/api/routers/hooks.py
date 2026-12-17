@@ -290,21 +290,25 @@ async def get_library(
 
 
 @router.get("/style")
-async def get_style(ws: uuid.UUID = Depends(require_owner)) -> dict[str, Any]:
-    """His color for the edit, read on its own: the Settings page shows it (15-Dec QC)."""
+async def get_style(ws: uuid.UUID = Depends(require_private_workspace)) -> dict[str, Any]:
+    """His color for the edit, read on its own: the Settings page shows it (15-Dec QC).
+    17-Dec: every workspace has Settings, so every workspace has its color."""
     return {"style": library.style(ws)}
 
 
 @router.post("/style")
 async def set_style(
-    body: StyleRequest, ws: uuid.UUID = Depends(require_owner), sm: Any = Depends(get_editorial_sessionmaker),
+    body: StyleRequest, ws: uuid.UUID = Depends(require_private_workspace), sm: Any = Depends(get_editorial_sessionmaker),
     editor_key: EditorKey = None,
 ) -> dict[str, Any]:
-    """His color for every hook and headline in the Creatorz edit (T-25711)."""
+    """His color for every hook and headline in the Creatorz edit (T-25711). Any workspace
+    (17-Dec); a login without the studios gets just the color back, not the hook page."""
     try:
         await library.set_accent(ws, body.accent or None)
     except library.HookError as error:
         raise _http(error) from None
+    if scoped_editor_workspace(editor_key) is not None and not studio_pilot(ws):
+        return {"style": library.style(ws)}
     lineup = await _lineup(sm, ws)
     return await _page(ws, _week_key(), lineup, editor_key)
 

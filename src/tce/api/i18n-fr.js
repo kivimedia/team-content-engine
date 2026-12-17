@@ -151,6 +151,13 @@
     "Posted. LinkedIn does not share its numbers with TCE.": "Publiée. LinkedIn ne partage pas ses chiffres avec TCE.",
     "No numbers given yet": "Pas encore de chiffres",
     // 15-Dec (QC): a video's cover and its styles.
+    "See the cover full size": "Voir la couverture en grand",
+    "See it": "Voir",
+    "Words on the cover": "Texte de la couverture",
+    "The topic of the video": "Le sujet de la vidéo",
+    "Leave it empty to use the topic.": "Laissez vide pour utiliser le sujet.",
+    "Use these words": "Utiliser ce texte",
+    "Drawing it again": "Nouvelle version en cours",
     "Cover": "Couverture",
     "Drawn when you open this, from the edit and its topic.": "Créée à l’ouverture, à partir du montage et de son sujet.",
     "Drawing the cover": "Création de la couverture",

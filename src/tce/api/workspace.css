@@ -1088,8 +1088,16 @@ input,textarea,select { font-size:max(16px,1rem); }
 .stage-fold { margin: 8px 0 0; border-top: 1px solid var(--line); padding-top: 6px; }
 .stage-fold > summary { min-height: 44px; display: flex; align-items: center; font-weight: 800; color: var(--ink); cursor: pointer; }
 
-/* 15-Dec QC: a video's cover, with its topic hook, in a style that varies. */
-.cover-row { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
-.cover-img { width: 180px; height: auto; aspect-ratio: 9 / 16; border-radius: 12px; object-fit: cover; background: #0d0f0c; }
-.cover-side { flex: 1 1 180px; min-width: 0; }
-.cover-side p { margin: 0 0 6px; }
+/* 15-Dec QC / 17-Dec: every edited video's cover with its hook, and a full-size view. */
+.cover-strip { display: flex; align-items: center; gap: 10px; margin: 6px 0 10px; }
+.cover-strip .source { margin: 0; }
+.cover-thumb { padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: 8px; line-height: 0; }
+.cover-thumb img { width: 72px; height: 128px; object-fit: cover; border-radius: 8px; background: #0d0f0c; }
+.linkish { padding: 0; border: 0; background: none; color: var(--accent, #2563eb); text-decoration: underline; cursor: pointer; font: inherit; }
+.cover-viewer { max-width: min(760px, 96vw); width: 100%; border: 0; border-radius: 16px; padding: 18px; }
+.cover-viewer::backdrop { background: rgba(0, 0, 0, .6); }
+.cover-viewer-inner { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-start; }
+.cover-full { width: auto; max-width: min(320px, 100%); max-height: 58vh; aspect-ratio: 9 / 16; border-radius: 12px; background: #0d0f0c; }
+.cover-viewer-side { flex: 1 1 240px; min-width: 0; }
+.cover-viewer-side h3 { margin: 0 0 4px; }
+.cover-close { margin-top: 10px; }

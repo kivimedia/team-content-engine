@@ -3893,6 +3893,7 @@
       items.forEach(function (item) { html += libraryCard(item); });
       html += "</div>";
     }
+    setTimeout(askMissingCovers, 0);  // 17-Dec: every edited video gets its cover
     return html + "</div>";
   }
 
@@ -4392,78 +4393,145 @@
        editing, click, open, click, close; publishing, click, close it; and then stats, open by
        default on published ones, and stats are not showing until you publish it." Editing
        stays reachable (a re-edit and re-upload is normal), it is only folded away. */
+    // 17-Dec: the cover with its hook sits under the title of every edited video.
+    var cover = item.has_edit && !item.archived ? coverBlock(item) : "";
     if (item.stage === "published" && !item.archived) {
       var body = html.slice(headEnd);
-      html = html.slice(0, headEnd) + publishedStats(item)
+      html = html.slice(0, headEnd) + cover + publishedStats(item)
            + '<details class="stage-fold"><summary>Editing</summary>' + body + "</details>" + player;
       if (item.has_edit) {
-        html += coverBlock(item);
         html += '<details class="stage-fold"><summary>Publishing</summary>' + publishSection(item) + "</details>";
       }
     } else {
-      html += player;
-      if (item.has_edit && !item.archived) html += coverBlock(item) + publishSection(item);
+      html = html.slice(0, headEnd) + cover + html.slice(headEnd) + player;
+      if (item.has_edit && !item.archived) html += publishSection(item);
     }
     html += "</article>";
     return html;
   }
 
   /* 15-Dec QC (Ziv): "the cover / featured image should show a visual or topic hook for
-     every video"; 17-Dec: "they need to vary". The cover is drawn the first time the fold
-     opens, then kept; Another style draws the next one. Kept in state so a repaint of
-     the Library shows it again without asking. */
+     every video"; 17-Dec (Angel): "they need to vary", "cover images for all videos so it
+     shows the hooks when the videos are not played", and "view the edited static image
+     with the hook text". Every edited video's card shows its cover; a tap opens it full
+     size, where he can change the words, draw another style or download it. The server
+     draws missing covers in the background; a card without one yet asks for it. */
   state.covers = state.covers || {};
+
+  function coverOf(item) {
+    var id = String(item.upload_id);
+    if (item.cover && (!state.covers[id] || !state.covers[id].url || state.covers[id].url !== item.cover.url)) {
+      if (!state.covers[id] || !state.covers[id].busy) state.covers[id] = item.cover;
+    }
+    return state.covers[id];
+  }
 
   function coverBlock(item) {
     var id = String(item.upload_id);
-    return '<details class="stage-fold cover-fold" data-cover="' + esc(id) + '"><summary>Cover</summary>'
-         + '<div class="cover-body" data-cover-body>' + coverInner(id, state.covers[id]) + "</div></details>";
+    return '<div class="cover-strip" data-cover="' + esc(id) + '">' + coverThumb(id, coverOf(item)) + "</div>";
   }
 
-  function coverInner(id, c) {
-    if (!c) return '<p class="source">Drawn when you open this, from the edit and its topic.</p>';
-    if (c.busy) return '<p class="source">' + esc(c.busy) + "</p>";
-    if (c.error) return '<p class="notice is-bad">' + esc(c.error) + "</p>";
-    var src = apiV1 + "/" + c.url;
-    var html = '<div class="cover-row"><img class="cover-img" src="' + esc(src) + '" alt="Cover: ' + esc(c.name) + '" width="180" height="320" loading="lazy">'
-             + '<div class="cover-side"><p><strong>' + esc(c.name) + "</strong></p>"
-             + '<p class="source">Each new cover uses a different style from your last ones.</p>'
-             + '<div class="actions"><button class="btn" type="button" data-cover-again="' + esc(id) + '">Another style</button>'
-             + '<a class="btn quiet" href="' + esc(src + "&download=1") + '">Download</a></div></div></div>';
-    return html;
+  function coverThumb(id, c) {
+    if (c && c.url) {
+      return '<button type="button" class="cover-thumb" data-cover-view="' + esc(id) + '" aria-label="See the cover full size">'
+           + '<img src="' + esc(apiV1 + "/" + c.url) + '" alt="Cover: ' + esc(c.text || c.name || "") + '" width="72" height="128" loading="lazy">'
+           + "</button>"
+           + '<p class="source"><span>Cover</span> · <span>' + esc(c.name || "") + '</span> · <button type="button" class="linkish" data-cover-view="' + esc(id) + '">See it</button></p>';
+    }
+    if (c && c.error) return '<p class="source">' + esc(c.error) + ' <button type="button" class="linkish" data-cover-make="' + esc(id) + '">Try again</button></p>';
+    return '<p class="source">Drawing the cover</p>';
   }
 
   function paintCover(id) {
-    document.querySelectorAll('[data-cover="' + id + '"] [data-cover-body]').forEach(function (box) {
-      box.innerHTML = coverInner(id, state.covers[id]);
+    document.querySelectorAll('[data-cover="' + id + '"]').forEach(function (box) {
+      box.innerHTML = coverThumb(id, state.covers[id]);
     });
+    var open = document.getElementById("coverViewer");
+    if (open && open.dataset.id === id) paintViewer(id);
   }
 
-  async function loadCover(id, again) {
+  async function coverCall(id, body) {
     var had = state.covers[id];
-    state.covers[id] = { busy: again ? "Drawing another style" : "Drawing the cover" };
-    paintCover(id);
+    state.covers[id] = Object.assign({}, had || {}, { busy: true });
+    if (had && had.url) paintViewerBusy(id, body ? "Drawing it again" : "Drawing the cover");
+    else paintCover(id);
     try {
       state.covers[id] = await api("/production/uploads/" + encodeURIComponent(id) + "/cover",
-                                   again ? { method: "POST", body: {} } : undefined);
+                                   body ? { method: "POST", body: body } : undefined);
     } catch (error) {
-      state.covers[id] = had && !had.busy && !had.error ? had : { error: (error && error.message) || "The cover could not be drawn." };
-      if (had) toast((error && error.message) || "The cover could not be drawn.", true);
+      var why = (error && error.message) || "The cover could not be drawn.";
+      state.covers[id] = had && had.url ? had : { error: why };
+      if (had && had.url) toast(why, true);
     }
     paintCover(id);
   }
 
-  document.addEventListener("toggle", function (event) {
-    var fold = event.target;
-    if (!fold.matches || !fold.matches("details[data-cover]") || !fold.open) return;
-    var id = fold.dataset.cover;
-    if (!state.covers[id] || state.covers[id].error) loadCover(id, false);
-  }, true);
+  /* A card painted without a cover asks for it, two at a time. */
+  var coverQueue = [], coverRunning = 0;
+  function askMissingCovers() {
+    document.querySelectorAll("[data-cover]").forEach(function (box) {
+      var id = box.dataset.cover, c = state.covers[id];
+      if (!c && coverQueue.indexOf(id) < 0) coverQueue.push(id);
+    });
+    while (coverRunning < 2 && coverQueue.length) {
+      var id = coverQueue.shift();
+      if (state.covers[id]) continue;
+      coverRunning++;
+      coverCall(id).finally(function () { coverRunning--; askMissingCovers(); });
+    }
+  }
+
+  function viewerHtml(id) {
+    var c = state.covers[id] || {};
+    var html = '<div class="cover-viewer-inner"><img class="cover-full" src="' + esc(apiV1 + "/" + c.url) + '" alt="Cover: ' + esc(c.text || c.name || "") + '">'
+             + '<div class="cover-viewer-side"><h3>Cover</h3><p class="source">' + esc(c.name || "") + "</p>"
+             + '<label class="pub-field"><span>Words on the cover</span><textarea rows="3" maxlength="120" id="coverWords" placeholder="'
+             + esc("The topic of the video") + '">' + esc(c.text || "") + "</textarea></label>"
+             + '<p class="section-hint">Leave it empty to use the topic.</p>'
+             + '<div class="actions"><button class="btn primary" type="button" data-cover-words="' + esc(id) + '">Use these words</button>'
+             + '<button class="btn" type="button" data-cover-again="' + esc(id) + '">Another style</button>'
+             + '<a class="btn quiet" href="' + esc(apiV1 + "/" + c.url + "&download=1") + '">Download</a></div>'
+             + '<p class="source" id="coverViewerSaid" role="status"></p></div></div>'
+             + '<button class="btn quiet cover-close" type="button" data-cover-close>Close</button>';
+    return html;
+  }
+
+  function paintViewer(id) {
+    var dlg = document.getElementById("coverViewer");
+    if (!dlg) return;
+    dlg.innerHTML = viewerHtml(id);
+  }
+
+  function paintViewerBusy(id, said) {
+    var dlg = document.getElementById("coverViewer");
+    var line = dlg && dlg.dataset.id === id && document.getElementById("coverViewerSaid");
+    if (line) line.textContent = said;
+  }
+
+  function openViewer(id) {
+    if (!state.covers[id] || !state.covers[id].url) return;
+    var dlg = document.getElementById("coverViewer");
+    if (!dlg) {
+      dlg = document.createElement("dialog");
+      dlg.id = "coverViewer";
+      dlg.className = "cover-viewer";
+      dlg.setAttribute("aria-label", "Cover");
+      document.body.appendChild(dlg);
+    }
+    dlg.dataset.id = id;
+    paintViewer(id);
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute("open", "");
+  }
 
   document.addEventListener("click", function (event) {
-    var again = event.target.closest("[data-cover-again]");
-    if (!again) return;
-    loadCover(again.dataset.coverAgain, true);
+    var t = event.target.closest("[data-cover-view],[data-cover-again],[data-cover-words],[data-cover-close],[data-cover-make]");
+    if (!t) return;
+    var d = t.dataset;
+    if (d.coverView !== undefined) openViewer(d.coverView);
+    else if (d.coverMake !== undefined) { delete state.covers[d.coverMake]; coverCall(d.coverMake); }
+    else if (d.coverAgain !== undefined) coverCall(d.coverAgain, {});
+    else if (d.coverWords !== undefined) coverCall(d.coverWords, { text: ($("coverWords") || {}).value || "" });
+    else if (d.coverClose !== undefined) { var dlg = document.getElementById("coverViewer"); if (dlg) dlg.close ? dlg.close() : dlg.removeAttribute("open"); }
   });
 
   // The numbers TCE has for a published video, per platform: where it is, its link, and
@@ -5441,7 +5509,11 @@
     if (!box.hidden && box.getAttribute("data-src") === src) { putPlayerAway(box); return; }
     document.querySelectorAll(".player").forEach(function (other) { if (other !== box) closePlayer(other); });
     box.setAttribute("data-src", src);
-    box.innerHTML = '<video controls playsinline preload="metadata" src="' + src + '"></video>'
+    // 17-Dec: until it plays, the player shows the video's cover with its hook.
+    var coverBox = card.querySelector("[data-cover]");
+    var cover = coverBox && state.covers[coverBox.dataset.cover];
+    var poster = cover && cover.url ? ' poster="' + esc(apiV1 + "/" + cover.url) + '"' : "";
+    box.innerHTML = '<video controls playsinline preload="metadata"' + poster + ' src="' + src + '"></video>'
                   + '<button class="btn quiet" type="button" data-watch-close>Close</button>';
     box.hidden = false;
     var video = box.querySelector("video");

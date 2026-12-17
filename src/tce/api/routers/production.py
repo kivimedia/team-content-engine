@@ -6967,6 +6967,9 @@ async def publish_route(
 
 class CoverRequest(BaseModel):
     style: str | None = None  # a named style; empty draws the next one
+    # 17-Dec: his own words on the cover; "" goes back to the topic. Leaving it out keeps
+    # the words and draws the next style.
+    text: str | None = Field(default=None, max_length=400)
 
 
 async def _cover_inputs(db: AsyncSession, ws: uuid.UUID, upload_id: uuid.UUID):
@@ -6993,6 +6996,7 @@ def _cover_json(ws: uuid.UUID, upload_id: uuid.UUID, made: dict[str, Any], title
         "style": made.get("style"), "name": made.get("name"), "made_at": made.get("made_at"),
         "styles": made.get("styles") or [{"key": k, "name": covers.STYLE_NAMES[k]} for k in covers.styles_for(title)],
         "url": f"production/uploads/{upload_id}/cover.jpg?v={stamp}",
+        "text": made.get("text") or "",
     }
 
 
@@ -7020,13 +7024,15 @@ async def remake_cover(
     ws: uuid.UUID = Depends(require_private_workspace),
     db: AsyncSession = Depends(get_db),
 ):
-    """Another style for this video's cover (17-Dec: "they need to vary"), or a named one."""
+    """Another style for this video's cover (17-Dec: "they need to vary"), a named one, or
+    the same style with his own words on it (body.text)."""
     from tce.production import covers
 
     edited, title, accent, lang = await _cover_inputs(db, ws, upload_id)
     try:
         made = await asyncio.to_thread(covers.make, ws, upload_id, title, edited, accent=accent, lang=lang,
-                                       again=not body.style, style=body.style)
+                                       again=not body.style and body.text is None, style=body.style,
+                                       text=body.text)
     except covers.CoverError as error:
         raise HTTPException(status_code=error.status, detail=error.message) from None
     return _cover_json(ws, upload_id, made, title)

@@ -49,6 +49,7 @@ STAMP = "#E5322D"
 STICKER = "#F25CB8"
 DARK = "#0D0F0C"
 RECENT = 3  # a new cover avoids the styles of this many covers before it
+MAX_TEXT = 120  # his own words on a cover
 
 _ENGINE_FONTS = Path(__file__).resolve().parent / "creatorz" / "engine" / "fonts"
 _FONTS = Path(__file__).resolve().parent / "fonts"
@@ -385,8 +386,17 @@ def grab_frame(video: Path, at: float = 1.0) -> Image.Image | None:
 
 def make(ws: Any, upload_id: Any, title: str, video: Path | None, *, accent: str | None = None,
          lang: str = "en", again: bool = False, style: str | None = None,
-         frame: Image.Image | None = None) -> dict[str, Any]:
-    """Draw this video's cover (a new style when `again`) and keep it."""
+         frame: Image.Image | None = None, text: str | None = None) -> dict[str, Any]:
+    """Draw this video's cover (a new style when `again`) and keep it.
+
+    `text` (17-Dec, Angel: "view the edited static image with the hook text"): his own words
+    for the cover instead of the topic. None keeps the words it has; "" goes back to the topic."""
+    data = _state(ws)
+    entry = data["uploads"].get(str(upload_id)) or {}
+    if text is not None:
+        text = " ".join(text.split())[:MAX_TEXT]
+    words = (entry.get("text") or "") if text is None else text
+    title = words or title
     pick = choose(ws, upload_id, title, again=again, style=style)
     if frame is None and video is not None:
         frame = grab_frame(video)
@@ -397,8 +407,53 @@ def make(ws: Any, upload_id: Any, title: str, video: Path | None, *, accent: str
     img.save(tmp, "JPEG", quality=90, optimize=True)
     tmp.replace(out)
     data = _state(ws)
-    data["uploads"][str(upload_id)] = {"style": pick, "made_at": datetime.now(UTC).isoformat(timespec="seconds")}
+    data["uploads"][str(upload_id)] = {"style": pick, "made_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                                       **({"text": words} if words else {})}
     data["recent"] = (data["recent"] + [pick])[-12:]
     _save_state(ws, data)
     return {**data["uploads"][str(upload_id)], "name": STYLE_NAMES[pick],
             "styles": [{"key": s, "name": STYLE_NAMES[s]} for s in styles_for(title)]}
+
+
+def card(ws: Any, upload_id: Any) -> dict[str, Any] | None:
+    """What a Library card shows: the cover's address, style and words. None before the first."""
+    made = current(ws, upload_id)
+    if made is None:
+        return None
+    stamp = (made.get("made_at") or "").replace(":", "").replace("-", "")
+    return {"url": f"production/uploads/{upload_id}/cover.jpg?v={stamp}", "style": made.get("style"),
+            "name": made.get("name"), "text": made.get("text") or ""}
+
+
+# 17-Dec (Angel): "cover images for all videos so that it shows the hooks when the videos
+# are not played". The Library draws the missing ones in the background, a few per visit,
+# so every edited video has one without anyone opening anything.
+MISSING_AT_ONCE = 3
+_drawing: set[str] = set()
+
+
+def start_missing(ws: Any, todo: list[tuple[Any, str, Path]], accent: str | None, lang: str) -> None:
+    """Draw covers for edited videos that have none, in a worker thread. Never raises."""
+    import asyncio
+
+    key = str(ws)
+    todo = [t for t in todo if current(ws, t[0]) is None][:MISSING_AT_ONCE]
+    if not todo or key in _drawing:
+        return
+
+    def run() -> None:
+        try:
+            for upload_id, title, video in todo:
+                try:
+                    if video.exists():
+                        make(ws, upload_id, title, video, accent=accent, lang=lang)
+                except Exception:  # noqa: BLE001 - one bad file never stops the rest
+                    continue
+        finally:
+            _drawing.discard(key)
+
+    _drawing.add(key)
+    try:
+        asyncio.get_running_loop().run_in_executor(None, run)
+    except RuntimeError:
+        _drawing.discard(key)

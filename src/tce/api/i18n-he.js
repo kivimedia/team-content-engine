@@ -134,6 +134,13 @@
     "Posted. LinkedIn does not share its numbers with TCE.": "פורסם. לינקדאין לא משתף את הנתונים שלו עם TCE.",
     "No numbers given yet": "עוד לא נמסרו נתונים",
     // 15-Dec (QC): a video's cover and its styles.
+    "See the cover full size": "לראות את השער בגודל מלא",
+    "See it": "לראות",
+    "Words on the cover": "המילים על השער",
+    "The topic of the video": "הנושא של הסרטון",
+    "Leave it empty to use the topic.": "אפשר להשאיר ריק כדי להשתמש בנושא.",
+    "Use these words": "להשתמש במילים האלה",
+    "Drawing it again": "מעצב מחדש",
     "Cover": "שער",
     "Drawn when you open this, from the edit and its topic.": "נוצר כשפותחים את זה, מהעריכה והנושא שלה.",
     "Drawing the cover": "מעצב את השער",
