@@ -28,7 +28,7 @@ begin;
 
 insert into creator_profiles (id, creator_name, source_urls, style_notes, allowed_influence_weight,
                               top_patterns, workspace_id, created_at, updated_at)
-select gen_random_uuid(), 'Joanne', array[]::text[],
+select gen_random_uuid(), 'Joanne', array['https://israelhome4u.co.il/'],
   $q$Joanne speaks for the French side of Israel Home For You (IH4U), which helps French Jewish families buy a home in Israel and get its mortgage, together with her partner Malki (the Israeli side: the banks, the mortgage and the projects). Joanne is a marriage and family counsellor (conseillère conjugale et familiale) and made her own Alyah from France; she knows the French-speaking communities across Israel and the people who lead them. She records in French and speaks to the app in French. Video content has three lanes, the pillars of the 7-Dec-2026 plan she approved and corrected: La décision (how families who hesitate find their own yes), Pourquoi l'Alyah, et pourquoi maintenant (the life they want and their own right moment, her own Alyah) and Les questions des familles françaises (security, cost, Hebrew, doing it from France, who looks after the flat). Selfie videos facing the camera, one to three minutes, alone, at home or on a walk. 3 videos a week to start.$q$,
   0.2,
   array['Starts from what the family feels, then the practical answer',
@@ -88,7 +88,7 @@ insert into brand_profiles (id, creator_profile_id, name, description, workspace
 select gen_random_uuid(),
   (select id from creator_profiles where workspace_id = :'ws'::uuid limit 1),
   'Israel Home For You - Joanne',
-  $q$Israel Home For You (IH4U): French families buying a home in Israel and getting its mortgage, with a French-speaking team at every step (visits, the bank, a French-speaking lawyer, the signature). Joanne speaks for the French side; Malki for the Israeli side. Content language: French (vous).$q$,
+  $q$Israel Home For You (IH4U): French families buying a home in Israel and getting its mortgage, with a French-speaking team at every step (visits, the bank, a French-speaking lawyer, the signature). Site: israelhome4u.co.il. Joanne speaks for the French side; Malki for the Israeli side. Content language: French (vous).$q$,
   :'ws'::uuid, now(), now()
 where not exists (select 1 from brand_profiles where workspace_id = :'ws'::uuid);
 
@@ -96,7 +96,7 @@ where not exists (select 1 from brand_profiles where workspace_id = :'ws'::uuid)
 
 insert into creator_profiles (id, creator_name, source_urls, style_notes, allowed_influence_weight,
                               top_patterns, workspace_id, created_at, updated_at)
-select gen_random_uuid(), 'Malki', array[]::text[],
+select gen_random_uuid(), 'Malki', array['https://israelhome4u.co.il/'],
   $q$Malki speaks for the Israeli side of Israel Home For You (IH4U), which helps French Jewish families buy a home in Israel, together with her partner Joanne (the French side). Malki is a mortgage consultant who knows the Israeli banking system from the inside, has strong ties with the leading Israeli banks, and knows the projects French families buy in. She stays in touch with her clients after they move. She records in Hebrew and speaks to the app in Hebrew; French subtitles are added to her videos. Video content has three lanes, the pillars of the 7-Dec-2026 plan she approved: תהליך הרכישה בישראל, צעד אחר צעד (a bank account, approval in principle, the banks, the whole budget, the end of the year at the bank, recorded first in December), הפרויקטים שמשפחות מצרפת אוהבות (Netivot, Ashdod the city, Bat Yam, Jerusalem, Hadera; prices, discounts and availability checked before each shoot) and אחרי המפתח: הלקוחות שלנו בישראל. Selfie videos facing the camera, one to three minutes, alone, at home or on a walk. 3 videos a week to start.$q$,
   0.2,
   array['Explains one step at a time, in the right order, at eye level',
@@ -157,7 +157,7 @@ insert into brand_profiles (id, creator_profile_id, name, description, workspace
 select gen_random_uuid(),
   (select id from creator_profiles where workspace_id = :'ws'::uuid limit 1),
   'Israel Home For You - Malki',
-  $q$Israel Home For You (IH4U): French families buying a home in Israel and getting its mortgage. Malki speaks for the Israeli side (the banks, the mortgage, the projects); Joanne for the French side. Content language: Hebrew, with French subtitles on the videos.$q$,
+  $q$Israel Home For You (IH4U): French families buying a home in Israel and getting its mortgage. Malki speaks for the Israeli side (the banks, the mortgage, the projects); Joanne for the French side. Site: israelhome4u.co.il. Content language: Hebrew, with French subtitles on the videos.$q$,
   :'ws'::uuid, now(), now()
 where not exists (select 1 from brand_profiles where workspace_id = :'ws'::uuid);
 
