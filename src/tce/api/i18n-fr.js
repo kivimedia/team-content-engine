@@ -149,6 +149,10 @@
     "Posted. Its numbers are not read yet.": "Publiée. Ses chiffres ne sont pas encore lus.",
     "Posted. LinkedIn does not share its numbers with TCE.": "Publiée. LinkedIn ne partage pas ses chiffres avec TCE.",
     "No numbers given yet": "Pas encore de chiffres",
+    // 17-Dec (Angel): the Library's top card, the three published videos doing best.
+    "Top 3 videos": "Top 3 des vidéos",
+    "Your published videos with the most views and engagement (likes, comments and shares), on every platform TCE reads. It changes by itself when the top 3 changes.": "Vos vidéos publiées avec le plus de vues et d’engagement (j’aime, commentaires et partages), sur chaque plateforme que TCE lit. Il se met à jour tout seul quand le top 3 change.",
+    "No numbers yet. Once a published video's numbers are read, the three doing best show here.": "Pas encore de chiffres. Dès que les chiffres d’une vidéo publiée sont lus, les trois meilleures s’affichent ici.",
     // 15-Dec (QC): a video's cover and its styles.
     "Cover": "Couverture",
     "Drawn when you open this, from the edit and its topic.": "Créée à l’ouverture, à partir du montage et de son sujet.",

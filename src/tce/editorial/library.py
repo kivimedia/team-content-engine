@@ -1172,8 +1172,16 @@ async def list_library(
         "total": len(items),
         "counts": counts,
         "continuing": continuing,
+        # 17-Dec (Angel): the three published videos doing best, the Library's top card.
+        "top_posts": await _top_posts(db, ws),
         **await _post_by_hand(db, ws),
     }
+
+
+async def _top_posts(db: AsyncSession, ws: uuid.UUID) -> dict[str, Any]:
+    from tce.editorial.top_posts import top_posts
+
+    return await top_posts(db, ws)
 
 
 def publish_dates(

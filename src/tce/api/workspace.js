@@ -3922,6 +3922,7 @@
     var items = libraryShown(state.library);
     status(libraryStatus(items));
     scheduleLibraryPoll(items);
+    scheduleTopPosts();
     // Drawn by a card action that still waits on its own: a press on its way stays (B8).
     if (presses.length) repaint();
   }
@@ -3949,6 +3950,7 @@
     html += '<p class="lede"><a href="library/rules" data-go="/library/rules">Jennifer\'s rules</a>'
           + ": what she learned from your notes, and applies to every next video.</p></div>";
 
+    html += topPostsHtml(data.top_posts);
     html += '<div class="chips" role="group" aria-label="Filter recordings">';
     (data.filters || []).forEach(function (f) {
       html += '<button class="chip" type="button" data-libfilter="' + esc(f.key) + '" aria-pressed="'
@@ -3979,6 +3981,52 @@
       html += "</div>";
     }
     return html + "</div>";
+  }
+
+  /* 17-Dec (Angel): "a stats of the 3 posts with the most engagement and views as the top
+     most card, and it should refresh whenever that top 3 changes." The server ranks every
+     published video by views plus likes, comments and shares (editorial.top_posts); the
+     page asks again every TOP_POSTS_EVERY and draws the card again when the three or their
+     numbers changed. */
+  var TOP_POSTS_EVERY = 120000;
+
+  function topPostsHtml(top) {
+    var posts = (top && top.posts) || [];
+    var html = '<section class="top-posts" aria-label="Top 3 videos" data-top-key="' + esc((top && top.key) || "") + '">'
+      + '<h2>Top 3 videos</h2>'
+      + '<p class="section-hint">Your published videos with the most views and engagement (likes, comments and shares), '
+      + 'on every platform TCE reads. It changes by itself when the top 3 changes.</p>';
+    if (!posts.length) {
+      return html + '<p class="source">No numbers yet. Once a published video\'s numbers are read, the three doing best show here.</p></section>';
+    }
+    html += '<ol class="top-posts-list">';
+    posts.forEach(function (p) {
+      html += '<li><span class="top-place" aria-hidden="true">' + esc(p.place) + "</span>"
+        + '<span class="top-body"><strong class="top-title">' + esc(p.title) + "</strong>"
+        + '<span class="pub-numbers">' + statsLine({ views: p.views, likes: p.likes, comments: p.comments, shares: p.shares }) + "</span>"
+        + (p.read_on ? ' <span class="source">(read ' + esc(p.read_on) + ")</span>" : "")
+        + "</span></li>";
+    });
+    return html + "</ol></section>";
+  }
+
+  function scheduleTopPosts() {
+    clearTimeout(state.topPostsPoll);
+    state.topPostsPoll = setTimeout(pollTopPosts, TOP_POSTS_EVERY);
+  }
+  async function pollTopPosts() {
+    var card = document.querySelector(".top-posts");
+    if (!card || !document.querySelector("[data-libfilter]")) return;  // the Library is no longer open
+    var top;
+    try { top = await api("/production/library/top-posts"); }
+    catch (error) { scheduleTopPosts(); return; }
+    var before = JSON.stringify((state.library || {}).top_posts || null);
+    if (JSON.stringify(top) !== before) {
+      if (state.library) state.library.top_posts = top;
+      var now = document.querySelector(".top-posts");
+      if (now) now.outerHTML = topPostsHtml(top);
+    }
+    scheduleTopPosts();
   }
 
   /* 25-Nov: videos sent back to be finished are out of every list; this strip says
@@ -4128,7 +4176,7 @@
     if (libraryBusy(items)) state.libraryPoll = setTimeout(pollLibrary, 8000);
   }
   async function pollLibrary() {
-    if (!document.querySelector("[data-libfilter]")) return;  // he left the Library
+    if (!document.querySelector("[data-libfilter]")) return;  // the Library is no longer open
     var before = JSON.stringify((state.library || {}).items || []);
     var data;
     try { data = await api("/production/library?filter=" + encodeURIComponent(state.libraryFilter)); }
