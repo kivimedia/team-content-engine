@@ -59,12 +59,16 @@ OWNER_KINDS = ("any", "news", "coaching", "build")
 # 05-Nov: the clown_poet workspace (Chris) the same way: creativity and play in the news,
 # his parent-and-artist prompts and typewriter and poem pages as evergreen.
 # 06-Nov: the wedding_coach demo workspace (a fictional creator) the same way.
+# 17-Dec: the IH4U workspaces (Joanne, Malki): three story-seed lanes each, no news
+# lane; a find by lane reads only the seeds tagged with that lane (lane_tag_filter).
+IH4U_LANES = ("joanne_decision", "joanne_why_alyah", "joanne_questions",
+              "malki_buying_steps", "malki_projects", "malki_after_keys")
 LANE_KINDS = ("trend_reaction", "magic_clip", "behind_scenes",
               "in_the_wild", "from_teaching", "practice_room",
               "taming_fire", "sacred_flame", "keeper_of_flame",
               "smart_ideas", "from_my_courses", "coaching_room",
               "parent_artist", "creative_life", "typewriter_poetry",
-              "dance_floor_stories", "wedding_news", "party_craft")
+              "dance_floor_stories", "wedding_news", "party_craft", *IH4U_LANES)
 KINDS = OWNER_KINDS + LANE_KINDS
 KIND_LABEL = {"any": "", "news": "news", "coaching": "coaching", "build": "build",
               "trend_reaction": "trend", "magic_clip": "clip", "behind_scenes": "story",
@@ -75,27 +79,48 @@ KIND_LABEL = {"any": "", "news": "news", "coaching": "coaching", "build": "build
               "coaching_room": "coaching", "parent_artist": "parent and artist",
               "creative_life": "creative life", "typewriter_poetry": "typewriter poetry",
               "dance_floor_stories": "dance floor", "wedding_news": "wedding news",
-              "party_craft": "party craft"}
+              "party_craft": "party craft",
+              "joanne_decision": "decision", "joanne_why_alyah": "Alyah",
+              "joanne_questions": "family question", "malki_buying_steps": "buying step",
+              "malki_projects": "project", "malki_after_keys": "after the keys"}
 KIND_SOURCES = {"coaching": ("fathom_meeting",), "build": ("github_commit_group",),
                 "magic_clip": ("curated_clip",), "behind_scenes": ("story_seed",),
                 "from_teaching": ("curated_clip",), "practice_room": ("story_seed",),
                 "sacred_flame": ("curated_clip",), "keeper_of_flame": ("story_seed",),
                 "from_my_courses": ("curated_clip",), "coaching_room": ("story_seed",),
                 "parent_artist": ("story_seed",), "typewriter_poetry": ("curated_clip",),
-                "dance_floor_stories": ("story_seed",), "party_craft": ("curated_clip",)}
+                "dance_floor_stories": ("story_seed",), "party_craft": ("curated_clip",),
+                **{lane: ("story_seed",) for lane in IH4U_LANES}}
 KIND_WHERE = {"coaching": "calls", "build": "commits", "magic_clip": "clips",
               "behind_scenes": "story seeds", "from_teaching": "teaching pages",
               "practice_room": "practice prompts", "sacred_flame": "fire history pages",
               "keeper_of_flame": "story prompts", "from_my_courses": "course lessons",
               "coaching_room": "coaching prompts", "parent_artist": "parent and artist prompts",
               "typewriter_poetry": "typewriter and poem pages",
-              "dance_floor_stories": "dance floor prompts", "party_craft": "party craft pages"}
+              "dance_floor_stories": "dance floor prompts", "party_craft": "party craft pages",
+              "joanne_decision": "decision ideas", "joanne_why_alyah": "Alyah ideas",
+              "joanne_questions": "family question ideas",
+              "malki_buying_steps": "buying step ideas", "malki_projects": "project ideas",
+              "malki_after_keys": "after the keys ideas"}
 EVERGREEN_KINDS = ("magic_clip", "behind_scenes", "from_teaching", "practice_room",
                    "sacred_flame", "keeper_of_flame", "from_my_courses", "coaching_room",
-                   "parent_artist", "typewriter_poetry", "dance_floor_stories", "party_craft")
+                   "parent_artist", "typewriter_poetry", "dance_floor_stories", "party_craft",
+                   *IH4U_LANES)
 # A lane workspace's "news" is its news lane.
 NEWS_LANES = ("trend_reaction", "in_the_wild", "taming_fire", "smart_ideas", "creative_life",
               "wedding_news")
+
+
+def lane_tag_filter(ws: uuid.UUID | str | None, kind: str) -> Any:
+    """For a lane whose evidence kind other lanes share (17-Dec, IH4U), the clause that
+    keeps only the sources tagged with that lane; None for every other kind."""
+    from tce.editorial.lane_profile import profile_for
+
+    profile = profile_for(ws)
+    lane = profile.lane(kind) if profile is not None else None
+    if lane is None or lane.source_kind not in profile.shared_kinds:
+        return None
+    return EvidenceSource.meta["lane"].as_string() == kind
 
 
 def kinds_for(ws: uuid.UUID | str | None) -> tuple[str, ...]:
@@ -606,6 +631,8 @@ async def _run_from_his_work(
                 EvidenceSource.workspace_id == ws,
                 EvidenceSource.source_kind.in_(KIND_SOURCES[kind]),
             )
+            if (tagged := lane_tag_filter(ws, kind)) is not None:
+                q = q.where(tagged)
             if topic:
                 q = q.where(EvidenceSource.title.ilike(f"%{_clean(topic, 80)}%"))
             source_ids = list((await db.execute(
@@ -940,6 +967,8 @@ async def rehearse_idea_research(
                     EvidenceSource.workspace_id == ws,
                     EvidenceSource.source_kind.in_(KIND_SOURCES[kind]),
                 )
+                if (tagged := lane_tag_filter(ws, kind)) is not None:
+                    q = q.where(tagged)
                 if not evergreen:
                     q = q.where(_when() >= _now() - timedelta(days=days))
                 if topic:

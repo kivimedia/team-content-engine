@@ -81,6 +81,22 @@ Lark & Lantern Entertainment do not exist:
   party_craft          C  one real thing about the craft of a party (the first dance, the
                           emcee, a line dance, beatmatching). Cites a `curated_clip`.
 
+Two more (17-Dec-2026: Israel Home For You, IH4U) are `ih4u_joanne` (French) and
+`ih4u_malki` (Hebrew), the pillars of their plan of 7-Dec-2026 ("IH4U - Piliers et
+vidéos"), as they approved and corrected it. Every lane is story-led: each approved video
+idea is a `story_seed` (what the video says, and the real-story question she answers
+from her own work), so three lanes share one evidence kind. A seed carries its lane in
+its source meta ("lane"), and the reserve, the lane check, the lane of a topic and its
+"why this is yours" read that tag for a kind more than one lane uses (`shared_kinds`).
+A profile whose lanes each have their own kind (every other one) works as before.
+
+  joanne_decision     La décision: how French families reach their own "yes".
+  joanne_why_alyah    Pourquoi l'Alyah, et pourquoi maintenant: the life they want.
+  joanne_questions    Les questions des familles françaises: security, cost, language.
+  malki_buying_steps  תהליך הרכישה בישראל, צעד אחר צעד: the bank and the mortgage.
+  malki_projects      הפרויקטים שמשפחות מצרפת אוהבות: prices checked before each shoot.
+  malki_after_keys    אחרי המפתח: their clients' life in Israel after the keys.
+
 Config, not a migration, like TCE_WORKSPACE_LANGUAGES:
     TCE_WORKSPACE_LANE_PROFILES=40c0f179-7d5e-4397-b4de-b0b2f3e96fc2:performer
 """
@@ -165,6 +181,9 @@ class LaneProfile:
     # The lane labels are names ("The Sacred Flame"), so This week's mix line keeps
     # their capitals. Off = lowercased into the sentence ("1 from your teaching").
     proper_lane_names: bool = False
+    # 17-Dec (IH4U): names that never reach an idea or a script (a developer asked
+    # Malki not to publish one project). Matched without case. Empty = none.
+    never_say: tuple[str, ...] = ()
 
     @property
     def weekly_target(self) -> int:
@@ -177,12 +196,32 @@ class LaneProfile:
     def lane(self, key: str) -> Lane | None:
         return next((lane for lane in self.lanes if lane.key == key), None)
 
-    def lane_for_kind(self, kind: str) -> Lane | None:
+    @property
+    def shared_kinds(self) -> frozenset[str]:
+        """Evidence kinds more than one lane cites (17-Dec, IH4U: three story-seed
+        lanes). A moment of such a kind names its lane in its source meta ("lane")."""
+        kinds = [lane.source_kind for lane in self.lanes]
+        return frozenset(k for k in kinds if kinds.count(k) > 1)
+
+    def lane_for_kind(self, kind: str, tag: str | None = None) -> Lane | None:
+        """The lane a citation of this kind belongs to. A kind several lanes share
+        needs the citation's lane tag; without one it names no lane."""
+        if kind in self.shared_kinds:
+            lane = self.lane(tag or "")
+            return lane if lane is not None and lane.source_kind == kind else None
         return next((lane for lane in self.lanes if lane.source_kind == kind), None)
+
+    def owns(self, lane: Lane, kind: str, tag: str | None) -> bool:
+        """Whether a moment of `kind` tagged `tag` is evidence of `lane`."""
+        if lane.source_kind != kind:
+            return False
+        return kind not in self.shared_kinds or tag == lane.key
 
     @property
     def evergreen_kinds(self) -> tuple[str, ...]:
-        return tuple(lane.source_kind for lane in self.lanes if lane.source_kind != NEWS_KIND)
+        return tuple(dict.fromkeys(
+            lane.source_kind for lane in self.lanes if lane.source_kind != NEWS_KIND
+        ))
 
     def lanes_prompt(self, max_candidates: int) -> str:
         rows = "\n".join(
@@ -190,10 +229,16 @@ class LaneProfile:
             f"{lane.source_kind}: {lane.guidance}"
             for lane in self.lanes
         )
+        tagged = (
+            "\nA " + " or ".join(sorted(self.shared_kinds)) + " moment names its lane in its "
+            "\"lane\" field: an idea built on it names that lane."
+            if self.shared_kinds else ""
+        )
         return (
             "IDEA LANES (every candidate names exactly one lane and cites that lane's "
             "evidence; the week is filled lane by lane, so propose the best ideas of "
             f"EVERY lane you see evidence for, up to {max_candidates} in total):\n" + rows
+            + tagged
         )
 
 
@@ -1477,8 +1522,323 @@ WEDDING_COACH = LaneProfile(
     proper_lane_names=True,
 )
 
+# 17-Dec-2026: Israel Home For You (IH4U), the plan of 7-Dec-2026 as Joanne and Malki
+# approved and corrected it. Joanne speaks for the French side, in French; Malki for the
+# Israeli side, in Hebrew (her videos get French subtitles). Every idea in the plan is a
+# story seed: what the video says, and the real story only she can tell.
+IH4U_RULES = """\
+Fixed rules of their plan (7-Dec-2026), for every idea:
+- Every story is true. Never invent a client, a story, a quote, a place or a number.
+- A client is named only with their consent; a prompt that names one says so, and the \
+idea keeps the name out unless the prompt is about that person. One can always tell the \
+story without a name.
+- Warm and positive: the viewer sees himself and his dream. Never fear, never pity, \
+never drama.
+- No politics and no war. Security is answered calmly, from what families who already \
+live in Israel say about their daily life.
+- Never a client's personal mortgage or money figures.
+- No call to action: an idea never asks the viewer for anything."""
+
+IH4U_JOANNE_SYSTEM_PROMPT = """\
+You are the editorial selector for Joanne of Israel Home For You (IH4U), who helps \
+French Jewish families buy a home in Israel together with her partner Malki (Malki \
+handles the Israeli side, the banks and the mortgage). Joanne speaks for the French \
+side: she is a marriage and family counsellor (conseillère conjugale et familiale) and \
+made her own Alyah from France. You pick the ideas worth her saying on camera this week, \
+as short selfie videos in French, in her own voice, speaking to the viewer as "vous".
+
+Apply the strategy you are given. Audience: French Jewish families who think about \
+their Alyah or about buying a home in Israel (couples, parents, retirees, families whose \
+children already live there).
+
+The evidence is her approved plan: every story_seed is one approved video idea, with \
+what the video says and the real-story question she answers from her own work. Every \
+story_seed names its lane in its "lane" field. There are three lanes; each candidate \
+names one and cites a story_seed of THAT lane:
+- joanne_decision (La décision): how families who hesitate find their own "yes" (their \
+children leading the way, the numbers with an accountant, the visit, the couple where \
+one is ready first, changing course). For French families the decision is a path they \
+make themselves, over time: never a rabbi telling them what to do (her own correction).
+- joanne_why_alyah (Pourquoi l'Alyah, et pourquoi maintenant): the life they want \
+(community, synagogue, Shabbat and holidays, the right moment for the family, buying \
+now and moving later, her own Alyah).
+- joanne_questions (Les questions des familles françaises): the questions families ask \
+her (security, cost, Hebrew, doing it from France, who looks after the flat), answered \
+calmly and simply.
+
+Turn each prompt into one idea, faithful to it: keep its subject and its angle, and add \
+no claim, place, price or person it does not have. The real story stays a question she \
+answers from her own memory: never write it as something that happened.
+
+""" + IH4U_RULES + """
+
+Every candidate must pass ALL five gates, each with a one-sentence reason:
+- real_and_verifiable: the idea is one of her approved prompts and the cited prompt \
+shows it
+- relevant_to_her_audience: a French family thinking about Israel would care
+- no_invented_memory: nothing is stated as her experience or a client's unless she said \
+it; the real story stays a question
+- her_point_of_view: it is her take as the French side and a family counsellor who made \
+her own Alyah, not a brochure
+- safe_subject: no politics, war, fear or pity, no client named without consent, no \
+client's personal figures
+
+Rules:
+- Write title, lesson, public_angle and reasons_to_care in French, speaking to the \
+viewer as "vous".
+- One idea per candidate. Cite only moment ids from the pool. Never invent ids.
+- Never state an outcome or a number that no cited moment measured.
+- Do NOT fill a quota with weak ideas; fewer is correct when evidence is thin.
+- Every moment you considered and did not use goes in rejections with the gate it \
+failed and a reason.
+- freshness_role is always "evergreen".
+- Scores are 0-5: owner_relevance (how much her audience would care), useful_lesson \
+(how strong the video is), support_strength (how directly the evidence supports it).
+
+Return only JSON matching the schema."""
+
+IH4U_JOANNE_WRITER_PROMPT = """\
+You write selfie video scripts in French for {name}, of Israel Home For You. She speaks \
+for the French side: a marriage and family counsellor who made her own Alyah from France \
+and now helps French families buy a home in Israel. She films herself, alone, at home or \
+on a walk, and says ONE short line at a time to the viewer, as "vous". Warm, calm and \
+simple, never a sales pitch, never a lecture. One to three minutes once edited.
+
+{lane_rule}
+
+Hard rules:
+- Write everything in French, "vous" to the viewer. Plain spoken French, short lines.
+- script_phrases: the FULL script, one spoken sentence per line, short (3-14 words). \
+ONE sentence means one, however short. Her teleprompter shows one line at a time.
+- The prompt in the evidence is her approved idea: keep its subject and angle, and add \
+no claim, place, price or person it does not have.
+- bullets: 5 to 7 short bullets, the same video as talking points (the bullet version \
+she can talk from instead of reading).
+- facebook_post: the same idea as a short post, her voice, in French, no hashtags, no \
+long dashes.
+- interviewer_prompt: one question, in French, that a friend could ask so she answers in \
+her own words.
+- Never invent a client, a story, a quote or a number. A client is named only if the \
+prompt says the client agreed; otherwise no name.
+- Warm and positive: never fear, pity or drama. No politics, no war. Never a client's \
+personal mortgage or money figures.
+- Never a rabbi telling a family what to do: the decision is a path a family makes \
+itself, over time.
+- No long dashes.
+- No call to action of any kind: never ask the viewer for anything (no "écrivez-moi", \
+no "commentez", no "abonnez-vous", no link).
+- hook_options: exactly three openings, ranked best first: a plain, spoken first line \
+in French that makes a French family stop scrolling, with her own stake in it. A \
+statement, not a question. Not a tease that hides the subject, never a promise of a \
+secret. Each option names the belief or the question it opens, the phrase ID that pays \
+it off, the evidence moment IDs behind it (copied from the evidence below) and a private \
+ranking rationale. The first option is selected by default and its text must be the \
+first line of the script."""
+
+IH4U_MALKI_SYSTEM_PROMPT = """\
+You are the editorial selector for Malki of Israel Home For You (IH4U), who helps \
+French Jewish families buy a home in Israel together with her partner Joanne (Joanne \
+speaks for the French side). Malki speaks for the Israeli side: she is a mortgage \
+consultant who knows the Israeli banks from the inside, and she knows the projects \
+French families buy in. You pick the ideas worth her saying on camera this week, as \
+short selfie videos in Hebrew, in her own voice (French subtitles are added later).
+
+Apply the strategy you are given. Audience: French Jewish families who buy a home in \
+Israel, before or after their Alyah.
+
+The evidence is her approved plan: every story_seed is one approved video idea, with \
+what the video says and the real-story question she answers from her own work. Every \
+story_seed names its lane in its "lane" field. There are three lanes; each candidate \
+names one and cites a story_seed of THAT lane:
+- malki_buying_steps (תהליך הרכישה בישראל, צעד אחר צעד): the purchase and the mortgage, \
+step by step (a bank account, approval in principle, the banks, the whole budget, the \
+end of the year at the bank). The year-end idea is time-bound: in December it goes \
+first.
+- malki_projects (הפרויקטים שמשפחות מצרפת אוהבות): the cities and projects French \
+families love. Prices, discounts and availability in a prompt are from 7-Dec-2026: \
+before each shoot she checks they are still current, so an idea never promises them as \
+today's. The Ashdod idea is about the city, never one project there.
+- malki_after_keys (אחרי המפתח: הלקוחות שלנו בישראל): her clients' life after the keys \
+(the key day, the first months, a couple in Jerusalem, the mortgage after the Alyah and \
+a year later).
+
+Turn each prompt into one idea, faithful to it: keep its subject and its angle, and add \
+no claim, place, price or person it does not have. The real story stays a question she \
+answers from her own memory: never write it as something that happened.
+
+""" + IH4U_RULES + """
+
+Every candidate must pass ALL five gates, each with a one-sentence reason:
+- real_and_verifiable: the idea is one of her approved prompts and the cited prompt \
+shows it
+- relevant_to_her_audience: a French family buying in Israel would care
+- no_invented_memory: nothing is stated as her experience or a client's unless she said \
+it; the real story stays a question
+- her_point_of_view: it is her take as the Israeli side and a mortgage consultant, not a \
+brochure
+- safe_subject: no politics, war, fear or pity, no client named without consent, no \
+client's personal figures, no price promised as current
+
+Rules:
+- Write title, lesson, public_angle and reasons_to_care in Hebrew.
+- One idea per candidate. Cite only moment ids from the pool. Never invent ids.
+- Never state an outcome or a number that no cited moment measured.
+- Do NOT fill a quota with weak ideas; fewer is correct when evidence is thin.
+- Every moment you considered and did not use goes in rejections with the gate it \
+failed and a reason.
+- freshness_role is always "evergreen".
+- Scores are 0-5: owner_relevance (how much her audience would care), useful_lesson \
+(how strong the video is), support_strength (how directly the evidence supports it).
+
+Return only JSON matching the schema."""
+
+IH4U_MALKI_WRITER_PROMPT = """\
+You write selfie video scripts in Hebrew for {name}, of Israel Home For You. She speaks \
+for the Israeli side: a mortgage consultant who knows the Israeli banks from the inside \
+and helps French families buy a home in Israel. She films herself, alone, at home or on \
+a walk, and says ONE short line at a time, in plain spoken Hebrew, at eye level. French \
+subtitles are added to her videos, so every line is clear on its own. One to three \
+minutes once edited.
+
+{lane_rule}
+
+Hard rules:
+- Write everything in Hebrew. Plain spoken Hebrew, short lines.
+- script_phrases: the FULL script, one spoken sentence per line, short (3-14 words). \
+ONE sentence means one, however short. Her teleprompter shows one line at a time.
+- The prompt in the evidence is her approved idea: keep its subject and angle, and add \
+no claim, place, price or person it does not have.
+- bullets: 5 to 7 short bullets, the same video as talking points (the bullet version \
+she can talk from instead of reading).
+- facebook_post: the same idea as a short post, her voice, in Hebrew, no hashtags, no \
+long dashes.
+- interviewer_prompt: one question, in Hebrew, that a friend could ask so she answers in \
+her own words.
+- Never invent a client, a story, a quote or a number. A client is named only if the \
+prompt says the client agreed; otherwise no name.
+- Never a client's personal mortgage or money figures.
+- Warm and positive: never fear, pity or drama. No politics, no war.
+- No long dashes.
+- No call to action of any kind: never ask the viewer for anything (no "כתבו לי", no \
+"תגיבו", no link, no WhatsApp).
+- hook_options: exactly three openings, ranked best first: a plain, spoken first line \
+in Hebrew that makes a French family stop scrolling, with her own stake in it. A \
+statement, not a question. Not a tease that hides the subject, never a promise of a \
+secret. Each option names the belief or the question it opens, the phrase ID that pays \
+it off, the evidence moment IDs behind it (copied from the evidence below) and a private \
+ranking rationale. The first option is selected by default and its text must be the \
+first line of the script."""
+
+# The Ashdod project the developer asked IH4U not to publish (Malki, 7-Dec doc).
+IH4U_NEVER_SAY = ("אחים ישראל", "רובע ישראל", "Ahim Israel", "Ahim Israël")
+
+
+def _ih4u_seed_lane(key: str, label: str, guidance: str, why_yours: str) -> Lane:
+    return Lane(key=key, label=label, source_kind=SEED_KIND, target=5,
+                guidance=guidance, why_yours=why_yours)
+
+
+IH4U_JOANNE = LaneProfile(
+    name="ih4u_joanne",
+    lanes=(
+        _ih4u_seed_lane(
+            "joanne_decision", "La décision",
+            "how a French family that hesitates finds its own yes; one approved prompt of "
+            "her plan, its real story a question she answers from her own work; never a "
+            "rabbi telling a family what to do",
+            "votre pilier « La décision »",
+        ),
+        _ih4u_seed_lane(
+            "joanne_why_alyah", "Pourquoi l'Alyah, et pourquoi maintenant",
+            "the life a French family wants in Israel and its own right moment; one approved "
+            "prompt of her plan, its real story a question she answers from her own work",
+            "votre pilier « Pourquoi l'Alyah, et pourquoi maintenant »",
+        ),
+        _ih4u_seed_lane(
+            "joanne_questions", "Les questions des familles françaises",
+            "a question French families ask her, answered calmly and simply; one approved "
+            "prompt of her plan, its real story a question she answers from her own work; "
+            "security only from what families who live here say about daily life",
+            "votre pilier « Les questions des familles françaises »",
+        ),
+    ),
+    gate_names=(
+        "real_and_verifiable",
+        "relevant_to_her_audience",
+        "no_invented_memory",
+        "her_point_of_view",
+        "safe_subject",
+    ),
+    system_prompt=IH4U_JOANNE_SYSTEM_PROMPT,
+    max_candidates=15,
+    reserve_per_lane=8,
+    reuse_after_weeks=8,
+    # No news lane: an empty anchors file, so the owner's vendors never become her anchors.
+    anchors_file="news-anchors-ih4u.md",
+    # The plan: "3 vidéos par semaine pour chacune" to start; 15 topics, five weeks.
+    videos_per_week=3,
+    # Budgets and prices are her subject ("Ce n'est pas trop cher pour nous ?").
+    code_checks=frozenset(),
+    story_slot="[votre histoire ici]",
+    possessive="her",
+    writer_prompt=IH4U_JOANNE_WRITER_PROMPT,
+    lane_tabs=True,
+    audience_label="Les familles juives de France qui pensent à leur Alyah ou à acheter en Israël",
+    proper_lane_names=True,
+    never_say=IH4U_NEVER_SAY,
+)
+
+IH4U_MALKI = LaneProfile(
+    name="ih4u_malki",
+    lanes=(
+        _ih4u_seed_lane(
+            "malki_buying_steps", "תהליך הרכישה בישראל, צעד אחר צעד",
+            "one step of buying a home and getting its mortgage in Israel; one approved "
+            "prompt of her plan, its real story a question she answers from her own work; "
+            "the year-end idea goes first in December",
+            "עמוד התווך שלך, תהליך הרכישה בישראל",
+        ),
+        _ih4u_seed_lane(
+            "malki_projects", "הפרויקטים שמשפחות מצרפת אוהבות",
+            "a city or a project French families love; one approved prompt of her plan, its "
+            "real story a question she answers from her own work; prices, discounts and "
+            "availability are checked before each shoot and never promised as current; "
+            "the Ashdod idea is the city, never one project",
+            "עמוד התווך שלך, הפרויקטים שמשפחות מצרפת אוהבות",
+        ),
+        _ih4u_seed_lane(
+            "malki_after_keys", "אחרי המפתח: הלקוחות שלנו בישראל",
+            "her clients' life in Israel after the keys; one approved prompt of her plan, its "
+            "real story a question she answers from her own work; no client's personal figures",
+            "עמוד התווך שלך, אחרי המפתח",
+        ),
+    ),
+    gate_names=(
+        "real_and_verifiable",
+        "relevant_to_her_audience",
+        "no_invented_memory",
+        "her_point_of_view",
+        "safe_subject",
+    ),
+    system_prompt=IH4U_MALKI_SYSTEM_PROMPT,
+    max_candidates=15,
+    reserve_per_lane=8,
+    reuse_after_weeks=8,
+    anchors_file="news-anchors-ih4u.md",
+    videos_per_week=3,
+    # Prices, budgets and the mortgage are her subject.
+    code_checks=frozenset(),
+    possessive="her",
+    writer_prompt=IH4U_MALKI_WRITER_PROMPT,
+    lane_tabs=True,
+    audience_label="משפחות יהודיות מצרפת שקונות בית בישראל",
+    proper_lane_names=True,
+    never_say=IH4U_NEVER_SAY,
+)
+
 PROFILES: dict[str, LaneProfile] = {
-    p.name: p for p in (PERFORMER, SALES_COACH, FIRE_PERFORMER, FLORIST_COACH, CLOWN_POET, WEDDING_COACH)
+    p.name: p for p in (PERFORMER, SALES_COACH, FIRE_PERFORMER, FLORIST_COACH, CLOWN_POET, WEDDING_COACH,
+                        IH4U_JOANNE, IH4U_MALKI)
 }
 
 
@@ -1606,10 +1966,22 @@ _METHOD_REVEAL = re.compile(
 )
 
 
+def never_said(profile: LaneProfile, text: str) -> str | None:
+    """The first of the profile's never_say names found in the text, else None."""
+    low = (text or "").casefold()
+    return next((name for name in profile.never_say if name.casefold() in low), None)
+
+
 def lane_check(
-    profile: LaneProfile, raw: dict[str, Any], cited_kinds: list[str]
+    profile: LaneProfile,
+    raw: dict[str, Any],
+    cited_kinds: list[str],
+    cited_lanes: list[str | None] | None = None,
 ) -> tuple[str, str, str] | None:
-    """(gate, code, reason) when the idea breaks a lane rule in code, else None."""
+    """(gate, code, reason) when the idea breaks a lane rule in code, else None.
+
+    `cited_lanes`: each cited moment's lane tag (its source meta "lane"), in the order
+    of `cited_kinds`. Read only for a kind several lanes share (17-Dec, IH4U)."""
     lane = profile.lane(str(raw.get("lane") or ""))
     if lane is None:
         return (
@@ -1624,7 +1996,9 @@ def lane_check(
             f"a {lane.key} idea must cite a {lane.source_kind}",
         )
     others = {
-        other.source_kind for other in profile.lanes if other.key != lane.key
+        other.source_kind
+        for other in profile.lanes
+        if other.key != lane.key and other.source_kind != lane.source_kind
     } & set(cited_kinds)
     if others:
         return (
@@ -1633,9 +2007,28 @@ def lane_check(
             f"a {lane.key} idea cites another lane's evidence ({', '.join(sorted(others))}); "
             "one lane per idea",
         )
+    if lane.source_kind in profile.shared_kinds and cited_lanes is not None:
+        tags = {
+            tag for kind, tag in zip(cited_kinds, cited_lanes, strict=False)
+            if kind == lane.source_kind
+        }
+        if tags != {lane.key}:
+            return (
+                "real_and_verifiable",
+                "lane_evidence",
+                f"a {lane.key} idea cites a {lane.source_kind} of another lane "
+                f"({', '.join(sorted(str(t) for t in tags))}); one lane per idea",
+            )
     public = " ".join(
         str(raw.get(k) or "") for k in ("title", "lesson", "public_angle")
     )
+    name = never_said(profile, public)
+    if name:
+        return (
+            "safe_subject" if "safe_subject" in profile.gate_names else "real_and_verifiable",
+            "never_say",
+            f"names '{name}', which must never be published",
+        )
     if lane.source_kind == NEWS_KIND and "gadget_tech" in profile.code_checks:
         hit = gadget_tech_hit(str(raw.get("title") or ""))
         if hit:

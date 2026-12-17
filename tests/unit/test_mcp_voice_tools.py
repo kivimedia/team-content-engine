@@ -4239,6 +4239,22 @@ def test_find_ideas_passes_a_clown_poets_lane_types():
     assert not any("_" in t.split(".")[0] for t in out["texts"])
 
 
+def test_find_ideas_passes_the_ih4u_lane_types():
+    """17-Dec (IH4U): Joanne's and Malki's lanes reach the API by name, from their own approved ideas."""
+    out = run({
+        "steps": [step("tce_find_ideas", count=3, type="joanne_questions"),
+                  step("tce_find_ideas", count=1, type="malki_projects")],
+        "responses": {
+            "POST /editorial/idea-research": {"ok": True, "status": 202, "data": {"run_id": RUN}},
+        },
+    })
+    bodies = [s["body"]["type"] for s in out["sent"] if s["key"] == "POST /editorial/idea-research"]
+    assert bodies == ["joanne_questions", "malki_projects"]
+    assert "3 new family question topics from your approved ideas" in out["texts"][0]
+    assert "1 new project topic from your approved ideas" in out["texts"][1]
+    assert not any("_" in t.split(".")[0] for t in out["texts"])
+
+
 def test_find_ideas_passes_a_wedding_coachs_lane_types():
     """06-Nov (demo creator): her three lanes reach the API by name, and the spoken line says them plainly."""
     out = run({
