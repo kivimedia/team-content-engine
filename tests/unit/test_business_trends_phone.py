@@ -40,12 +40,16 @@ def test_one_tap_to_real_reader(studio, width, monkeypatch, tmp_path):
         page.set_default_timeout(10000)
         try:
             page.goto(studio["base"] + "/trends")
+            # 15-Dec (QC): Ready to record, the results and the research are tabs of their own.
+            page.locator('[data-studio-tab="ready"]').click()
             page.wait_for_selector("[data-ready] .read-lines")
             page.screenshot(path=str(out / f"scripts-{width}.png"))
             assert page.locator("[data-ready] [data-index]").count() == 3
             assert page.locator("[data-trend-card]").count() == 12
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
+            page.locator('[data-studio-tab="classic"]').click()
             page.locator("[data-script-instead]").first.click()
+            assert page.locator('[data-studio-tab="ready"]').get_attribute("aria-selected") == "true"
             assert "no extra footage" in page.locator("[data-ready] [role=status]").inner_text()
             page.locator("[data-index='1']").click()
             page.locator("[data-business=edit]").click()
@@ -66,6 +70,7 @@ def test_one_tap_to_real_reader(studio, width, monkeypatch, tmp_path):
             assert page.locator("#scriptTab").get_attribute("aria-selected") == "true"
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
             page.goto(studio["base"] + "/trends")
+            page.locator('[data-studio-tab="research"]').click()
             page.get_by_text("Business results", exact=True).first.click()
             page.locator(".business-row summary").first.click()
             page.get_by_text("Correct effort or draft status").first.click()
@@ -85,6 +90,7 @@ def test_one_tap_to_real_reader(studio, width, monkeypatch, tmp_path):
 
             page.route("**/hooks/business/scripts", generated)
             page.reload()
+            page.locator('[data-studio-tab="ready"]').click()
             page.wait_for_selector("[data-ready] .read-lines")
             panel = page.locator("[data-ready]")
             intro = panel.locator(".read-lines p").first.inner_text()
@@ -115,6 +121,7 @@ def test_one_tap_to_real_reader(studio, width, monkeypatch, tmp_path):
             )
             monkeypatch.setattr(discovery, "summary", lambda ws: {"experiments": [trial]})
             page.reload()
+            page.locator('[data-studio-tab="ready"]').click()
             page.wait_for_selector("[data-ready] .read-lines")
             page.locator("[data-test-format]").click()
             assert panel.locator(".read-lines p").all_inner_texts() == lines

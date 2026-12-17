@@ -93,6 +93,8 @@ def test_trending_list_shows_each_video_in_his_field_and_plays_it(studio, tmp_pa
             errors: list[str] = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(f"{studio['base']}/hooks")
+            # 15-Dec (QC): trending videos sit on the Hooks page's Research tab.
+            page.locator('[data-studio-tab="research"]').click()
             page.wait_for_selector("[data-hook-trending='look']")
             page.click("[data-hook-trending='look']")
             page.wait_for_selector(".hook-trend [data-hook-trend-play]")

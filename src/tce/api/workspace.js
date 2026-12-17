@@ -1921,42 +1921,112 @@
   }
 
 
-  function studioPicker(prefix, label, items) {
-    if (!items.length) return '';
-    var prompt = 'Browse all ' + items.length + ' ' + label;
-    return '<select class="studio-picker" data-studio-picker aria-label="' + esc(prompt) + '">'
-      + '<option value="">' + esc(prompt) + '</option>'
-      + items.map(function (item) {
-        return '<option value="' + esc(prefix + '-' + item.id) + '">' + esc(item.name) + '</option>';
-      }).join('') + '</select>';
+  /* 15-Dec (QC call, Ziv): the Hooks and Trends pages had "way too many types of thingies":
+     a combo box, a search, scripted buttons, a ready-to-record list, a second combo box and
+     the cards, and a "12" next to a "28". "This could be just four tabs on the top, four
+     different activities." Each page now has four tabs; the count sits on its own tab, and a
+     link to a card (#recipe-x, #format-x, #my-trend-proofs, #storytelling) opens its tab. */
+  function studioTabsHtml(route, tabs) {
+    state.studioTab = state.studioTab || {};
+    var on = tabs.some(function (t) { return t.key === state.studioTab[route]; }) ? state.studioTab[route] : tabs[0].key;
+    return '<div class="studio-tabs" role="tablist" aria-label="' + esc(route === 'hooks' ? 'Hooks' : 'Trends') + '">'
+      + tabs.map(function (t) {
+        var sel = t.key === on;
+        return '<button type="button" role="tab" class="studio-tab" id="studio-tab-' + esc(t.key) + '" data-studio-tab="' + esc(t.key)
+          + '" aria-controls="studio-pane-' + esc(t.key) + '" aria-selected="' + sel + '" tabindex="' + (sel ? '0' : '-1') + '">'
+          + '<span>' + esc(t.label) + '</span>'
+          + (t.count != null ? '<span class="tab-count" data-tab-count>' + esc(String(t.count)) + '</span>' : '')
+          + '</button>';
+      }).join('') + '</div>';
   }
+
+  function studioPane(key, inner) {
+    return '<div class="studio-pane" role="tabpanel" id="studio-pane-' + esc(key) + '" data-studio-pane="' + esc(key)
+      + '" aria-labelledby="studio-tab-' + esc(key) + '">' + inner + '</div>';
+  }
+
+  // Shows one tab's pane; the others stay in the page (hidden), so polls and links keep working.
+  function showStudioTab(key, focus) {
+    var tabs = document.querySelectorAll('[data-studio-tab]');
+    if (!tabs.length) return;
+    if (!document.querySelector('[data-studio-pane="' + key + '"]')) key = tabs[0].getAttribute('data-studio-tab');
+    state.studioTab = state.studioTab || {};
+    state.studioTab[state.route] = key;
+    tabs.forEach(function (b) {
+      var on = b.getAttribute('data-studio-tab') === key;
+      b.setAttribute('aria-selected', String(on));
+      b.tabIndex = on ? 0 : -1;
+      if (on && focus) b.focus();
+    });
+    document.querySelectorAll('[data-studio-pane]').forEach(function (pane) {
+      pane.hidden = pane.getAttribute('data-studio-pane') !== key;
+    });
+    if (key === 'research' && state.route === 'trends') openTrendResearch();
+  }
+
+  window.tceShowStudioTab = function (key) { showStudioTab(key); };
+
+  // A tab whose list turned out empty (no storytelling scripts) goes; the count on a tab
+  // is the number on its pane, set once that list has loaded.
+  window.tceStudioTabCount = function (key, n) {
+    var tab = document.querySelector('[data-studio-tab="' + key + '"]');
+    if (!tab) return;
+    if (!n) {
+      var pane = document.querySelector('[data-studio-pane="' + key + '"]');
+      var wasOn = tab.getAttribute('aria-selected') === 'true';
+      tab.remove();
+      if (pane) pane.remove();
+      if (wasOn) showStudioTab('');
+      return;
+    }
+    var count = tab.querySelector('[data-tab-count]');
+    if (!count) {
+      count = document.createElement('span');
+      count.className = 'tab-count';
+      count.setAttribute('data-tab-count', '');
+      tab.append(count);
+    }
+    count.textContent = String(n);
+  };
+
+  document.addEventListener('click', function (event) {
+    var tab = event.target.closest('[data-studio-tab]');
+    if (tab) showStudioTab(tab.getAttribute('data-studio-tab'));
+  });
+  document.addEventListener('keydown', function (event) {
+    var tab = event.target.closest && event.target.closest('[data-studio-tab]');
+    if (!tab || (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft' && event.key !== 'Home' && event.key !== 'End')) return;
+    var all = Array.prototype.slice.call(document.querySelectorAll('[data-studio-tab]'));
+    var n = all.indexOf(tab);
+    // Right to left on a Hebrew page: the arrow keys follow what he sees.
+    var forward = document.documentElement.dir === 'rtl' ? 'ArrowLeft' : 'ArrowRight';
+    var next = event.key === 'Home' ? 0 : event.key === 'End' ? all.length - 1
+      : (n + (event.key === forward ? 1 : -1) + all.length) % all.length;
+    event.preventDefault();
+    showStudioTab(all[next].getAttribute('data-studio-tab'), true);
+  });
 
   function openStudioCard() {
     var id = window.location.hash.slice(1);
-    var picker = document.querySelector('[data-studio-picker]');
+    if (id === 'opening-results') { showStudioTab('research'); return; }
     var card = id && document.getElementById(id);
-    if (card && card.classList.contains('owner-proof-index')) {
+    if (!card) return;
+    var pane = card.closest('[data-studio-pane]');
+    if (pane) showStudioTab(pane.getAttribute('data-studio-pane'));
+    if (card.classList.contains('owner-proof-index')) {
       card.open = true;
       card.querySelector('summary').focus({preventScroll: true});
       card.scrollIntoView({block: 'start'});
       return;
     }
-    if (!picker || !card || !card.matches('[data-hook-card],[data-trend-card]')) return;
+    if (!card.matches('[data-hook-card],[data-trend-card]')) return;
     if (card.querySelector('.owner-proof-needed')) {
       var filming = card.querySelector('[data-format-filming]');
       if (filming) filming.open = true;
     }
-    picker.value = id;
     card.focus({preventScroll: true});
     card.scrollIntoView({block: 'start'});
   }
-
-  document.addEventListener('change', function (event) {
-    var picker = event.target.closest('[data-studio-picker]');
-    if (!picker || !picker.value) return;
-    history.replaceState(history.state, '', window.location.pathname + window.location.search + '#' + picker.value);
-    openStudioCard();
-  });
   window.addEventListener('hashchange', openStudioCard);
 
   function ownerProofIndex(items, isTrend) {
@@ -1979,14 +2049,18 @@
 
   function paintHooks(data) {
     state.hooks = data;
+    var waiting = data.waiting || [];
     var html = '<div class="page">';
     html += '<div class="page-head"><p class="kicker">Week of ' + esc(data.week_start) + "</p>";
     html += "<h1>Hooks</h1>";
-    html += studioPicker('recipe', 'hook recipes', data.hooks);
     html += '<p class="lede">Choose an opening and try it on your clip. <a href="week" data-go="/week">Back to this week</a></p></div>';
-    html += ownerProofIndex(data.hooks, false);
-    if (!window.TCE_SCOPED) html += '<p><a href="trends#opening-results">Compare published openings</a></p>';
-    html += '<p class="hooks-tally" id="hooksTally">' + esc(hookTally(data)) + "</p>";
+    var tabs = [{ key: 'openings', label: 'Openings', count: data.hooks.length }, { key: 'week', label: 'This week' }];
+    if (waiting.length) tabs.push({ key: 'waiting', label: 'Not ready yet', count: waiting.length });
+    tabs.push({ key: 'research', label: 'Research' });
+    html += studioTabsHtml('hooks', tabs);
+
+    // This week: what is picked, and the next video to try one on.
+    var week = '<p class="hooks-tally" id="hooksTally">' + esc(hookTally(data)) + "</p>";
     var nextVideo = (data.videos || [])[0];
     var best = data.hooks.find(function (h) {
       return h.id === data.featured_hook_id || (nextVideo && hookAssignments(h).some(function (p) {
@@ -1994,32 +2068,40 @@
       }));
     });
     var nextOpening = best && 'make?hook=' + encodeURIComponent(best.id) + (nextVideo ? '&amp;candidate=' + encodeURIComponent(nextVideo.candidate_id) : '');
-    if (best) html += '<section class="studio-next"><h2>' + esc(nextVideo ? nextVideo.title : 'Make your first video') + '</h2><p>' + esc(nextVideo ? best.name + '. ' + best.record : 'Start from a recording or one sentence about your topic.') + '</p><a class="btn primary" href="' + nextOpening + '" data-go="/' + nextOpening + '">Try this opening</a></section>';
+    if (best) week += '<section class="studio-next"><h2>' + esc(nextVideo ? nextVideo.title : 'Make your first video') + '</h2><p>' + esc(nextVideo ? best.name + '. ' + best.record : 'Start from a recording or one sentence about your topic.') + '</p><a class="btn primary" href="' + nextOpening + '" data-go="/' + nextOpening + '">Try this opening</a></section>';
     if (!data.videos.length) {
-      html += '<a class="btn primary" href="make" data-go="/make">Make your first video</a>';
-      html += '<div class="empty"><strong>No videos this week yet</strong>'
+      week += '<a class="btn primary" href="make" data-go="/make">Make your first video</a>';
+      week += '<div class="empty"><strong>No videos this week yet</strong>'
             + "You can star hooks now. Picking one needs a topic in this week first.</div>";
     }
     // T-26074: trend formats moved to their own Trends page; one line points there.
     if ((data.formats || []).length) {
-      html += '<p class="trends-pointer">Whole video trends, like good, better, best, are on their own page now: '
+      week += '<p class="trends-pointer">Whole video trends, like good, better, best, are on their own page now: '
            + '<a href="trends" data-go="/trends">see the trends</a>.</p>';
     }
-    html += '<h2 class="hook-grid-title">Visual openings</h2>';
-    html += '<div class="hook-grid">';
-    data.hooks.forEach(function (hook) { html += hookCard(hook, data); });
-    html += "</div>";
-    html += '<details class="studio-settings"><summary>Video color</summary>' + hookStyle(data.style) + '</details>';
-    html += hookWaiting(data.waiting || []);
+    html += studioPane('week', week);
+
+    var openings = '<h2 class="hook-grid-title">Visual openings</h2><div class="hook-grid">';
+    data.hooks.forEach(function (hook) { openings += hookCard(hook, data); });
+    openings += "</div>";
+    // 15-Dec QC, Ziv: settings-type items go to Settings. The video color now lives there.
+    html += studioPane('openings', openings);
+    if (waiting.length) html += studioPane('waiting', hookWaiting(waiting));
+
+    // Research: proofs on his footage, published openings, the weekly study and trending videos.
+    var research = ownerProofIndex(data.hooks, false);
+    if (!window.TCE_SCOPED) research += '<p><a href="trends#opening-results">Compare published openings</a></p>';
     // T-25711: the trending video studio, looked up only when he asks (YouTube's daily allowance).
-    html += '<section class="card hook-trending" aria-labelledby="hookTrendingTitle">'
+    research += '<section class="card hook-trending" aria-labelledby="hookTrendingTitle">'
          + '<h2 id="hookTrendingTitle">Trending this week</h2>'
          + '<p class="hook-trending-lede">The most watched short videos in your field this week, to find new openings.</p>'
          + '<div id="hookTrending"><button type="button" class="btn primary" data-hook-trending="look">Find trending videos</button></div>'
          + "</section>";
+    html += studioPane('research', research);
     html += "</div>";
     $("view").innerHTML = html;
     state.painted = "hooks";
+    showStudioTab(state.studioTab && state.studioTab.hooks);
     status(hookTally(data));
     startHookClips();
     startOwnerPreviews();
@@ -2117,43 +2199,50 @@
     state.hooks = data;
     var list = data.formats || [];
     var ideas = data.big_ideas || [];
-    var html = '<div class="page">';
-    html += '<div class="page-head"><div class="studio-trends-head"><h1>Trends</h1><button type="button" class="btn" data-research-toggle aria-controls="trendResearch" aria-expanded="false">Research trends</button></div>';
-    html += studioPicker('format', 'trend formats', list);
-    html += '</div><section id="trendResearch" class="studio-research" data-studio-research hidden></section>';
-    html += '<div class="business-trends" data-business-root><section class="card" data-ready aria-label="Ready to record"><p role="status">Finding three scripts for your business.</p></section>'
-      + '<details class="card"><summary>Business results</summary><div data-measure></div></details>'
-      + '<details class="card"><summary>Weekly creator research</summary><div data-weekly><p role="status">Checking the latest creator observations.</p></div></details></div>';
-    html += ownerProofIndex(list, true);
-    html += ideaList(ideas);
-    if (!list.length) html += '<div class="empty"><strong>No trends yet</strong>TCE has none to show you right now.</div>';
-    list.forEach(function (fmt) { html += trendCard(fmt); });
+    var stories = !window.TCE_SCOPED && !!window.TCEStoryShelf;
+    var business = !!window.tceBusinessTrends;
+    // data-business-root is the page: the ready list and its results sit on different tabs.
+    var html = '<div class="page"' + (business ? ' data-business-root' : '') + '>';
+    html += '<div class="page-head"><h1>Trends</h1></div>';
+    var tabs = [];
+    if (stories) tabs.push({ key: 'story', label: 'Storytelling' });
+    if (business) tabs.push({ key: 'ready', label: 'Ready to record' });
+    tabs.push({ key: 'classic', label: 'Classic formats', count: list.length });
+    tabs.push({ key: 'research', label: 'Research' });
+    html += studioTabsHtml('trends', tabs);
+    if (stories) html += studioPane('story', '<section id="storytelling" aria-label="Storytelling trends"></section>');
+    if (business) html += studioPane('ready', '<section class="card business-trends" data-ready aria-label="Ready to record"><p role="status">Finding three scripts for your business.</p></section>');
+
+    var classic = ideaList(ideas);
+    if (!list.length) classic += '<div class="empty"><strong>No trends yet</strong>TCE has none to show you right now.</div>';
+    list.forEach(function (fmt) { classic += trendCard(fmt); });
+    html += studioPane('classic', classic);
+
+    var research = '<section id="trendResearch" class="studio-research" data-studio-research></section>';
+    research += ownerProofIndex(list, true);
+    if (business) {
+      research += '<details class="card"><summary>Business results</summary><div data-measure></div></details>'
+        + '<details class="card"><summary>Weekly creator research</summary><div data-weekly><p role="status">Checking the latest creator observations.</p></div></details>';
+    }
+    html += studioPane('research', research);
     html += "</div>";
     $("view").innerHTML = html;
     state.painted = "trends";
-    var business = document.querySelector('[data-business-root]');
-    if (business && window.tceBusinessTrends) window.tceBusinessTrends(business, {api:api,esc:esc,prefix:prefix,scope:data.workspace_scope});
-    else if(business) business.hidden = true;
-    if (!window.TCE_SCOPED && business && window.TCEStoryShelf) {
-      var stories = document.createElement('section');
-      stories.id = 'storytelling';
-      stories.setAttribute('aria-label', 'Storytelling trends');
-      business.after(stories);
-      window.TCEStoryShelf(stories, {api:api,esc:esc,prefix:prefix,scope:data.workspace_scope});
-    }
-    var research = document.querySelector('[data-studio-research]');
-    var toggle = document.querySelector('[data-research-toggle]');
-    toggle.onclick = function () {
-      research.hidden = !research.hidden;
-      toggle.setAttribute('aria-expanded', String(!research.hidden));
-      if (!research.hidden && !research.hasChildNodes() && window.TCEStudioResearch) {
-        window.TCEStudioResearch(research, { api: api, esc: esc, go: go, status: status, formats: list });
-      }
-    };
-    if (location.hash === "#opening-results" && research.hidden) toggle.click();
+    var root = document.querySelector('[data-business-root]');
+    if (root) window.tceBusinessTrends(root, {api:api,esc:esc,prefix:prefix,scope:data.workspace_scope});
+    var shelf = document.getElementById('storytelling');
+    if (shelf) window.TCEStoryShelf(shelf, {api:api,esc:esc,prefix:prefix,scope:data.workspace_scope});
+    showStudioTab(state.studioTab && state.studioTab.trends);
     startOwnerPreviews();
     refreshStudioWriting('trends', data);
     status(ideas.length ? ideas.length + " " + plural(ideas.length, "trend") + " on your big ideas list" : "Trends");
+  }
+
+  // The research studio loads the first time its tab is opened (it reads a lot).
+  function openTrendResearch() {
+    var research = document.querySelector('[data-studio-research]');
+    if (!research || research.hasChildNodes() || !window.TCEStudioResearch) return;
+    window.TCEStudioResearch(research, { api: api, esc: esc, go: go, status: status, formats: (state.hooks && state.hooks.formats) || [] });
   }
 
   var studioPoll = null;
@@ -2163,7 +2252,7 @@
     if (!waiting) return;
     studioPoll = setTimeout(async function check() {
       if (state.route !== route) return;
-      if (document.hidden || route==='hooks' && (document.querySelector('[data-story-dialog][open],#storytelling:focus-within,[data-studio-research]:not([hidden]),[data-owner-comparison]:focus-within,[data-business-root] details[open],[data-business-root] textarea,[data-business-root] [data-business=record]:disabled,[data-business-root] [data-business=refresh]:disabled') || document.activeElement.matches('input,select,textarea') || document.querySelector('details[open] :focus'))) { studioPoll = setTimeout(check, 3500); return; }
+      if (document.hidden || route==='hooks' && (document.querySelector('[data-story-dialog][open],#storytelling:focus-within,[data-studio-pane="research"]:not([hidden]),[data-owner-comparison]:focus-within,[data-business-root] details[open],[data-business-root] textarea,[data-business-root] [data-business=record]:disabled,[data-business-root] [data-business=refresh]:disabled') || document.activeElement.matches('input,select,textarea') || document.querySelector('details[open] :focus'))) { studioPoll = setTimeout(check, 3500); return; }
       try {
         var revision=trendEpoch;
         var fresh = await api('/hooks', { retry: false });
@@ -2398,8 +2487,8 @@
     if (!style || !style.swatches) return "";
     var current = style.accent || "";
     var named = style.swatches.filter(function (s) { return s.hex === current; })[0];
-    var html = '<section class="card hook-style" aria-labelledby="hookStyleTitle">';
-    html += '<h2 id="hookStyleTitle">Your color</h2>';
+    var html = '<article class="card hook-style" id="videoColor" aria-labelledby="hookStyleTitle">';
+    html += '<h3 id="hookStyleTitle">Video color</h3>';
     html += '<p class="hook-style-now" id="hookStyleNow">' + (named
       ? "Every hook and headline in your Creatorz edits is drawn in " + esc(named.name) + "."
       : "Each video picks its color from its own footage. Choose one to use it on every video.") + "</p>";
@@ -2412,7 +2501,7 @@
     });
     html += '<button type="button" class="hook-swatch' + (current ? "" : " is-on") + '" data-hook-accent=""'
          + ' aria-pressed="' + (current ? "false" : "true") + '">From the footage</button>';
-    return html + "</div></section>";
+    return html + "</div></article>";
   }
 
   /* T-26418, Ziv: "Show vidoes of those trending". Each trending video shows YouTube's
@@ -2633,7 +2722,7 @@
   }
 
   document.addEventListener("click", function (event) {
-    var target = event.target.closest("[data-hook-fav],[data-hook-pick],[data-hook-unpick],[data-hook-accent],[data-hook-trending],[data-hook-consider],[data-hook-trend-play]");
+    var target = event.target.closest("[data-hook-fav],[data-hook-pick],[data-hook-unpick],[data-hook-trending],[data-hook-consider],[data-hook-trend-play]");
     if (!target || state.route !== "hooks") return;
     var d = target.dataset;
     if (d.hookTrendPlay !== undefined) {
@@ -2658,11 +2747,6 @@
                      "Putting it on the list of new hooks to prove");
       return;
     }
-    if (d.hookAccent !== undefined) {
-      hookAction("/hooks/style", "POST", { accent: d.hookAccent || null },
-                 d.hookAccent ? "Saving your color" : "Each video will pick its color from its footage");
-      return;
-    }
     if (d.hookFav !== undefined) {
       var on = target.getAttribute("aria-pressed") !== "true";
       hookAction("/hooks/" + encodeURIComponent(d.hookFav) + "/favorite", "POST", { on: on },
@@ -2673,6 +2757,25 @@
     } else if (d.hookUnpick !== undefined) {
       hookAction("/hooks/" + encodeURIComponent(d.hookUnpick) + "/pick" + (d.candidate != null ? "?candidate_id=" + encodeURIComponent(d.candidate) : ""), "DELETE", undefined,
                  "Taking it out of this week");
+    }
+  });
+
+  /* 15-Dec QC: the video color is chosen on Settings. Saved at once, like before. */
+  document.addEventListener("click", async function (event) {
+    var swatch = event.target.closest("[data-hook-accent]");
+    if (!swatch || state.route !== "settings" || hookBusy) return;
+    var accent = swatch.dataset.hookAccent || null;
+    hookBusy = true;
+    status(accent ? "Saving your color" : "Each video will pick its color from its footage");
+    try {
+      var data = await api("/hooks/style", { method: "POST", body: { accent: accent } });
+      state.hookStyle = data.style;
+      if (state.route === "settings") paintSettings();
+      toast(accent ? "Saved. Your next edits use this color." : "Saved. Each video picks its color from its footage.");
+    } catch (error) {
+      toast(error && error.message ? error.message : "That did not save. Try again.", true);
+    } finally {
+      hookBusy = false;
     }
   });
 
@@ -3632,6 +3735,10 @@
       try { state.hootsuite = await api("/hootsuite/status"); }
       catch (e) { state.hootsuite = null; }
     }
+    // 15-Dec QC: the video color moved here from the Hooks page. Logins without the
+    // studios get no color card (the read is refused), the rest of Settings is unchanged.
+    try { state.hookStyle = (await api("/hooks/style", { retry: false })).style; }
+    catch (e) { state.hookStyle = null; }
     state.videosDraft = data.videos_per_week;
     paintSettings();
     hootsuiteArrival();
@@ -3765,6 +3872,7 @@
          + esc(startingRules ? "" : data.post_rules) + "</textarea></label>";
     html += '<div class="actions"><button class="btn primary" type="button" data-save-rules>Save the rules</button></div>';
     html += "</article>";
+    if (state.hookStyle) html += hookStyle(state.hookStyle);
     html += '<article class="card"><h3>Notifications</h3>' + (notifyRow(state.notifyConfig)
          || '<p class="section-hint">Notifications are not available on this device.</p>') + "</article>";
     html += "</div>";
@@ -4157,6 +4265,8 @@
     html += '<span class="source">' + esc(when(item.recorded_at))
          + (item.duration_s ? " &middot; " + clock(item.duration_s) : "") + "</span>";
     html += publishDateHtml(item);
+    // 15-Dec (QC): on a published video, all below this sits in its Editing fold.
+    var headEnd = html.length;
     html += '<p class="big-idea">' + esc(item.state_sentence) + "</p>";
     if (item.source_line) html += '<p class="source">' + esc(item.source_line) + "</p>";
     html += checkHtml(item);
@@ -4361,10 +4471,133 @@
     if (item.archived) {
       html += '<div class="actions"><button class="btn" type="button" data-unarchive="' + esc(item.upload_id) + '">Bring it back</button></div>';
     }
-    html += '</div><div class="player" hidden></div>';
-    if (item.has_edit && !item.archived) html += publishSection(item);
+    html += "</div>";
+    var player = '<div class="player" hidden></div>';
+    /* 15-Dec (QC call, Ziv): "the view of published videos is a little bit overwhelming...
+       editing, click, open, click, close; publishing, click, close it; and then stats, open by
+       default on published ones, and stats are not showing until you publish it." Editing
+       stays reachable (a re-edit and re-upload is normal), it is only folded away. */
+    if (item.stage === "published" && !item.archived) {
+      var body = html.slice(headEnd);
+      html = html.slice(0, headEnd) + publishedStats(item)
+           + '<details class="stage-fold"><summary>Editing</summary>' + body + "</details>" + player;
+      if (item.has_edit) {
+        html += coverBlock(item);
+        html += '<details class="stage-fold"><summary>Publishing</summary>' + publishSection(item) + "</details>";
+      }
+    } else {
+      html += player;
+      if (item.has_edit && !item.archived) html += coverBlock(item) + publishSection(item);
+    }
     html += "</article>";
     return html;
+  }
+
+  /* 15-Dec QC (Ziv): "the cover / featured image should show a visual or topic hook for
+     every video"; 17-Dec: "they need to vary". The cover is drawn the first time the fold
+     opens, then kept; Another style draws the next one. Kept in state so a repaint of
+     the Library shows it again without asking. */
+  state.covers = state.covers || {};
+
+  function coverBlock(item) {
+    var id = String(item.upload_id);
+    return '<details class="stage-fold cover-fold" data-cover="' + esc(id) + '"><summary>Cover</summary>'
+         + '<div class="cover-body" data-cover-body>' + coverInner(id, state.covers[id]) + "</div></details>";
+  }
+
+  function coverInner(id, c) {
+    if (!c) return '<p class="source">Drawn when you open this, from the edit and its topic.</p>';
+    if (c.busy) return '<p class="source">' + esc(c.busy) + "</p>";
+    if (c.error) return '<p class="notice is-bad">' + esc(c.error) + "</p>";
+    var src = apiV1 + "/" + c.url;
+    var html = '<div class="cover-row"><img class="cover-img" src="' + esc(src) + '" alt="Cover: ' + esc(c.name) + '" width="180" height="320" loading="lazy">'
+             + '<div class="cover-side"><p><strong>' + esc(c.name) + "</strong></p>"
+             + '<p class="source">Each new cover uses a different style from your last ones.</p>'
+             + '<div class="actions"><button class="btn" type="button" data-cover-again="' + esc(id) + '">Another style</button>'
+             + '<a class="btn quiet" href="' + esc(src + "&download=1") + '">Download</a></div></div></div>';
+    return html;
+  }
+
+  function paintCover(id) {
+    document.querySelectorAll('[data-cover="' + id + '"] [data-cover-body]').forEach(function (box) {
+      box.innerHTML = coverInner(id, state.covers[id]);
+    });
+  }
+
+  async function loadCover(id, again) {
+    var had = state.covers[id];
+    state.covers[id] = { busy: again ? "Drawing another style" : "Drawing the cover" };
+    paintCover(id);
+    try {
+      state.covers[id] = await api("/production/uploads/" + encodeURIComponent(id) + "/cover",
+                                   again ? { method: "POST", body: {} } : undefined);
+    } catch (error) {
+      state.covers[id] = had && !had.busy && !had.error ? had : { error: (error && error.message) || "The cover could not be drawn." };
+      if (had) toast((error && error.message) || "The cover could not be drawn.", true);
+    }
+    paintCover(id);
+  }
+
+  document.addEventListener("toggle", function (event) {
+    var fold = event.target;
+    if (!fold.matches || !fold.matches("details[data-cover]") || !fold.open) return;
+    var id = fold.dataset.cover;
+    if (!state.covers[id] || state.covers[id].error) loadCover(id, false);
+  }, true);
+
+  document.addEventListener("click", function (event) {
+    var again = event.target.closest("[data-cover-again]");
+    if (!again) return;
+    loadCover(again.dataset.coverAgain, true);
+  });
+
+  // The numbers TCE has for a published video, per platform: where it is, its link, and
+  // Instagram's own numbers once the weekly view report has read them.
+  /* 15-Dec QC (Ziv): "views/stats per platform". YouTube's and Facebook's own numbers,
+     read by the server every few hours (production.post_stats). */
+  function statsLine(n) {
+    var parts = [];
+    [["views", "view", "views"], ["likes", "like", "likes"], ["comments", "comment", "comments"],
+     ["shares", "share", "shares"]].forEach(function (k) {
+      if (n[k[0]] === null || n[k[0]] === undefined) return;
+      parts.push("<span>" + esc(Number(n[k[0]]).toLocaleString("en-US") + " " + (n[k[0]] === 1 ? k[1] : k[2])) + "</span>");
+    });
+    return parts.length ? parts.join(" · ") : "<span>No numbers given yet</span>";
+  }
+
+  function publishedStats(item) {
+    var posts = (item.publishing || []).filter(function (p) {
+      return p.status === "posted" || p.status === "scheduled";
+    });
+    var html = '<section class="pub-stats" aria-label="Stats"><h4>Stats</h4>';
+    if (!posts.length) {
+      html += '<p class="source">Posted outside TCE, so there are no numbers to read here yet.</p>';
+      return html + "</section>";
+    }
+    html += '<ul class="pub-stats-list">';
+    posts.forEach(function (p) {
+      var name = String(p.label || p.platform).split(" ")[0];
+      html += "<li><strong>" + esc(name) + "</strong> ";
+      if (p.status === "scheduled") {
+        html += '<span class="source">Goes out ' + esc(p.scheduled_for ? pubWhenText(p.scheduled_for) : "soon") + "</span>";
+      } else if (p.platform === "instagram" && item.instagram_result) {
+        var ig = item.instagram_result;
+        html += '<span>' + esc(ig.reach) + " people saw it. " + esc(ig.skip_rate) + " of 100 left in the first 3 seconds."
+             + (ig.avg_watch_s ? " " + esc(ig.avg_watch_s) + " seconds watched on average." : "")
+             + ' <span class="source">(read ' + esc(ig.observed_on) + ")</span></span>";
+      } else if (p.stats) {
+        html += '<span class="pub-numbers">' + statsLine(p.stats) + ' <span class="source">(read ' + esc(p.stats.read_on) + ")</span></span>";
+      } else if (p.platform === "linkedin") {
+        html += '<span class="source">Posted. LinkedIn does not share its numbers with TCE.</span>';
+      } else {
+        html += '<span class="source">Posted. Its numbers are not read yet.</span>';
+      }
+      if (p.status === "posted" && p.url) {
+        html += ' <a href="' + esc(p.url) + '" target="_blank" rel="noopener">See it &#8599;</a>';
+      }
+      html += "</li>";
+    });
+    return html + "</ul></section>";
   }
 
   /* 26-Sep: "I want tce to be able to do the full publishing and to show me the post
