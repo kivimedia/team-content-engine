@@ -2060,7 +2060,7 @@
     var openings = '<h2 class="hook-grid-title">Visual openings</h2><div class="hook-grid">';
     data.hooks.forEach(function (hook) { openings += hookCard(hook, data); });
     openings += "</div>";
-    openings += '<details class="studio-settings"><summary>Video color</summary>' + hookStyle(data.style) + '</details>';
+    // 15-Dec QC, Ziv: settings-type items go to Settings. The video color now lives there.
     html += studioPane('openings', openings);
     if (waiting.length) html += studioPane('waiting', hookWaiting(waiting));
 
@@ -2406,8 +2406,8 @@
     if (!style || !style.swatches) return "";
     var current = style.accent || "";
     var named = style.swatches.filter(function (s) { return s.hex === current; })[0];
-    var html = '<section class="card hook-style" aria-labelledby="hookStyleTitle">';
-    html += '<h2 id="hookStyleTitle">Your color</h2>';
+    var html = '<article class="card hook-style" id="videoColor" aria-labelledby="hookStyleTitle">';
+    html += '<h3 id="hookStyleTitle">Video color</h3>';
     html += '<p class="hook-style-now" id="hookStyleNow">' + (named
       ? "Every hook and headline in your Creatorz edits is drawn in " + esc(named.name) + "."
       : "Each video picks its color from its own footage. Choose one to use it on every video.") + "</p>";
@@ -2420,7 +2420,7 @@
     });
     html += '<button type="button" class="hook-swatch' + (current ? "" : " is-on") + '" data-hook-accent=""'
          + ' aria-pressed="' + (current ? "false" : "true") + '">From the footage</button>';
-    return html + "</div></section>";
+    return html + "</div></article>";
   }
 
   /* T-26418, Ziv: "Show vidoes of those trending". Each trending video shows YouTube's
@@ -2640,7 +2640,7 @@
   }
 
   document.addEventListener("click", function (event) {
-    var target = event.target.closest("[data-hook-fav],[data-hook-pick],[data-hook-unpick],[data-hook-accent],[data-hook-trending],[data-hook-consider],[data-hook-trend-play]");
+    var target = event.target.closest("[data-hook-fav],[data-hook-pick],[data-hook-unpick],[data-hook-trending],[data-hook-consider],[data-hook-trend-play]");
     if (!target || state.route !== "hooks") return;
     var d = target.dataset;
     if (d.hookTrendPlay !== undefined) {
@@ -2665,11 +2665,6 @@
                      "Putting it on the list of new hooks to prove");
       return;
     }
-    if (d.hookAccent !== undefined) {
-      hookAction("/hooks/style", "POST", { accent: d.hookAccent || null },
-                 d.hookAccent ? "Saving your color" : "Each video will pick its color from its footage");
-      return;
-    }
     if (d.hookFav !== undefined) {
       var on = target.getAttribute("aria-pressed") !== "true";
       hookAction("/hooks/" + encodeURIComponent(d.hookFav) + "/favorite", "POST", { on: on },
@@ -2680,6 +2675,25 @@
     } else if (d.hookUnpick !== undefined) {
       hookAction("/hooks/" + encodeURIComponent(d.hookUnpick) + "/pick" + (d.candidate != null ? "?candidate_id=" + encodeURIComponent(d.candidate) : ""), "DELETE", undefined,
                  "Taking it out of this week");
+    }
+  });
+
+  /* 15-Dec QC: the video color is chosen on Settings. Saved at once, like before. */
+  document.addEventListener("click", async function (event) {
+    var swatch = event.target.closest("[data-hook-accent]");
+    if (!swatch || state.route !== "settings" || hookBusy) return;
+    var accent = swatch.dataset.hookAccent || null;
+    hookBusy = true;
+    status(accent ? "Saving your color" : "Each video will pick its color from its footage");
+    try {
+      var data = await api("/hooks/style", { method: "POST", body: { accent: accent } });
+      state.hookStyle = data.style;
+      if (state.route === "settings") paintSettings();
+      toast(accent ? "Saved. Your next edits use this color." : "Saved. Each video picks its color from its footage.");
+    } catch (error) {
+      toast(error && error.message ? error.message : "That did not save. Try again.", true);
+    } finally {
+      hookBusy = false;
     }
   });
 
@@ -3636,6 +3650,10 @@
     }
     try { state.hootsuite = await api("/hootsuite/status"); }
     catch (e) { state.hootsuite = null; }
+    // 15-Dec QC: the video color moved here from the Hooks page. Logins without the
+    // studios get no color card (the read is refused), the rest of Settings is unchanged.
+    try { state.hookStyle = (await api("/hooks/style", { retry: false })).style; }
+    catch (e) { state.hookStyle = null; }
     state.videosDraft = data.videos_per_week;
     paintSettings();
     hootsuiteArrival();
@@ -3769,6 +3787,7 @@
          + esc(startingRules ? "" : data.post_rules) + "</textarea></label>";
     html += '<div class="actions"><button class="btn primary" type="button" data-save-rules>Save the rules</button></div>';
     html += "</article>";
+    if (state.hookStyle) html += hookStyle(state.hookStyle);
     html += '<article class="card"><h3>Notifications</h3>' + (notifyRow(state.notifyConfig)
          || '<p class="section-hint">Notifications are not available on this device.</p>') + "</article>";
     html += "</div>";
@@ -4378,18 +4397,89 @@
       html = html.slice(0, headEnd) + publishedStats(item)
            + '<details class="stage-fold"><summary>Editing</summary>' + body + "</details>" + player;
       if (item.has_edit) {
+        html += coverBlock(item);
         html += '<details class="stage-fold"><summary>Publishing</summary>' + publishSection(item) + "</details>";
       }
     } else {
       html += player;
-      if (item.has_edit && !item.archived) html += publishSection(item);
+      if (item.has_edit && !item.archived) html += coverBlock(item) + publishSection(item);
     }
     html += "</article>";
     return html;
   }
 
+  /* 15-Dec QC (Ziv): "the cover / featured image should show a visual or topic hook for
+     every video"; 17-Dec: "they need to vary". The cover is drawn the first time the fold
+     opens, then kept; Another style draws the next one. Kept in state so a repaint of
+     the Library shows it again without asking. */
+  state.covers = state.covers || {};
+
+  function coverBlock(item) {
+    var id = String(item.upload_id);
+    return '<details class="stage-fold cover-fold" data-cover="' + esc(id) + '"><summary>Cover</summary>'
+         + '<div class="cover-body" data-cover-body>' + coverInner(id, state.covers[id]) + "</div></details>";
+  }
+
+  function coverInner(id, c) {
+    if (!c) return '<p class="source">Drawn when you open this, from the edit and its topic.</p>';
+    if (c.busy) return '<p class="source">' + esc(c.busy) + "</p>";
+    if (c.error) return '<p class="notice is-bad">' + esc(c.error) + "</p>";
+    var src = apiV1 + "/" + c.url;
+    var html = '<div class="cover-row"><img class="cover-img" src="' + esc(src) + '" alt="Cover: ' + esc(c.name) + '" width="180" height="320" loading="lazy">'
+             + '<div class="cover-side"><p><strong>' + esc(c.name) + "</strong></p>"
+             + '<p class="source">Each new cover uses a different style from your last ones.</p>'
+             + '<div class="actions"><button class="btn" type="button" data-cover-again="' + esc(id) + '">Another style</button>'
+             + '<a class="btn quiet" href="' + esc(src + "&download=1") + '">Download</a></div></div></div>';
+    return html;
+  }
+
+  function paintCover(id) {
+    document.querySelectorAll('[data-cover="' + id + '"] [data-cover-body]').forEach(function (box) {
+      box.innerHTML = coverInner(id, state.covers[id]);
+    });
+  }
+
+  async function loadCover(id, again) {
+    var had = state.covers[id];
+    state.covers[id] = { busy: again ? "Drawing another style" : "Drawing the cover" };
+    paintCover(id);
+    try {
+      state.covers[id] = await api("/production/uploads/" + encodeURIComponent(id) + "/cover",
+                                   again ? { method: "POST", body: {} } : undefined);
+    } catch (error) {
+      state.covers[id] = had && !had.busy && !had.error ? had : { error: (error && error.message) || "The cover could not be drawn." };
+      if (had) toast((error && error.message) || "The cover could not be drawn.", true);
+    }
+    paintCover(id);
+  }
+
+  document.addEventListener("toggle", function (event) {
+    var fold = event.target;
+    if (!fold.matches || !fold.matches("details[data-cover]") || !fold.open) return;
+    var id = fold.dataset.cover;
+    if (!state.covers[id] || state.covers[id].error) loadCover(id, false);
+  }, true);
+
+  document.addEventListener("click", function (event) {
+    var again = event.target.closest("[data-cover-again]");
+    if (!again) return;
+    loadCover(again.dataset.coverAgain, true);
+  });
+
   // The numbers TCE has for a published video, per platform: where it is, its link, and
   // Instagram's own numbers once the weekly view report has read them.
+  /* 15-Dec QC (Ziv): "views/stats per platform". YouTube's and Facebook's own numbers,
+     read by the server every few hours (production.post_stats). */
+  function statsLine(n) {
+    var parts = [];
+    [["views", "view", "views"], ["likes", "like", "likes"], ["comments", "comment", "comments"],
+     ["shares", "share", "shares"]].forEach(function (k) {
+      if (n[k[0]] === null || n[k[0]] === undefined) return;
+      parts.push("<span>" + esc(Number(n[k[0]]).toLocaleString("en-US") + " " + (n[k[0]] === 1 ? k[1] : k[2])) + "</span>");
+    });
+    return parts.length ? parts.join(" · ") : "<span>No numbers given yet</span>";
+  }
+
   function publishedStats(item) {
     var posts = (item.publishing || []).filter(function (p) {
       return p.status === "posted" || p.status === "scheduled";
@@ -4410,6 +4500,10 @@
         html += '<span>' + esc(ig.reach) + " people saw it. " + esc(ig.skip_rate) + " of 100 left in the first 3 seconds."
              + (ig.avg_watch_s ? " " + esc(ig.avg_watch_s) + " seconds watched on average." : "")
              + ' <span class="source">(read ' + esc(ig.observed_on) + ")</span></span>";
+      } else if (p.stats) {
+        html += '<span class="pub-numbers">' + statsLine(p.stats) + ' <span class="source">(read ' + esc(p.stats.read_on) + ")</span></span>";
+      } else if (p.platform === "linkedin") {
+        html += '<span class="source">Posted. LinkedIn does not share its numbers with TCE.</span>';
       } else {
         html += '<span class="source">Posted. Its numbers are not read yet.</span>';
       }

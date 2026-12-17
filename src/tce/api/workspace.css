@@ -1087,3 +1087,9 @@ input,textarea,select { font-size:max(16px,1rem); }
 .pub-stats-list li { line-height: 1.4; }
 .stage-fold { margin: 8px 0 0; border-top: 1px solid var(--line); padding-top: 6px; }
 .stage-fold > summary { min-height: 44px; display: flex; align-items: center; font-weight: 800; color: var(--ink); cursor: pointer; }
+
+/* 15-Dec QC: a video's cover, with its topic hook, in a style that varies. */
+.cover-row { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
+.cover-img { width: 180px; height: auto; aspect-ratio: 9 / 16; border-radius: 12px; object-fit: cover; background: #0d0f0c; }
+.cover-side { flex: 1 1 180px; min-width: 0; }
+.cover-side p { margin: 0 0 6px; }

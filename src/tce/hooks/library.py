@@ -156,6 +156,19 @@ async def set_accent(ws: uuid.UUID, accent: str | None) -> dict[str, Any] | None
         return data.get("style")
 
 
+def style_payload(data: dict[str, Any]) -> dict[str, Any]:
+    """His color and the readable swatches, for the Settings page and the hook page."""
+    return {
+        "accent": (data.get("style") or {}).get("accent"),
+        "swatches": [{"hex": h, "name": n} for h, n in SWATCHES],
+    }
+
+
+def style(ws: uuid.UUID) -> dict[str, Any]:
+    """15-Dec QC, Ziv: the video color is a setting, so Settings reads it on its own."""
+    return style_payload(read_store(ws))
+
+
 def accent_rgb(ws: uuid.UUID) -> list[int] | None:
     """His color as [r, g, b] for the editor, or None (the editor picks from the footage)."""
     accent = (read_store(ws).get("style") or {}).get("accent")
@@ -460,10 +473,7 @@ async def library(ws: uuid.UUID, week: str, lineup: dict[str, Any], preview_url:
              "coach": list(h.coach), "waiting_for": h.waiting_for}
             for h in WAITING
         ],
-        "style": {
-            "accent": (data.get("style") or {}).get("accent"),
-            "swatches": [{"hex": h, "name": n} for h, n in SWATCHES],
-        },
+        "style": style_payload(data),
     }
 
 

@@ -11,6 +11,7 @@ DELETE /hooks/{id}/pick            take it out of this week
 POST   /hooks/{id}/number          {"candidate_id", "number": "7 million" | null, "action": "set" |
                                    "rewrite"} a number hook's number on one video: his own, or
                                    back to the script's, or the opening rewritten around one (1-Dec)
+GET    /hooks/style                his color and the swatches, for the Settings page (15-Dec)
 POST   /hooks/style                {"accent": "#2EA3F2" | null} his color for the edit
 GET    /hooks/trending?again=1     the trending video studio: this week's most watched
                                    short videos in his field (YouTube, once a day)
@@ -286,6 +287,12 @@ async def get_library(
     response.headers["Vary"] = "Authorization, X-TCE-Editor-Key, X-Workspace-Id"
     lineup = await _lineup(sm, ws)
     return await _page(ws, _week_key(), lineup, editor_key)
+
+
+@router.get("/style")
+async def get_style(ws: uuid.UUID = Depends(require_owner)) -> dict[str, Any]:
+    """His color for the edit, read on its own: the Settings page shows it (15-Dec QC)."""
+    return {"style": library.style(ws)}
 
 
 @router.post("/style")

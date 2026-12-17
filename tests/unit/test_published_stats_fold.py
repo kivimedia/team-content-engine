@@ -45,7 +45,7 @@ def test_only_a_published_card_folds_editing_and_publishing_under_its_stats():
              card.index("<summary>Publishing</summary>")]
     assert order == sorted(order)
     # A video that is not published yet has no stats and keeps its card as it was.
-    assert "if (item.has_edit && !item.archived) html += publishSection(item);" in card
+    assert "if (item.has_edit && !item.archived) html += coverBlock(item) + publishSection(item);" in card
 
 
 @needs_node
