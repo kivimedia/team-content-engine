@@ -57,8 +57,13 @@ if [ "$db_state" != "running" ]; then
   sleep 5
 fi
 
-# 2. pm2 entry
-pm2_state=$(pm2 jlist 2>/dev/null | python3 -c "
+# 2. pm2 entry. A failed read is retried once after 5 seconds, as smpl's
+# watchdog does (17-Dec-2026, T-29823: about half the :00 and :30 ticks failed
+# the single read while every cron hits pm2 at once).
+# BEGIN pm2-read-retry
+PM2_RETRY_WAIT="${PM2_RETRY_WAIT:-5}"
+tce_pm2_status() {
+  pm2 jlist 2>/dev/null | python3 -c "
 import json,sys
 try:
     d=json.load(sys.stdin)
@@ -66,7 +71,15 @@ except Exception:
     print('PARSE_FAIL'); sys.exit()
 p=next((x for x in d if x.get('name')=='tce'),None)
 print('MISSING' if p is None else p.get('pm2_env',{}).get('status','UNKNOWN'))
-")
+"
+}
+pm2_state=$(tce_pm2_status)
+if [ "$pm2_state" = "PARSE_FAIL" ]; then
+  sleep "$PM2_RETRY_WAIT"
+  pm2_state=$(tce_pm2_status)
+  [ "$pm2_state" != "PARSE_FAIL" ] && say "pm2 jlist unreadable on first read, retry ok"
+fi
+# END pm2-read-retry
 case "$pm2_state" in
   online) ;;
   MISSING)
