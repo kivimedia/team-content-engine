@@ -92,6 +92,14 @@ LANE_LABELS = {
     "dance_floor_stories": "Stories from the Dance Floor",
     "wedding_news": "Weddings in the News",
     "party_craft": "The Craft of a Great Party",
+    # The IH4U profiles' lanes (17-Dec): the pillars of their 7-Dec plan, in each one's
+    # own language (Joanne French, Malki Hebrew).
+    "joanne_decision": "La décision",
+    "joanne_why_alyah": "Pourquoi l'Alyah, et pourquoi maintenant",
+    "joanne_questions": "Les questions des familles françaises",
+    "malki_buying_steps": "תהליך הרכישה בישראל, צעד אחר צעד",
+    "malki_projects": "הפרויקטים שמשפחות מצרפת אוהבות",
+    "malki_after_keys": "אחרי המפתח: הלקוחות שלנו בישראל",
 }
 
 
@@ -380,7 +388,10 @@ def lane_for(candidate: TopicCandidate) -> str:
     profile = lane_profile.profile_for(getattr(candidate, "workspace_id", None))
     if profile is not None:
         for c in candidate.citations_private or []:
-            lane = profile.lane_for_kind(c.get("source_kind")) if isinstance(c, dict) else None
+            lane = (
+                profile.lane_for_kind(c.get("source_kind"), c.get("lane"))
+                if isinstance(c, dict) else None
+            )
             if lane is not None:
                 return lane.key
         return "other"

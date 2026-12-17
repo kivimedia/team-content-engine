@@ -493,11 +493,15 @@ async def _lane_reserve(
     for ids in (await session.execute(decided)).scalars():
         recent.update(str(i) for i in (ids or []))
     picked: list[PoolMoment] = []
-    for kind in profile.evergreen_kinds:
+    # Lane by lane: a kind several lanes share (17-Dec, IH4U: three story-seed lanes)
+    # gives each lane its own tagged seeds; every other lane is its kind, as before.
+    for lane in profile.lanes:
+        if lane.source_kind == lane_profile.NEWS_KIND:
+            continue
         eligible = [
             PoolMoment(moment, source, False)
             for moment, source in rows
-            if source.source_kind == kind
+            if profile.owns(lane, source.source_kind, (source.meta or {}).get("lane"))
             and not source_is_excluded(source)
             and not (
                 moment.source_version_hash and moment.source_version_hash != source.version_hash
@@ -786,6 +790,12 @@ def _spoken_length(pm: PoolMoment) -> str | None:
     return value if isinstance(value, str) and value in _LENGTH_BRIEFS else None
 
 
+def _lane_tag(source: Any) -> str | None:
+    """The lane a seed or clip was written for (17-Dec, IH4U), from its source meta."""
+    tag = (getattr(source, "meta", None) or {}).get("lane")
+    return tag if isinstance(tag, str) and tag else None
+
+
 def _pool_prompt_item(pm: PoolMoment) -> dict[str, Any]:
     m, s = pm.moment, pm.source
     out = {
@@ -808,6 +818,8 @@ def _pool_prompt_item(pm: PoolMoment) -> dict[str, Any]:
         out["editor_suggestions_not_evidence"] = pm.editorial_notes
     if verified_name := _verified_solution_for_pool_moment(pm):
         out["verified_public_solution"] = verified_name
+    if lane := _lane_tag(s):
+        out["lane"] = lane
     return out
 
 
@@ -1209,6 +1221,7 @@ def _citation(pm: PoolMoment) -> dict[str, Any]:
         "language_uncertain": bool(m.language_uncertain),
         "sensitivity_flags": list(m.sensitivity_flags or []),
         "excerpt_private": m.excerpt_private,
+        **({"lane": lane} if (lane := _lane_tag(s)) else {}),
     }
 
 
@@ -1360,7 +1373,8 @@ def enforce_candidates(
         lane_key = None
         if profile is not None:
             broken = lane_profile.lane_check(
-                profile, raw, [pm.source.source_kind for pm in cited]
+                profile, raw, [pm.source.source_kind for pm in cited],
+                [_lane_tag(pm.source) for pm in cited],
             )
             if broken:
                 g, code, why = broken

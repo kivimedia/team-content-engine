@@ -184,8 +184,11 @@ def _why_this_is_yours(candidate: TopicCandidate) -> str:
     # 23-Oct: a lane workspace's own evidence (Connie's teaching pages and practice
     # prompts) counts when its lane names it; without this every idea from those
     # lanes came back with an empty sentence and stayed out of Topics.
+    # 17-Dec (IH4U): a kind several lanes share counts for the lane its seed names.
+    cited = [(c.get("source_kind"), c.get("lane")) for c in cites if isinstance(c, dict)]
     for lane in profile.lanes if profile is not None else ():
-        if lane.why_yours and lane.source_kind in kinds and lane.why_yours not in parts:
+        if (lane.why_yours and any(profile.owns(lane, k, t) for k, t in cited)
+                and lane.why_yours not in parts):
             parts.append(lane.why_yours)
     if not parts:
         return ""

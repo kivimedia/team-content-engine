@@ -1767,7 +1767,10 @@ export function register(server, call, { reply, failure, shortId }) {
   const FIND_TYPES = ['news', 'coaching', 'build', 'any', 'trend_reaction', 'magic_clip', 'behind_scenes',
     'in_the_wild', 'from_teaching', 'practice_room', 'taming_fire', 'sacred_flame', 'keeper_of_flame',
     'smart_ideas', 'from_my_courses', 'coaching_room', 'parent_artist', 'creative_life', 'typewriter_poetry',
-    'dance_floor_stories', 'wedding_news', 'party_craft'];
+    'dance_floor_stories', 'wedding_news', 'party_craft',
+    // 17-Dec (IH4U): Joanne's and Malki's lanes, all from their own approved ideas.
+    'joanne_decision', 'joanne_why_alyah', 'joanne_questions',
+    'malki_buying_steps', 'malki_projects', 'malki_after_keys'];
 
   server.tool(
     'tce_find_ideas',
@@ -1786,7 +1789,11 @@ export function register(server, call, { reply, failure, shortId }) {
       + 'in the news), "parent_artist" (from his parent and artist prompts) and "typewriter_poetry" '
       + '(from typewriter and poem pages). A wedding emcee and coach\'s: "wedding_news" (weddings in the '
       + 'news), "dance_floor_stories" (from her dance floor prompts) and "party_craft" (from party craft '
-      + 'pages). "news" on either is its news lane. '
+      + 'pages). "news" on either is its news lane. A French home-buying adviser\'s (Joanne): '
+      + '"joanne_decision" (the decision), "joanne_why_alyah" (why Alyah, and why now) and '
+      + '"joanne_questions" (the questions families ask her); her partner Malki\'s: "malki_buying_steps" '
+      + '(buying step by step), "malki_projects" (the projects) and "malki_after_keys" (after the keys); '
+      + 'all from their own approved ideas, and they have no news lane. '
       + 'For owner video lengths use video_formats independently of type. Default to any type unless his seat says otherwise. '
       + 'Give the topic or angle he named; leave it out for "surprise me". Every idea goes through the '
       + 'four checks and is saved only if it passes; a repeat of one on his list is not saved twice. Takes '
@@ -1816,6 +1823,8 @@ export function register(server, call, { reply, failure, shortId }) {
         smart_ideas: 'smart idea', from_my_courses: 'course', coaching_room: 'coaching',
         parent_artist: 'parent and artist', creative_life: 'creative life', typewriter_poetry: 'typewriter poetry',
         dance_floor_stories: 'dance floor', wedding_news: 'wedding news', party_craft: 'party craft',
+        joanne_decision: 'decision', joanne_why_alyah: 'Alyah', joanne_questions: 'family question',
+        malki_buying_steps: 'buying step', malki_projects: 'project', malki_after_keys: 'after the keys',
       };
       // T-27536 (Ziv, 5-Dec): "I need it to be 180 days." Past that, say so out loud.
       const MAX_DAYS = kind === 'build' ? 300 : 180;
@@ -1846,6 +1855,7 @@ export function register(server, call, { reply, failure, shortId }) {
         : kind === 'typewriter_poetry' ? ' from your typewriter and poem pages'
         : kind === 'dance_floor_stories' ? ' from your dance floor prompts'
         : kind === 'party_craft' ? ' from your party craft pages'
+        : kind.startsWith('joanne_') || kind.startsWith('malki_') ? ' from your approved ideas'
         : about ? ` about "${about}"` : ' about what you have been working on lately';
       return reply(
         `Started looking for ${what}${where}. It takes a few minutes; I will say what it found. `
