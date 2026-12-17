@@ -40,7 +40,9 @@ FACEBOOK_AT_ONCE = 4
 YT_BATCH = 50
 READ_PLATFORMS = ("youtube", "facebook")
 _running: set[str] = set()
+_tasks: set[asyncio.Task] = set()
 _YT_ID = re.compile(r"(?:shorts/|v=|youtu\.be/)([A-Za-z0-9_-]{11})")
+_FB_ID = re.compile(r"facebook\.com/(?:reel/|[^/?#]+/videos/|watch/?\?v=)?([0-9]{5,30})(?:[/?#]|$)")
 
 
 def _now() -> datetime:
@@ -87,7 +89,11 @@ def native_id(platform: str, external_id: str | None, url: str | None) -> str | 
         m = _YT_ID.search(url or "")
         return m.group(1) if m else None
     if platform == "facebook":
-        return ext if re.fullmatch(r"[0-9_]{5,80}", ext) else None
+        if re.fullmatch(r"[0-9_]{5,80}", ext):
+            return ext
+        # 17-Dec: a reel booked through Hootsuite keeps a booking id; its link has the video id.
+        m = _FB_ID.search(url or "")
+        return m.group(1) if m else None
     return None
 
 
@@ -152,16 +158,26 @@ require('dotenv/config');
     return j.error ? null : j;
   };
   const out = {};
-  const views = await get(`${encodeURIComponent(id)}/video_insights?metric=total_video_views`);
-  const row = views && (views.data || []).find((m) => m.name === 'total_video_views');
-  if (row && row.values && row.values.length) out.views = row.values[row.values.length - 1].value;
-  const post = await get(`${encodeURIComponent(id)}?fields=reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0),shares`)
-    || await get(`${encodeURIComponent(id)}?fields=likes.summary(total_count).limit(0),comments.summary(total_count).limit(0)`);
+  // 17-Dec check on the server: the page token has no read_insights, so video_insights is
+  // refused (#200); the video's own views field reads. Reactions and shares sit on its post.
+  const video = await get(`${encodeURIComponent(id)}?fields=views,post_id,likes.summary(total_count).limit(0),comments.summary(total_count).limit(0)`);
+  const total = (o, k) => o && o[k] && o[k].summary ? o[k].summary.total_count : undefined;
+  if (video) {
+    out.views = video.views;
+    out.likes = total(video, 'likes');
+    out.comments = total(video, 'comments');
+  }
+  if (out.views === undefined) {
+    const views = await get(`${encodeURIComponent(id)}/video_insights?metric=total_video_views`);
+    const row = views && (views.data || []).find((m) => m.name === 'total_video_views');
+    if (row && row.values && row.values.length) out.views = row.values[row.values.length - 1].value;
+  }
+  const postId = video && video.post_id && creds.pageId ? `${creds.pageId}_${video.post_id}` : (video ? null : id);
+  const post = postId && await get(`${encodeURIComponent(postId)}?fields=reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0),shares`);
   if (post) {
-    const total = (k) => post[k] && post[k].summary ? post[k].summary.total_count : undefined;
-    out.likes = total('reactions') ?? total('likes');
-    out.comments = total('comments');
-    if (post.shares) out.shares = post.shares.count;
+    out.likes = total(post, 'reactions') ?? out.likes;
+    out.comments = total(post, 'comments') ?? out.comments;
+    out.shares = post.shares ? post.shares.count : 0;
   }
   process.stdout.write(JSON.stringify(out) + '\n');
 })().catch((e) => { process.stdout.write(JSON.stringify({ error: String(e.message || e).slice(0, 200) }) + '\n'); });
@@ -263,9 +279,12 @@ def start_refresh(ws: uuid.UUID, pubs: list[Any]) -> None:
         return
     snapshot = [_Pub(p) for p in pubs]
     try:
-        asyncio.get_running_loop().create_task(refresh(ws, snapshot))
+        task = asyncio.get_running_loop().create_task(refresh(ws, snapshot))
     except RuntimeError:
-        pass
+        return
+    # The loop keeps only a weak reference to a task; hold it until it ends.
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
 
 
 class _Pub:

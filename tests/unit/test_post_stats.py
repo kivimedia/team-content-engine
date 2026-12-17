@@ -45,6 +45,15 @@ def test_each_platform_post_id_is_found_or_left_out():
     assert post_stats.native_id("instagram", "179", None) is None  # read from KM BOT's report
 
 
+def test_a_facebook_reel_booked_through_hootsuite_is_found_from_its_link():
+    """17-Dec: 4 of the 6 newest posted Facebook videos keep a Hootsuite booking id and only
+    their reel link carries Facebook's own id, so they would never get numbers."""
+    reel = "https://www.facebook.com/reel/1625856076252069/"
+    assert post_stats.native_id("facebook", "a425ad07-d7b2-4004-8a5b-4ed78eec0a69", reel) == "1625856076252069"
+    assert post_stats.native_id("facebook", None, "https://www.facebook.com/1752899546500114") == "1752899546500114"
+    assert post_stats.native_id("facebook", None, "https://www.facebook.com/somepage/") is None
+
+
 def test_only_posted_youtube_and_facebook_posts_are_read_and_not_too_often():
     yt, fb = pub("youtube", external_id="dQw4w9WgXcQ"), pub("facebook", external_id="111_222")
     others = [pub("youtube", "scheduled", "aaaaaaaaaaa"), pub("linkedin", external_id="x"),
