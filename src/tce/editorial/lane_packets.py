@@ -548,6 +548,7 @@ def lane_errors(clean: dict[str, Any], lane: str) -> list[str]:
         PERFORMER,
         PILLAR_KINDS,
         SEED_KIND,
+        never_said,
         profile_for_lane,
     )
 
@@ -571,6 +572,11 @@ def lane_errors(clean: dict[str, Any], lane: str) -> list[str]:
             errors.append(f"script line {i} holds more than one sentence: one sentence a line")
         if len(line.split()) > MAX_WORDS_PER_LINE:
             errors.append(f"script line {i} is too long to say in one breath ({len(line.split())} words)")
+    for text in public:
+        name = never_said(profile, text)
+        if name:
+            errors.append(f"names '{name}', which must never be published")
+            break
     for text in public if "method_reveal" in checks else []:
         hit = method_hit(text)
         if hit:

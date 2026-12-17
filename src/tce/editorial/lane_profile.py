@@ -191,6 +191,10 @@ class LaneProfile:
     # 17-Dec: this workspace may record without a script (the owner's button since 12-Oct,
     # "until Ziv says a client gets it").
     records_without_script: bool = False
+    # 17-Dec: names this workspace must never publish (a developer asked the company not to
+    # name his project). Checked in code on every new idea (lane_check), every script
+    # (lane_packets.lane_errors) and every approved idea loaded by seed_pillar_ideas.py.
+    never_say: tuple[str, ...] = ()
 
     @property
     def weekly_target(self) -> int:
@@ -1587,6 +1591,7 @@ def _family_home(
     pillars: tuple[tuple[str, str, str], ...], own: tuple[str, str, str], audience: str,
     standing_why: str, pillar_word: str, length_names: dict[str, tuple[str, str]],
     length_words: dict[str, tuple[int, int]],
+    never_say: tuple[str, ...] = (),
 ) -> LaneProfile:
     """`pillars`: (lane key, her name for the pillar, what it is), in her order."""
     lanes = tuple(
@@ -1641,7 +1646,13 @@ def _family_home(
         length_names=length_names,
         length_words=length_words,
         records_without_script=True,
+        never_say=never_say,
     )
+
+
+# Malki, 14-Dec: the developer of the Ahim Israel quarter in Ashdod asked not to publish the
+# project. Ashdod the city may be named; the project never, in either language.
+FAMILY_HOME_NEVER_SAY = ("אחים ישראל", "רובע ישראל", "Ahim Israel", "Ahim Israël")
 
 
 FAMILY_HOME_FR = _family_home(
@@ -1672,6 +1683,7 @@ FAMILY_HOME_FR = _family_home(
         "regular": ("Normale", "2 à 3 min"),
     },
     length_words={"short": (40, 85), "medium": (85, 175), "regular": (190, 400)},
+    never_say=FAMILY_HOME_NEVER_SAY,
 )
 
 FAMILY_HOME_HE = _family_home(
@@ -1701,6 +1713,7 @@ FAMILY_HOME_HE = _family_home(
         "regular": ("רגיל", "2 עד 3 דקות"),
     },
     length_words={"short": (30, 70), "medium": (65, 145), "regular": (150, 330)},
+    never_say=FAMILY_HOME_NEVER_SAY,
 )
 
 PROFILES: dict[str, LaneProfile] = {
@@ -1856,6 +1869,12 @@ _METHOD_REVEAL = re.compile(
 )
 
 
+def never_said(profile: LaneProfile, text: str) -> str | None:
+    """The first of the profile's never_say names found in the text, else None."""
+    low = (text or "").casefold()
+    return next((name for name in profile.never_say if name.casefold() in low), None)
+
+
 def lane_check(
     profile: LaneProfile, raw: dict[str, Any], cited_kinds: list[str]
 ) -> tuple[str, str, str] | None:
@@ -1886,6 +1905,13 @@ def lane_check(
     public = " ".join(
         str(raw.get(k) or "") for k in ("title", "lesson", "public_angle")
     )
+    name = never_said(profile, public)
+    if name:
+        return (
+            "safe_subject" if "safe_subject" in profile.gate_names else "real_and_verifiable",
+            "never_say",
+            f"names '{name}', which must never be published",
+        )
     if lane.source_kind == NEWS_KIND and "gadget_tech" in profile.code_checks:
         hit = gadget_tech_hit(str(raw.get("title") or ""))
         if hit:

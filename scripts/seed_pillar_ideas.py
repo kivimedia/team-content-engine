@@ -57,6 +57,14 @@ def check(data: dict[str, Any]) -> None:
     for idea in data["ideas"]:
         if idea["length"] not in profile.length_names:
             raise SystemExit(f"{idea['key']}: unknown length {idea['length']}")
+    from tce.editorial.lane_profile import never_said
+
+    # Her public words only: an idea's note to herself may name what she must not say.
+    for row in [*data["ideas"], *data["prompts"]]:
+        public = " ".join(str(row.get(k) or "") for k in ("title", "lesson", "question"))
+        name = never_said(profile, public)
+        if name:
+            raise SystemExit(f"{row['key']}: names '{name}', which must never be published")
     keys = [row["key"] for row in [*data["ideas"], *data["prompts"]]]
     if len(keys) != len(set(keys)):
         raise SystemExit("the same key twice")
