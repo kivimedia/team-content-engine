@@ -13,6 +13,7 @@
   var EXACT = {
     // Studio catalog navigation, example footage and practice actions.
     "Hooks": "פתיחות",
+    "Interviewer voice, added in the edit": "קול המראיין, נוסף בעריכה",
     "Trends": "טרנדים",
     "Research trends": "חיפוש טרנדים",
     "Back to this week": "חזרה לתוכנית השבוע",
@@ -40,7 +41,7 @@
     "The practice clip could not load. Try again.": "קליפ התרגול לא נטען. אפשר לנסות שוב.",
     "Watch TCE edit the practice clip": "לראות איך TCE עורך את קליפ התרגול",
     "Watch TCE edit this format": "לראות איך TCE עורך סרטון בפורמט הזה",
-    "Studio example made with original ceramic images and synthetic audio.": "הדוגמה נוצרה בסטודיו עם תמונות מקוריות של כלי קרמיקה ופס קול מלאכותי.",
+    "Studio illustration with original animation and synthetic audio. Your edit uses your recording.": "המחשה מקורית באנימציה ובצליל סינתטי. העריכה שלך מבוססת על ההקלטה שלך.",
     "Finish as a credited remix in the original platform": "לסיים כרמיקס עם קרדיט בפלטפורמה המקורית",
     "Finish this remix in the original app.": "את הרמיקס מסיימים באפליקציה המקורית.",
     "What makes a paper pinwheel spin?": "מה גורם לשבשבת נייר להסתובב?",
@@ -95,6 +96,30 @@
     "Walking studio": "אולפן הליכה",
     "Loading your scripts": "טוען את התסריטים שלך",
     "This recording sitting": "ההקלטה של עכשיו",
+    "Short": "קצר",
+    "Medium": "בינוני",
+    "Regular": "רגיל",
+    "10–20 sec": "10–20 שניות",
+    "30–60 sec": "30–60 שניות",
+    "2–3 min": "2–3 דקות",
+    "Script estimate": "זמן קריאה משוער",
+    "Suggested": "מוצע",
+    "Hook idea": "רעיון לפתיח",
+    "Spoken hook": "פתיח מדובר",
+    "Opening line": "משפט פתיחה",
+    "No hook yet": "עדיין אין פתיח",
+    "Super short": "קצר במיוחד",
+    "1m video": "סרטון של דקה",
+    "Regular length": "אורך רגיל",
+    "Trend": "טרנד",
+    "No hook assigned": "לא נבחר פתיח ויזואלי",
+    // T-28929: the label opens a hook picker.
+    "Pick one": "לבחור אחד",
+    "Pick a visual hook": "בחירת פתיח ויזואלי",
+    "Recommended for this video": "מומלץ לסרטון הזה",
+    "Hook library": "ספריית הפתיחים",
+    "Loading the hook library": "טוען את ספריית הפתיחים",
+    "Putting it on this video": "מוסיף לסרטון הזה",
     "Ready to record": "מוכן להקלטה",
     // 1-Dec (QC call): the number from the script, his to change, and the hook swap menu.
     "Your number": "המספר שלך",
@@ -106,7 +131,20 @@
     "Swap it for another hook": "להחליף לפתיח אחר",
     "Are you sure you want the number hook on this one? Maybe one of these":
       "בטוח שמתאים כאן פתיח של מספר? אולי אחד מאלה",
+    // T-28433: the visual hook TCE recommends when a video has none.
+    "Recommended visual hook": "פתיח ויזואלי מומלץ",
+    "Or one of these": "או אחד מאלה",
+    "No visual hook on this video": "בלי פתיח ויזואלי בסרטון הזה",
+    "Decide later": "להחליט אחר כך",
+    "See the recommended hook": "לראות את הפתיח המומלץ",
+    "Offer me one": "להציע לי אחד",
+    "Visual hook": "פתיח ויזואלי",
+    "Visual hook, recommended": "פתיח ויזואלי, מומלץ",
+    "See it and others": "לראות אותו ועוד",
+    "No visual hook": "בלי פתיח ויזואלי",
     "Use this hook": "להשתמש בפתיח הזה",
+    "TCE is updating. Still putting the hook on, one moment.": "TCE מתעדכן. עדיין מוסיף את הפתיח, עוד רגע.",
+    "TCE is updating. Still checking your opening, one moment.": "TCE מתעדכן. עדיין בודק את הפתיח שלך, עוד רגע.",
     "Switching": "מחליף",
     "It fits any opening.": "מתאים לכל פתיחה.",
     "Saved. The edit puts this number on the screen.": "נשמר. העריכה תציג את המספר הזה על המסך.",
@@ -235,6 +273,17 @@
       "קליפ אחד לא הגיע ולא נשמר. שאר הטייק נשלח לעריכה.",
     "Nothing was recorded, so there was nothing to send for editing.": "לא הוקלט כלום, אז לא היה מה לשלוח לעריכה.",
     "Your take is saved and on its way to editing.": "הטייק נשמר ובדרך לעריכה.",
+    // 10-Dec-2026 (T-28457): the take's progress, and whether TCE has to stay open
+    "Sending your take from this phone.": "שולחים את הטייק מהטלפון.",
+    "Keep TCE open on this phone until it says saved.": "השאירו את TCE פתוח בטלפון עד שכתוב שהטייק נשמר.",
+    "You can leave TCE: this phone keeps sending when it can. It is fastest with TCE open.":
+      "אפשר לצאת מ-TCE: הטלפון ממשיך לשלוח כשהוא יכול. הכי מהיר כש-TCE פתוח.",
+    "Your video is on the server.": "הסרטון שלך נמצא בשרת.",
+    "Recorded. Its video is still on its way from your phone.": "הוקלט. הסרטון עדיין בדרך מהטלפון שלך.",
+    "Recorded": "הוקלט",
+    "Its video is still on its way from your phone. Opening TCE on that phone sends it.":
+      "הסרטון עדיין בדרך מהטלפון שלך. פתיחת TCE בטלפון הזה שולחת אותו.",
+    "No answer from the server": "אין תשובה מהשרת",
     "Open the Library": "לפתוח את הספרייה",
     "Being put together for editing": "מחברים לעריכה",
     "Handing the clips to TCE.": "מעבירים את הקליפים ל-TCE.",
@@ -398,7 +447,7 @@
     "What this conversation may do": "מה השיחה הזאת יכולה לעשות",
     "Discuss": "לדבר",
     "Propose changes": "להציע שינויים",
-    "Say what you think. Nothing changes unless you accept it.": "תגיד מה אתה חושב. שום דבר לא משתנה בלי שתאשר.",
+    "Say what you think. Nothing changes unless you accept it.": "אומרים מה חושבים. שום דבר לא משתנה בלי אישור שלך.",
     "Read replies out loud": "להקריא את התשובות",
     "Read aloud": "הקראה",
     "Replies will be read out loud.": "התשובות יוקראו בקול.",
@@ -406,6 +455,10 @@
     "Checking again every few seconds": "בודק שוב כל כמה שניות",
     "Your next useful action.": "הצעד הבא שלך.",
     "scripts ready": "תסריטים מוכנים",
+    "scripts ready this week": "תסריטים מוכנים השבוע",
+    "Until you write your own, your posts follow our starting rule: no call to action. They never ask the reader for anything.":
+      "עד שתכתבו כללים משלכם, הפוסטים עוקבים אחרי כלל ההתחלה שלנו: בלי קריאה לפעולה. הם אף פעם לא מבקשים מהקורא כלום.",
+    "For example: short and friendly, no hashtags, end with a question.": "למשל: קצר וידידותי, בלי האשטגים, לסיים בשאלה.",
     "need a decision": "מחכים להחלטה",
     "changes to review": "שינויים לבדיקה",
     "being edited": "בעריכה",
@@ -426,11 +479,40 @@
     "Open it": "לפתוח",
     "Record first": "קודם להקליט",
     "Start a new take set": "הקלטה חדשה",
+    "Where it came from": "מקור הרעיון",
+    "Where ideas came from": "מקורות הרעיונות",
+    "Other views": "תצוגות נוספות",
+    "Other topic views": "תצוגות נוספות של הנושאים",
+    "All ideas": "כל הרעיונות",
+    "From my calls": "מהשיחות שלי",
+    "From my builds": "מהפיתוחים שלי",
+    "From the news": "מהחדשות",
+    "Copywriting ideas": "רעיונות לכתיבה שיווקית",
+    "Needs review": "מחכה לבדיקה",
+    "AI work": "עבודת AI",
+    "TCE rewrites the pitch and any existing script, then returns the idea to Needs review.":
+      "TCE משכתב את ההצעה ואת התסריט, אם יש כזה, ומחזיר את הרעיון ל״מחכה לבדיקה״.",
+    "Rewriting the script": "משכתב את התסריט",
+    "Script rewrite stopped": "שכתוב התסריט נעצר",
+    "Retry script rewrite": "לנסות לשכתב שוב את התסריט",
+    "Script updated": "התסריט עודכן",
+    "TCE will return the updated pitch and script to Needs review.":
+      "TCE יחזיר את ההצעה ואת התסריט המעודכנים ל״מחכה לבדיקה״.",
+    "Improved by AI": "שופר בעזרת AI",
+    "Previous pitch": "ההצעה הקודמת",
+    "Checking sources": "בודק מקורות",
+    "Rewriting the pitch": "משכתב את ההצעה",
+    "Rewrite stopped": "השכתוב נעצר",
+    "No rewrite saved": "לא נשמר שכתוב",
+    "Retry rewrite": "לנסות לשכתב שוב",
+    "TCE will rewrite this pitch and return it to Needs review.":
+      "TCE ישכתב את ההצעה ויחזיר אותה ל״מחכה לבדיקה״.",
     "Best matches": "הכי מתאימים",
     "Calls": "שיחות",
     "Code": "קוד",
     "AI news": "חדשות AI",
     "Evergreen": "תמיד רלוונטי",
+    "About software": "על תוכנה",
     "Later": "אחר כך",
     "Put away": "בצד",
     "Change how many a week": "לשנות כמה בשבוע",
@@ -467,16 +549,54 @@
     "Your post rules": "הכללים לפוסטים שלך",
     "Save the rules": "לשמור את הכללים",
     "Notifications": "התראות",
+    "Change the visual": "שינוי הפתיחה החזותית",
+    "Your opening": "הפתיחה שלך",
+    "The whole script follows the opening you choose.": "כל התסריט מותאם לפתיחה שתבחרו.",
+    "Open my script": "לפתיחת התסריט שלי",
+    "Play preview": "הצגת דוגמה",
+    "Pause preview": "השהיית הדוגמה",
+    "Replay preview": "צפייה חוזרת",
+    "Why this opening": "למה הפתיחה הזאת",
+    "Example of the first 3 seconds": "דוגמה לשלוש השניות הראשונות",
+    "Practice example": "דוגמה לתרגול",
+    "This example is unavailable. You can still read your script.": "הדוגמה לא זמינה. עדיין אפשר לקרוא את התסריט.",
+    "Read with this visual": "קריאה עם הפתיחה החזותית",
+    "Other openings or write my own": "פתיחות אחרות או כתיבת פתיחה משלי",
+    "The opening changed elsewhere. Refresh to see the current one.": "הפתיחה השתנתה במקום אחר. רעננו כדי לראות את הפתיחה העדכנית.",
+    "This script or visual changed. Reload before recording.": "התסריט או הפתיחה החזותית השתנו. רעננו לפני ההקלטה.",
+    "Preparing the visual for these words\u2026": "מכינים את הפתיחה החזותית למילים האלה…",
+    "Move to another video": "העברה לסרטון אחר",
+    "Choose a video": "בחירת סרטון",
+    "Remove from this video": "הסרה מהסרטון הזה",
+    "TCE can prepare this visual from the script or approved material.": "אפשר להכין את הפתיחה החזותית הזאת מהתסריט או מחומר שכבר אושר.",
+    "Read the opening as written. TCE will prepare the visual.": "קראו את הפתיחה כפי שנכתבה. המערכת תכין את הפתיחה החזותית.",
+    "Using the words in your approved script.": "משתמשים במילים שבתסריט שאושר.",
     "Keep this opening": "להשאיר את הפתיחה הזאת",
-    "Decide what is worth your time. Nothing here asks the engine for anything.": "מחליטים מה שווה את הזמן שלך. שום דבר כאן לא מפעיל את המנוע.",
+    "Decide what is worth your time, or add an idea of your own.": "מחליטים מה שווה את הזמן שלך, או מוסיפים רעיון משלך.",
+    "Add my own idea": "להוסיף רעיון משלי",
+    "Your idea in one line": "הרעיון שלך בשורה אחת",
+    "What happened, in your own words (you can leave this empty)": "מה קרה, במילים שלך (אפשר להשאיר ריק)",
+    "Add it": "להוסיף",
+    "Checking it...": "בודק...",
+    "Checking your idea. You can leave this page and come back.": "הרעיון שלך בבדיקה. אפשר לצאת מהעמוד ולחזור.",
+    "It is on your list.": "הרעיון ברשימה שלך.",
+    "The check said no to this one.": "הבדיקה דחתה את הרעיון הזה.",
+    "It is your call. You can still add it.": "ההחלטה שלך. עדיין אפשר להוסיף אותו.",
+    "The checker is busy right now. Your idea is saved, and the next weekly run reads it.": "הבדיקה עמוסה כרגע. הרעיון נשמר, והסבב השבועי הבא יקרא אותו.",
+    "The check could not finish. Your words are saved. Look in the list before you add it again.": "הבדיקה לא הסתיימה. המילים שלך נשמרו. כדאי להסתכל ברשימה לפני שמוסיפים שוב.",
+    "Write your idea in one line first.": "קודם כותבים את הרעיון בשורה אחת.",
+    "Your idea is on your list, in Topics.": "הרעיון ברשימה שלך, בנושאים.",
+    "Your idea was checked. The answer is in Topics.": "הרעיון נבדק. התשובה בנושאים.",
     "Nothing here": "אין כאן כלום",
     "Everything is decided. The next weekly run collects new evidence.": "הכול הוחלט. הסבב השבועי הבא יביא רעיונות חדשים.",
     "The order here is the order you record in.": "הסדר כאן הוא סדר ההקלטה.",
     "What still needs you: recorded, being edited, or waiting to go out.": "מה שעוד מחכה לך: הוקלט, בעריכה, או מחכה לצאת.",
+    "Jennifer is your AI video editor. She edits each recording for you; watch it here and tell her what to change.":
+      "ג'ניפר היא עורכת הווידאו שלך, מבוססת AI. היא עורכת כל הקלטה בשבילך; כאן צופים בה ואומרים לה מה לשנות.",
     ": what she learned from your notes, and applies to every next video.": ": מה שהיא למדה מההערות שלך, ומיישמת בכל סרטון הבא.",
     "Nothing waiting on you": "שום דבר לא מחכה לך",
     "Everything you recorded has gone out. Published videos are under Published.": "כל מה שהקלטת כבר יצא. סרטונים שפורסמו נמצאים תחת פורסם.",
-    "How many videos you usually record in a week. Each new week starts with this many places, and this week changes too.": "כמה סרטונים אתה מקליט בדרך כלל בשבוע. כל שבוע חדש מתחיל עם מספר המקומות הזה, וגם השבוע הנוכחי משתנה.",
+    "How many videos you usually record in a week. Each new week starts with this many places, and this week changes too.": "כמה סרטונים מקליטים אצלך בדרך כלל בשבוע. כל שבוע חדש מתחיל עם מספר המקומות הזה, וגם השבוע הנוכחי משתנה.",
     "Had a good week? Put more in the week anyway. This number is your usual week, not a limit.": "היה שבוע טוב? אפשר להכניס עוד לשבוע. המספר הזה הוא השבוע הרגיל שלך, לא תקרה.",
     "Every post TCE writes for you follows this, in your words. Change it any time; the next posts follow the new version.": "כל פוסט ש-TCE כותב בשבילך הולך לפי זה, במילים שלך. אפשר לשנות מתי שרוצים; הפוסטים הבאים ילכו לפי הגרסה החדשה.",
     "Other": "אחר",
@@ -494,7 +614,7 @@
     "Prepare this week's scripts": "להכין את התסריטים של השבוע",
     "Your script is on the way": "התסריט שלך בדרך",
     "Your scripts are on the way": "התסריטים שלך בדרך",
-    "Each one is written on your PC worker.": "כל תסריט נכתב אוטומטית.",
+    "Each one is written for you.": "כל תסריט נכתב אוטומטית.",
     "Changes by voice": "שינויים בקול",
     "What the voice agent changed in the last 24 hours, newest first. Undo takes one back and keeps both versions in the history.":
       "מה שהסוכן הקולי שינה ב-24 השעות האחרונות, מהחדש לישן. ביטול מחזיר שינוי אחד ושומר את שתי הגרסאות בהיסטוריה.",
@@ -532,8 +652,6 @@
     "Bad: ditch it": "לא טוב: לוותר",
     "Bad": "לא טוב",
     "Good: in this week's list.": "טוב: ברשימה של השבוע.",
-    "Needs AI work: fresh research on it has started. It is under Needs AI work.":
-      "צריך עוד עבודת AI: התחיל עליו מחקר חדש. הוא תחת צריך עוד עבודת AI.",
     "Needs your thinking. It is under Needs my thinking.": "מחכה שתחשוב עליו. הוא תחת צריך שאחשוב עליו.",
     "Saved for later before the four choices. It waits under Needs my thinking.":
       "נשמר לאחר כך לפני ארבע הבחירות. הוא מחכה תחת צריך שאחשוב עליו.",
@@ -572,8 +690,8 @@
     "Thinking about this.": "חושב על זה.",
     "That turn did not finish.": "התשובה לא הסתיימה.",
     "Review the change": "לבדוק את השינוי",
-    "Asked. The script is written on your PC worker; it takes a few minutes.": "ביקשת. התסריט נכתב עכשיו; זה לוקח כמה דקות.",
-    "The script is written on your PC worker and takes a few minutes.": "התסריט נכתב אוטומטית וזה לוקח כמה דקות.",
+    "Asked. Your script is being written; it takes a few minutes.": "ביקשת. התסריט נכתב עכשיו; זה לוקח כמה דקות.",
+    "Your script is being written and takes a few minutes.": "התסריט נכתב אוטומטית וזה לוקח כמה דקות.",
     "Restored. It is saved as a new version, so nothing was lost.": "שוחזר. זה נשמר כגרסה חדשה, אז שום דבר לא אבד.",
 
     // This week
@@ -592,14 +710,14 @@
     "Script asked for": "התבקש תסריט",
     "Script waiting for your Claude limit": "התסריט מחכה שהמנוי יתחדש",
     "Waiting for your Claude limit to reset": "מחכה שהמנוי יתחדש",
-    "Waiting for the PC worker": "מחכה למחשב שכותב",
+    "Waiting to be written": "מחכה שייכתב",
     "New script kept aside": "התסריט החדש נשמר בצד",
     "New script on its way": "תסריט חדש בדרך",
     "Script not saved": "התסריט לא נשמר",
     "Script written, saving it": "התסריט נכתב, שומר אותו",
     "Script request lost": "הבקשה לתסריט אבדה",
     "Script request stopped": "הבקשה לתסריט נעצרה",
-    "Asked for. It is written on your PC worker and saves itself when it is done.": "התבקש. התסריט נכתב אוטומטית ונשמר לבד כשהוא מוכן.",
+    "Asked for. It is being written and saves itself when it is done.": "התבקש. התסריט נכתב אוטומטית ונשמר לבד כשהוא מוכן.",
     "Written. It is saved within five minutes, without a new model call.": "נכתב. הוא יישמר תוך חמש דקות.",
     "Ask for it again: it is saved without a new model call.": "אפשר לבקש שוב: הוא יישמר בלי לכתוב מחדש.",
     "You filmed this topic after asking for a new script, so the new one is kept aside and the script you filmed stays.":
@@ -612,7 +730,7 @@
     "Post versions": "גרסאות לפוסטים",
     "Three at a time. Asking for more re-ranks them rather than making the list longer.":
       "שלוש בכל פעם. בקשה לעוד מדרגת אותן מחדש, ולא מאריכה את הרשימה.",
-    "This is the one you open with": "בזה אתה פותח",
+    "This is the one you open with": "בזה פותחים",
     "Locked: this script has been recorded": "נעול: התסריט הזה כבר הוקלט",
     "No openings yet": "עוד אין פתיחות",
     "They are written with the script.": "הן נכתבות יחד עם התסריט.",
@@ -620,7 +738,7 @@
     "Not written.": "לא נכתב.",
     "Nothing here yet": "עוד אין כאן כלום",
     "This part of the script has not been written.": "החלק הזה של התסריט עוד לא נכתב.",
-    "Asked. New openings are written on your PC worker; it takes a few minutes.": "ביקשת. פתיחות חדשות נכתבות עכשיו; זה לוקח כמה דקות.",
+    "Asked. New openings are being written; it takes a few minutes.": "ביקשת. פתיחות חדשות נכתבות עכשיו; זה לוקח כמה דקות.",
 
     // Settings and notifications
     "Notifications are not available on this device.": "התראות לא זמינות במכשיר הזה.",
@@ -674,9 +792,25 @@
     "The cut would change what you said. It needs your eyes.": "החיתוך היה משנה את מה שאמרת. צריך שתסתכל.",
     "Edited and ready.": "ערוך ומוכן.",
     "Something went wrong. The original recording is safe.": "משהו השתבש. ההקלטה המקורית שמורה.",
+    "Something went wrong, and the original recording is not where TCE keeps it. Nothing more is done to it until it is found.": "משהו השתבש, וההקלטה המקורית לא נמצאת במקום ש-TCE שומר אותה. לא נעשה בה דבר נוסף עד שהיא תימצא.",
     "Archived without an edit. Nothing is done to it until you tap Edit this now.":
       "בארכיון בלי עריכה. שום דבר לא ייעשה איתו עד שתלחץ 'לערוך עכשיו'.",
     "Edit this now": "לערוך עכשיו",
+    "The edit stopped when the server restarted. The original recording is safe. Tap Edit this now to try again.":
+      "העריכה נעצרה כשהשרת הופעל מחדש. ההקלטה המקורית שמורה. לחץ 'לערוך עכשיו' כדי לנסות שוב.",
+    "The change stopped when the server restarted. Your last edit is kept. Ask Jennifer for the change again.":
+      "השינוי נעצר כשהשרת הופעל מחדש. העריכה האחרונה שלך שמורה. בקש מג'ניפר את השינוי שוב.",
+    "The edit stopped when the server restarted. The original recording is safe.":
+      "העריכה נעצרה כשהשרת הופעל מחדש. ההקלטה המקורית שמורה.",
+    // 15-Dec: Videos with an error, apart from the four steps.
+    "Videos with an error": "סרטונים עם שגיאה",
+    "Videos that failed, or whose video file is missing. Each card says what happened. They stay here until the video is fixed.":
+      "סרטונים שנכשלו, או שקובץ הווידאו שלהם חסר. כל כרטיס אומר מה קרה. הם נשארים כאן עד שהסרטון מתוקן.",
+    "No video has an error.": "אין סרטון עם שגיאה.",
+    "The edit's video file is missing. The original recording is safe: Edit it again to make a new edit.":
+      "קובץ הווידאו של העריכה חסר. ההקלטה המקורית שמורה: לערוך שוב כדי ליצור עריכה חדשה.",
+    "The video is missing: neither the edit nor the original recording is where TCE keeps it. Nothing can be watched or posted until it is put back.":
+      "הסרטון חסר: לא העריכה ולא ההקלטה המקורית נמצאות במקום ש-TCE שומר אותן. אי אפשר לצפות בו או לפרסם אותו עד שהוא יוחזר.",
     "Watch the edit": "לצפות בעריכה",
     "Watch it": "לצפות",
     "Watch the original": "לצפות במקור",
@@ -731,7 +865,7 @@
     "What should change about this video? Say it the way you would say it to Jennifer, your video editor.":
       "מה צריך לשנות בסרטון?\n\nאומרים את זה כמו שהיית אומר לג'ניפר, העורכת שלך.",
     "Added to the notes you are giving on this video. It is made with them when you tap Make the new version.":
-      "נוסף להערות שאתה נותן על הסרטון. זה ייעשה יחד איתן כשתלחץ 'ליצור את הגרסה החדשה'.",
+      "נוסף להערות שלך על הסרטון. זה ייעשה יחד איתן בלחיצה על 'ליצור את הגרסה החדשה'.",
     "Asked. TCE is making the change now on your subscription; this card updates as it goes.":
       "ביקשת. TCE עושה את השינוי עכשיו; הכרטיס יתעדכן תוך כדי.",
     "To bring one back, use Request an editing change.": "כדי להחזיר משהו, משתמשים ב'לבקש שינוי בעריכה'.",
@@ -742,7 +876,7 @@
       "כל כלל הגיע מהערה שנתת על סרטון. ג'ניפר מיישמת אותם בכל סרטון הבא, כשהיא עורכת וכשהיא בודקת. מוחקים כלל והיא מפסיקה להשתמש בו.",
     "No rules yet": "עוד אין כללים",
     "When a note you give Jennifer on a video is about more than that one video, it shows up here.":
-      "כשהערה שאתה נותן לג'ניפר על סרטון נוגעת ליותר מהסרטון הזה, היא מופיעה כאן.",
+      "כשהערה שלך לג'ניפר על סרטון נוגעת ליותר מהסרטון הזה, היא מופיעה כאן.",
     "Not used right now: Jennifer reads only the newest rules that fit, and this one is older. Delete a rule you no longer need to bring it back.":
       "לא בשימוש כרגע: ג'ניפר קוראת רק את הכללים החדשים שנכנסים, והכלל הזה ישן יותר. מחיקה של כלל שכבר לא צריך תחזיר אותו.",
     "The video it came from is no longer in your Library.": "הסרטון שממנו הוא הגיע כבר לא בספרייה שלך.",
@@ -837,7 +971,7 @@
     "The opening cannot be changed for this take set.": "אי אפשר להחליף את הפתיחה בהקלטה הזאת.",
     "Working": "עובד",
     "More openings are ready.": "פתיחות נוספות מוכנות.",
-    "Asked. The engine writes them on your PC worker; this can take a few minutes if it is busy.":
+    "Asked. They are being written now; this can take a few minutes.":
       "ביקשת. המנוע כותב אותן עכשיו; זה יכול לקחת כמה דקות.",
     "This browser cannot record camera video with audio.": "הדפדפן הזה לא יכול להקליט וידאו עם קול.",
     "The recording has no active microphone track.": "אין בהקלטה מיקרופון פעיל.",
@@ -851,6 +985,31 @@
 
     // 23-Nov-2026 (wait-less B9): a take put together in the background, and the Book's one tap
     // to the next review (recording-solo.js, book.js)
+    // 17-Dec-2026: planned lengths on a client's ideas, and Record without a script
+    "Video length": "אורך הסרטון",
+    "Any length": "כל האורכים",
+    "Filter by video length": "סינון לפי אורך הסרטון",
+    "No ideas in this view match the selected lengths. Try another length or choose Any length.": "אין ברשימה הזו רעיונות באורך שבחרת. אפשר לנסות אורך אחר או לבחור כל האורכים.",
+    "Record a video": "הקלטת סרטון",
+    "Record this script": "להקליט את התסריט הזה",
+    "Record without a script": "להקליט בלי תסריט",
+    "TCE - Record without a script": "TCE - הקלטה בלי תסריט",
+    "Back to Record": "חזרה להקלטה",
+    "Allow the camera and microphone to see yourself here.": "צריך לאשר מצלמה ומיקרופון כדי לראות את עצמך כאן.",
+    "Press Record when you’re ready. Done sends your video to Jennifer for editing.": "לוחצים על הקלטה כשמוכנים. סיום שולח את הסרטון לעריכה אצל ג'ניפר.",
+    "send it for editing": "לשלוח לעריכה",
+    "Turn on the camera": "להפעיל את המצלמה",
+    "Opening the camera": "פותחים את המצלמה",
+    "Ready when you are": "מוכן, אפשר להתחיל",
+    "Ready to try again": "אפשר לנסות שוב",
+    "Camera off": "המצלמה כבויה",
+    "Starting recording": "מתחילים להקליט",
+    "Recording, sending as you talk": "מקליטים ושולחים תוך כדי דיבור",
+    "Recording, sending again shortly": "מקליטים, שולחים שוב עוד רגע",
+    "Record another": "להקליט עוד סרטון",
+    "The camera will open when you record again.": "המצלמה תיפתח כשמקליטים שוב.",
+    "Sending the last parts. You can leave this page.": "שולחים את החלקים האחרונים. אפשר לצאת מהעמוד.",
+    "This browser cannot record video. Try Chrome or Safari.": "הדפדפן הזה לא יכול להקליט וידאו. כדאי לנסות Chrome או Safari.",
     "Putting it together": "מחברים את הסרטון",
     "Your recording is being put together into its video now. You can leave this page.":
       "מחברים עכשיו את ההקלטה שלך לסרטון. אפשר לצאת מהעמוד.",
@@ -868,7 +1027,29 @@
     "The editor finished without a written reply.": "העורך סיים בלי תשובה כתובה.",
     "The editor's answer has not come back here yet. It will be in the editor's chat in KM BOT.":
       "התשובה של העורך עוד לא הגיעה לכאן. היא תופיע בצ'אט של העורך ב-KM BOT.",
-    "The editor could not answer that.": "העורך לא הצליח לענות על זה."
+    "The editor could not answer that.": "העורך לא הצליח לענות על זה.",
+
+    // 8-Dec-2026 (T-14573): left in English on his rules page and the opening step
+    // (test_matan_every_screen_hebrew listed them; Malki's screens showed them too).
+    "Rules from your notes": "כללים מההערות שלך",
+    "Or write your own opening": "או לכתוב פתיחה משלך",
+    "Use my opening": "להשתמש בפתיחה שלי",
+    "The first line you will say on camera": "המשפט הראשון שאומרים מול המצלמה",
+    // 14-Dec-2026: rehearsing the lines in the studio, before Record.
+    "Rehearse first": "לתרגל קודם",
+    "Back": "אחורה",
+    "Next cue": "המשפט הבא",
+    "See the whole script": "לראות את כל התסריט",
+    "The whole script": "כל התסריט",
+    "Rehearsal · Camera and microphone off": "תרגול · המצלמה והמיקרופון כבויים",
+    "Rehearsal · Nothing is recorded": "תרגול · שום דבר לא מוקלט",
+    "Say it all · In order": "אומרים הכל · לפי הסדר",
+    "Read it once from start to finish, then close this and press Record.": "קוראים פעם אחת מההתחלה עד הסוף, סוגרים את החלון ולוחצים על הקלטה.",
+    "Say only the words in quotation marks. Nothing is recorded or saved.": "אומרים רק את המילים שבמירכאות. שום דבר לא מוקלט ולא נשמר.",
+    "This video has no script to rehearse yet.": "לסרטון הזה עוד אין תסריט לתרגל.",
+    "Rehearsal progress": "התקדמות התרגול",
+    // T-29311: practice mode on a trend video shows the trend's own on-camera lines.
+    "On camera": "מול המצלמה"
   };
 
   // The weekday letters an Israeli reads in a date ("ביום ה' 8.10"), Sunday first.
@@ -928,12 +1109,30 @@
 
   // Topic filter names as the page writes them inside a count ("3 ideas best matches").
   var FILTER_NAMES = {
+    "needs review": "מחכה לבדיקה", "ai work": "עבודת AI",
     "best matches": "הכי מתאימים", "calls": "שיחות", "code": "קוד", "ai news": "חדשות AI",
+    "about software": "על תוכנה",
     "evergreen": "תמיד רלוונטי", "later": "אחר כך", "put away": "בצד",
     "needs ai work": "צריך עוד עבודת AI", "needs my thinking": "צריך שאחשוב עליו", "bad": "לא טוב"
   };
 
   var PATTERNS = [
+    // 17-Dec-2026: Record without a script.
+    [/^The camera did not open \((.+)\)\. Allow the camera and microphone, then tap Turn on the camera\.$/, "המצלמה לא נפתחה ($1). צריך לאשר מצלמה ומיקרופון, ואז ללחוץ על להפעיל את המצלמה."],
+    [/^Sending the last (\d+) parts?\. You can leave this page\.$/, "שולחים את החלקים האחרונים (נשארו $1). אפשר לצאת מהעמוד."],
+    [/^Sending a recording from earlier: (\d+) parts? left\.$/, "שולחים הקלטה קודמת: נשארו $1 חלקים."],
+    [/^Not sent yet: (\d+) parts? waits? on this phone and are sent again in a few seconds \(.+\)\. You can leave: they are sent the next time you open this page\.$/, "עוד לא נשלח: $1 חלקים מחכים בטלפון ונשלחים שוב בעוד כמה שניות. אפשר לצאת: הם יישלחו בפעם הבאה שפותחים את העמוד."],
+    [/^Recording did not start: (.+)$/, "ההקלטה לא התחילה: $1"],
+    [/^In your Library as "(.+)"\. Jennifer is editing it now\.$/, "נמצא בספרייה בשם \"$1\". ג'ניפר עורכת אותו עכשיו."],
+    [/^In your Library as "(.+)"\.\s*(.*)$/, "נמצא בספרייה בשם \"$1\". $2"],
+    [/^(\d+:\d\d) recorded$/, "הוקלטו $1"],
+    // 14-Dec-2026: the studio rehearsal's cue labels.
+    [/^Say this aloud · Cue (\d+) of (\d+)$/, "אומרים בקול · משפט $1 מתוך $2"],
+    [/^Line (\d+) of (\d+)$/, "שורה $1 מתוך $2"],
+    [/^The point: (.+)$/, "הנקודה: $1"],
+    // 11-Dec: a Library card under Published says when it went out, or is booked to.
+    [/^Published (\S.*\d.*)$/, "פורסם ב־$1"],
+    [/^Scheduled for (.+)$/, "מתוזמן ל־$1"],
     // 1-Dec (QC call): the number hook's number, and swapping hooks before recording.
     [/^Number: (.+)$/, "המספר: $1"],
     [/^You set the number to (.+?)\. Say it out loud when you record\.$/, "קבעת את המספר $1. אומרים אותו בקול בזמן ההקלטה."],
@@ -964,7 +1163,7 @@
     // Today's next step (today.py)
     [/^(\d+) changes? are waiting for your yes or no\.$/, "$1 שינויים מחכים לכן או לא שלך."],
     [/^(\d+) ideas are waiting for a decision\.$/, "$1 רעיונות מחכים להחלטה."],
-    [/^(\d+) of your (\d+) topics still needs a script\. (?:(\d+) more (?:is|are) on the way and (?:saves itself|save themselves)\. )?Each one is written on your PC worker\.$/,
+    [/^(\d+) of your (\d+) topics still needs a script\. (?:(\d+) more (?:is|are) on the way and (?:saves itself|save themselves)\. )?Each one is written for you\.$/,
       function (_, a, b, c) {
         return a + " מתוך " + b + " הנושאים שלך עוד צריכים תסריט. "
           + (c ? c + " נוספים בדרך ונשמרים לבד. " : "") + "כל תסריט נכתב אוטומטית.";
@@ -974,7 +1173,7 @@
         return (n ? n + " תסריטים מחכים" : "התסריט שלך מחכה") + " שהמנוי יתחדש, " + heWhen(when)
           + ". " + (n ? "הם ייכתבו אז וישמרו לבד" : "הוא ייכתב אז וישמר לבד") + "; אין צורך לבקש שוב.";
       }],
-    [/^(?:Your script is|(\d+) scripts are) being written on your PC worker and (?:saves itself|save themselves); nothing to do until then\.$/,
+    [/^(?:Your script is|(\d+) scripts are) being written and (?:saves itself|save themselves); nothing to do until then\.$/,
       function (_, n) {
         return (n ? n + " תסריטים נכתבים עכשיו ונשמרים לבד" : "התסריט שלך נכתב עכשיו ונשמר לבד") + "; אין מה לעשות עד אז.";
       }],
@@ -994,6 +1193,10 @@
     [/^Worth saying until (.+)$/, "רלוונטי עד $1"],
     [/^From your note: ([\s\S]*)$/, "מההערה שלך: $1"],
     [/^From the video: ([\s\S]*)$/, "מהסרטון: $1"],
+    // Topic counts must precede the general source description below.
+    [/^(All ideas|Needs review|From my calls|From my builds|From the news|AI work|Needs my thinking|Bad|Copywriting ideas|About software) · (\d+)$/, function (_, label, n) {
+      return EXACT[label] + " · " + n;
+    }],
     [/^From (.+), (.+) and (\d+) more$/, "מתוך $1, $2 ועוד $3"],
     // 23-Oct: one or two sources (every clip and story card once his lane ideas
     // reached Topics showed "From David Blaine - ..." in English).
@@ -1009,6 +1212,9 @@
       "פותחים את נושאים ומכניסים $1 רעיונות לשבוע, או יותר בשבוע טוב."],
     [/^(\d+) of (\d+) scripts? ready, (\d+) filmed$/, "$1 מתוך $2 תסריטים מוכנים, $3 צולמו"],
     [/^In this week's list at number (\d+)\.$/, "ברשימה של השבוע, במקום $1."],
+    [/^In this week's list at number (\d+)\. Its script is being written now\.$/,
+      "ברשימה של השבוע, במקום $1. התסריט שלו נכתב עכשיו."],
+    [/^In the reserve list\. Its script is being written now\.$/, "ברשימת הרזרבה. התסריט שלו נכתב עכשיו."],
     // The topic page and the script workshop
     [/^Version (\d+) \(current\)$/, "גרסה $1 (נוכחית)"],
     [/^Version (\d+), (\w+)\.$/, function (_, v, s) { return "גרסה " + v + ", " + (PACKET_STATES[s] || s) + "."; }],
@@ -1089,12 +1295,17 @@
     [/^Week of (\S+)$/, "השבוע של $1"],
     [/^(\d+) recordings?$/, "$1 הקלטות"],
     [/^(\d+) videos? a week$/, "$1 סרטונים בשבוע"],
-    [/^(\d+) ideas? (best matches|calls|code|ai news|evergreen|later|put away)$/i, function (_, n, f) {
-      return n + " רעיונות · " + FILTER_NAMES[f.toLowerCase()];
+    [/^(\d+) improved$/, function (_, n) { return n + (n === "1" ? " שופר" : " שופרו"); }],
+    [/^(\d+) in progress$/, "$1 בתהליך"],
+    [/^(\d+) needs? attention$/, function (_, n) { return n + (n === "1" ? " דורש טיפול" : " דורשים טיפול"); }],
+    [/^(\d+) ideas? (best matches|needs review|ai work|calls|code|ai news|evergreen|about software|later|put away)$/i, function (_, n, f) {
+      return n + (n === "1" ? " רעיון · " : " רעיונות · ") + FILTER_NAMES[f.toLowerCase()];
     }],
     [/^(\d+) of (\d+) videos? planned\.(?: (\d+) other\.)?$/, function (_, a, b, o) {
       return a + " מתוך " + b + " סרטונים מתוכננים." + (o ? " " + o + " אחר." : "");
     }],
+    // 17-Dec: the mix in a pillar workspace is her own pillar names.
+    [/^(\d+) of (\d+) videos? planned\. (\d+ [^\d].*)$/, "$1 מתוך $2 סרטונים מתוכננים. $3"],
     [/^Save (\d+) a week$/, "לשמור $1 בשבוע"],
     [/^(\d+) of (\d+) · Start a new take set$/, "$1 מתוך $2 · הקלטה חדשה"],
     [/^(\d+) of (\d+) · Continue take set .*$/, "$1 מתוך $2 · ממשיכים את ההקלטה"],
@@ -1126,7 +1337,16 @@
     [/^"([^"]*)" is being put together into its video now\. You can leave this page\.$/,
       "מחברים עכשיו את \"$1\" לסרטון. אפשר לצאת מהעמוד."],
     // 23-Nov-2026 (wait-less F11): a typed Book comment KM BOT did not take (book.js)
-    [/^Comment not sent: ([\s\S]*)\. Your draft is saved\.$/, "ההערה לא נשלחה: $1. הטיוטה שלך שמורה."]
+    [/^Comment not sent: ([\s\S]*)\. Your draft is saved\.$/, "ההערה לא נשלחה: $1. הטיוטה שלך שמורה."],
+    // 10-Dec-2026 (T-28457): a take leaving the phone, counted (recording-resume.js)
+    [/^Sending your take from this phone: (\d+) of (\d+) pieces sent\.$/,
+      "שולחים את הטייק מהטלפון: $1 מתוך $2 חלקים נשלחו."],
+    [/^Sending your take from this phone: (\d+) of (\d+) pieces sent, under a minute left\.$/,
+      "שולחים את הטייק מהטלפון: $1 מתוך $2 חלקים נשלחו, נשארה פחות מדקה."],
+    [/^Sending your take from this phone: (\d+) of (\d+) pieces sent, about 1 minute left\.$/,
+      "שולחים את הטייק מהטלפון: $1 מתוך $2 חלקים נשלחו, נשארה בערך דקה."],
+    [/^Sending your take from this phone: (\d+) of (\d+) pieces sent, about (\d+) minutes left\.$/,
+      "שולחים את הטייק מהטלפון: $1 מתוך $2 חלקים נשלחו, נשארו בערך $3 דקות."]
   ];
 
   function translate(text) {

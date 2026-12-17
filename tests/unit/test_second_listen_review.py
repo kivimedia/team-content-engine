@@ -232,3 +232,25 @@ def test_a_line_is_filled_by_what_is_drawn():
                          for k, t in enumerate("We had to go.".split())])
     assert [[x["text"] for x in line] for line in got[0].lines] == [["We", "had", "to", "go."]]
     assert [wordbox.shown(t) for t in ["U.S.", "a.m.", "go.", "5.5", "wait..."]] == ["U.S.", "a.m.", "go", "5.5", "wait"]
+
+
+def test_the_style_the_edit_was_made_in_survives_a_re_plan():
+    """14-Dec ("Listen harder before you offer your way"): Creatorz was chosen, the render
+    handed him Pill, then a re-plan dropped the record of that. The card lit Creatorz and a
+    tap on it did nothing. The made style and its reason describe the file on the card, so
+    a new plan keeps them."""
+    from tce.api.routers import production as P
+    from tce.production.creatorz import reels
+
+    row = SimpleNamespace(
+        edit_plan={
+            "overrides": {"style": "creatorz"}, "rendered_style": "pill",
+            "style_failure": "the render ran past 60 minutes",
+        },
+        transcript=FIRST_PASS, packet_id=None, storage_path=None,
+        duration_s=80.0, status="transcribed", status_detail=None,
+    )
+    asyncio.run(P._compute_plan(None, uuid.uuid4(), row))
+    assert reels.style_of(row.edit_plan) == "creatorz"
+    assert reels.rendered_style(row.edit_plan) == "pill"
+    assert reels.missed_creatorz(row.edit_plan) == "the render ran past 60 minutes"

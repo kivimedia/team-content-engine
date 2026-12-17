@@ -32,6 +32,15 @@ class Step:
     screen: str = ""  # what the edit shows on this step, in plain words
     word: str = ""  # the spoken word the edit puts on screen ("" for none)
     lean: bool = False  # the drawing: leaning in toward the lens
+    # T-29310 (Ziv, 15-Dec-2026): a trend that repeats a set (good, better, best once per
+    # quality) numbers its rounds. A step in a later round is optional: a script may stop
+    # after any whole round, and a script written before rounds existed stays valid.
+    round: int = 0
+    optional: bool = False
+    # What the interviewer's voice asks just before this line. It is added in the edit
+    # (an ElevenLabs voice) and never shown on the prompter: he never hears or reads it
+    # while recording. "" for a line with no question before it.
+    asks: str = ""
 
 
 @dataclass(frozen=True)
@@ -67,6 +76,30 @@ class Format:
     asset_mode: str = "native"
     source_credit: str = ""
     approved_lines: tuple[tuple[str, str], ...] = ()
+    # T-29310: the interviewer's question before a step, from the approved script's post part.
+    approved_asks: tuple[tuple[str, str], ...] = ()
+    # Where the edit puts a beat word: "chest" takes the caption line for one beat,
+    # "top" sits above his head so he can point up at it (T-29310).
+    word_place: str = "chest"
+    # What only the edit adds, for Jennifer: the interviewer's voice, the titles and the
+    # icons. Never on the prompter. "" for a format with nothing added after recording.
+    post: str = ""
+    # For a format with rounds, one sentence on what repeats ("" for none).
+    repeat: str = ""
+
+    @property
+    def required(self) -> tuple[Step, ...]:
+        """The steps every script of this format has."""
+        return tuple(s for s in self.steps if not s.optional)
+
+    @property
+    def rounds(self) -> dict[int, tuple[Step, ...]]:
+        """Round number -> its steps, for a format that repeats a set."""
+        out: dict[int, list[Step]] = {}
+        for s in self.steps:
+            if s.round:
+                out.setdefault(s.round, []).append(s)
+        return {n: tuple(steps) for n, steps in sorted(out.items())}
 
     @property
     def beats(self) -> tuple[Step, ...]:
@@ -75,11 +108,94 @@ class Format:
 
     @property
     def script_need(self) -> str:
+        first = [s for s in self.beats if s.round <= 1]
+        words = ", ".join(f"one line that starts with “{s.word.capitalize()}”" for s in first)
+        if self.rounds:
+            return (
+                "an opening line that names the one thing without saying the three words, then two or three "
+                f"rounds, one per quality, each with {words} and one line on why best wins, then one closing line"
+            )
         return (
             "an opening line that names the one thing without saying the three words, then "
-            + ", ".join(f"one line that starts with “{s.word.capitalize()}”" for s in self.beats)
+            + words
             + ", then one closing line"
         )
+
+    def accent(self, step: Step) -> bool:
+        """The beat word drawn in his color: the last of its round (BEST every round)."""
+        if not step.word:
+            return False
+        same = [s for s in self.beats if s.round == step.round]
+        return bool(same) and same[-1] is step
+
+
+def _gbb_round(n: int) -> tuple[Step, ...]:
+    """One set of good, better, best for one quality, then one line on why best wins.
+
+    Ziv, 15-Dec-2026: he looks at the camera and says good, better, best a few times,
+    once per quality, with one line of reasoning between each set. The interviewer's
+    voice asks about each quality before its set, in the edit only."""
+    tag = "" if n == 1 else f"-{n}"
+    later = n > 1
+    first = (
+        "Stay in your spot, eyes on the lens.",
+        "Start with “Good” and name the first option.",
+        "One short line, then a beat of pause.",
+    ) if n == 1 else (
+        "Same spot, same framing as the round before.",
+        "Start with “Good” and name the first option for this quality.",
+        "One short line, then a beat of pause.",
+    )
+    return (
+        Step(
+            f"good{tag}", "Good" if n == 1 else f"Good, round {n}",
+            "The way most people do it for this quality. It works, but only just. Start the line with the word good.",
+            first,
+            screen="GOOD above your head, with an icon for this option.",
+            word="good",
+            round=n,
+            optional=later,
+            asks="The interviewer asks about this round's quality, in a few words.",
+        ),
+        Step(
+            f"better{tag}", "Better" if n == 1 else f"Better, round {n}",
+            "A step up: what people who care do. Start the line with the word better.",
+            (
+                "Use the same framing as the first option.",
+                "Point up at the word, say “Better” and show what improved.",
+                "One short line, then a beat of pause.",
+            ),
+            screen="BETTER above your head, with an icon for this option.",
+            word="better",
+            round=n,
+            optional=later,
+        ),
+        Step(
+            f"best{tag}", "Best" if n == 1 else f"Best, round {n}",
+            "The one you would choose for this quality. Start the line with the word best.",
+            (
+                "Look up into the lens and slow down: this is the one they waited for.",
+                "Point up at the word, say “Best” and name the option you prefer.",
+                "One short line.",
+            ),
+            screen="BEST above your head in your color, with an icon for this option.",
+            word="best",
+            round=n,
+            optional=later,
+        ),
+        Step(
+            f"why{tag}", "Why best wins" if n == 1 else f"Why best wins, round {n}",
+            "One line of reasoning: why best wins on this quality. No new option here.",
+            (
+                "Stay on the lens, hands down.",
+                "Say why best wins, in one line.",
+                "Then hold still two seconds before the next “Good”: a question goes there in the edit.",
+            ),
+            screen="Your words as captions.",
+            round=n,
+            optional=True,
+        ),
+    )
 
 
 GOOD_BETTER_BEST = Format(
@@ -90,7 +206,11 @@ GOOD_BETTER_BEST = Format(
         "and to save. It needs no song and no props.",
     example_query="good better best",
     song="No song needed. The words on screen carry it.",
-    edit="The edit puts GOOD, BETTER and BEST in big letters on the words as you say them, BEST in your color.",
+    edit="The edit puts GOOD, BETTER and BEST above your head as you say them, every round, BEST in your color.",
+    word_place="top",
+    post="Added in the edit, never on your prompter: an interviewer's voice asks about each quality before "
+         "its round, GOOD, BETTER and BEST sit above your head as you point to them, and each option gets an icon.",
+    repeat="Good, better, best and the line on why best wins repeat once per quality: two or three rounds.",
     real=(
         Example(
             "Q5eGlbwsn0M", "@editingwtaylor", "Is this valid???",
@@ -108,42 +228,14 @@ GOOD_BETTER_BEST = Format(
             (
                 "Sit or stand at arm's length, centered, with a little room above your head.",
                 "Look straight into the lens.",
-                "Name what you are comparing in one breath.",
+                "Name what you are comparing in one breath, then hold still two seconds before “Good”.",
             ),
             screen="Your words as captions.",
         ),
-        Step(
-            "good", "Good",
-            "The way most people do it. It works, but only just. Start the line with the word good.",
-            (
-                "Stay in your spot, eyes on the lens.",
-                "Start with “Good” and name the first option.",
-                "One short line, then a beat of pause.",
-            ),
-            screen="GOOD in big letters on the word.",
-            word="good",
-        ),
-        Step(
-            "better", "Better",
-            "A step up: what people who care do. Start the line with the word better.",
-            (
-                "Use the same framing as the first option.",
-                "Say “Better” and show what improved.",
-                "One short line, then a beat of pause.",
-            ),
-            screen="BETTER in big letters on the word.",
-            word="better",
-        ),
-        Step(
-            "best", "Best",
-            "The one you would choose, and why it wins. Start the line with the word best.",
-            (
-                "Look up into the lens and slow down: this is the one they waited for.",
-                "Say “Best” and show the result you prefer.",
-                "Say why it wins in one line.",
-            ),
-            screen="BEST in your color on the word.",
-            word="best",
+        *(
+            step
+            for n in (1, 2, 3)
+            for step in _gbb_round(n)
         ),
         Step(
             "close", "The close",
@@ -172,7 +264,7 @@ BOOK_ALPHABET = Format(
         "what you have read without saying you are well read, and every book is a reason to comment.",
     example_query="book for every letter of the alphabet",
     song="No song needed. A light beat under it helps the pace, never over your words.",
-    edit="The edit puts each letter and the book's title on screen as you say it.",
+    edit="Each approved letter and title appears together while you say it, even across cuts.",
     real=(
         Example(
             "CbLcktSjfNE", "@LillianGraceReads", "Seeing if I have a book for all the letters of the alphabet!",
@@ -201,18 +293,18 @@ BOOK_ALPHABET = Format(
         ),
         Step(
             "first", "The first letters",
-            "Letter, then the book, then three or four words on why, for the first few letters. Use only books "
-            "named in the topic or script; where none are named, write the letter with a blank for you to fill.",
+            "Say one pair as A for followed by the full title. End the sentence. "
+            "Give your reason in a separate sentence. Use only books named in the topic or script.",
             (
                 "Hold each book up to the lens as you name it, then put it down.",
-                "Keep the pace quick: one breath for each letter.",
+                "Hold one book still for two seconds while you read its title.",
                 "Eyes back on the lens between books.",
             ),
             screen="The letter and the book's title, one at a time.",
         ),
         Step(
             "middle", "The middle letters",
-            "Same pace for the next letters. One of them gets a little more: the book you would give a client.",
+            "Say the next letter, then for, then one complete title. Pause before your reason.",
             (
                 "Lean in a little for the one that matters most.",
                 "Hold it up a beat longer than the others.",
@@ -223,7 +315,7 @@ BOOK_ALPHABET = Format(
         ),
         Step(
             "last", "The last letter",
-            "The last letter you get to, and the book you would read again first.",
+            "Say the last letter, then for, then one full title. Say why in a separate sentence.",
             (
                 "Slow down for the last one.",
                 "Hold the book next to your face, looking into the lens.",
@@ -387,12 +479,12 @@ WHAT_IT_COSTS = Format(
     id="what-it-costs",
     name="What it really costs",
     what="You show one finished job and break its price down item by item, with each price on screen as you "
-         "point at it.",
+         "say it.",
     why="People wonder what things cost and rarely get a straight answer, so they watch to the end and save "
         "it. It answers the price question before a client asks, and shows why the work is worth it.",
     example_query="how much does it cost balloon decor breakdown",
     song="No song needed. Your voice and the prices carry it.",
-    edit="The edit puts each item's price on screen next to it as you say it, and the total at the end.",
+    edit="Prices and the total appear as you say them. Name each attached photo after the item to show it beside the price.",
     real=(
         Example(
             "Rf4GaqxFvTE", "@TurquoiseSkyEvents", "Pricing Balloon Decor: How I Set My Rates",
@@ -419,7 +511,7 @@ WHAT_IT_COSTS = Format(
             "Each part and what it costs, one short line each. Only prices that are in the topic or script; "
             "where none are given, write the item with a blank price for you to fill.",
             (
-                "Point at or walk to each part as you name it.",
+                "Say each item and its price. If you attach a photo, use the same item name.",
                 "One breath for each item.",
                 "Keep the camera still; you move, it does not.",
             ),
@@ -621,14 +713,14 @@ SOURCED_REACTION = Format(
     why="A viewer sees the source and can distinguish what it shows from your interpretation.",
     example_query="green screen reaction creator clip",
     song="Record your own voice. Use platform audio only in its native editor.",
-    edit="SOURCE and TAKE label the commentary. A selected creator-owned picture can be inserted at the source cue. Finish a platform-only remix in its native editor.",
+    edit="Show the cleared image and credit from Source through your response. Finish platform-only remixes in the native editor.",
     steps=(
         Step("open", "The source", "Begin with Source and name the creator or publication and the specific claim.",
-             ("Record yourself beside space for the source.", "Use your own image or one cleared for reuse."),
-             screen="SOURCE on your spoken cue.", word="source"),
+             ("Record yourself beside space for the source.", "Attach one cleared picture. With multiple pictures, match its note to the source credit exactly."),
+             screen="Your image and credit open on SOURCE.", word="source"),
         Step("response", "Your reading", "Begin with Take and explain the part you can verify.",
-             ("Point to the detail you are discussing.", "Keep the explanation in your own words."),
-             screen="TAKE on your spoken cue.", word="take"),
+             ("Say the detail as written; the edit holds the source beside you.", "Keep your eyes on the lens."),
+             screen="On TAKE, your response plays beside the credited source.", word="take"),
         Step("close", "The takeaway", "Say what the viewer should check next.",
              ("Show your own example.", "Keep the source credit legible."),
              screen="Your words as captions."),
@@ -648,17 +740,17 @@ BEAT_MONTAGE = Format(
     what="Capture three distinct views of one transformation and cut between them on a repeating beat.",
     why="The repeated rhythm makes each visual change easy to anticipate.",
     example_query="beat sync photo montage transitions",
-    song="TCE adds its own timed ticks. Add platform-licensed music in that platform's editor.",
-    edit="Timed transitions and original ticks mark the beat grid in the edit.",
+    song="TCE adds an original 120 BPM rhythm. Add platform music in its native editor.",
+    edit="TCE cuts distinct views on half-second beats and keeps your whole spoken line.",
     steps=(
         Step("open", "The starting shot", "Show the starting state and say Before.",
-             ("Hold the subject still.", "Record a little lead-in."),
+             ("Start with a wide shot of one action.", "Pause for half a second after your line."),
              screen="BEFORE on your spoken cue.", word="before"),
         Step("process", "The change", "Say Change and show the action from a different angle.",
-             ("Fill the frame with the moving detail.", "Let each shot last several beats."),
+             ("Move closer so the action fills the frame.", "Pause for half a second after your line."),
              screen="CHANGE on your spoken cue.", word="change"),
         Step("close", "The reveal", "Say After, then hold the final result.",
-             ("Match the first framing.", "Leave enough time for the final beat."),
+             ("Switch to a third view and show the result.", "Hold for two seconds so the reveal stays readable."),
              screen="AFTER on your spoken cue.", word="after"),
     ),
     real=(
@@ -702,8 +794,9 @@ BLIND_COMPARISON = Format(
 
 
 FORMATS: tuple[Format, ...] = (
-    GOOD_BETTER_BEST, BOOK_ALPHABET, EXPECTATION_REALITY, DAY_IN_THE_LIFE, WHAT_IT_COSTS, NEVER_AGAIN,
-    SEARCH_DEMO, COMMENT_TEST, PROGRESS_SERIES, SOURCED_REACTION, BEAT_MONTAGE, BLIND_COMPARISON,
+    GOOD_BETTER_BEST, NEVER_AGAIN, WHAT_IT_COSTS, SEARCH_DEMO,
+    EXPECTATION_REALITY, COMMENT_TEST, PROGRESS_SERIES, DAY_IN_THE_LIFE,
+    BLIND_COMPARISON, BEAT_MONTAGE, SOURCED_REACTION, BOOK_ALPHABET,
 )
 BY_ID: dict[str, Format] = {f.id: f for f in FORMATS}
 
@@ -738,7 +831,7 @@ def drawing(fmt: Format, step_id: str) -> str | None:
     )
     word = ""
     if step.word:
-        color = _ACCENT if step is fmt.beats[-1] else "#ffffff"
+        color = _ACCENT if fmt.accent(step) else "#ffffff"
         shadow = _INK
         word = (
             f'<text x="86" y="304" text-anchor="middle" font-family="Arial Black, Arial, sans-serif" font-weight="900" '

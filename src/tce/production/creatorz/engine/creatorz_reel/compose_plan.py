@@ -6,7 +6,7 @@ from . import layout
 from .plan import resolve, cue_pick, CueError
 
 W, H = layout.W, layout.H
-CAP_Y = layout.CAP_Y              # C1 captions with no face found: chest height, 62% of 1920
+CAP_Y = layout.CAP_Y              # low caption baseline, still inside the safe area
 SCENES = ('card_grid', 'card_list', 'card_stat', 'insert')   # full-screen cutaways
 SWAP_MAX = 1.2                    # a headline that takes the caption line holds it for one beat
 PRE_ROLL = 0.4                    # a caption may show this long before its first word is said
@@ -178,10 +178,50 @@ def face_union(shots):
             'eye_y': min(f['eye_y'] for f in fs), 'fh': max(f['fh'] for f in fs), 'fw': max(f['fw'] for f in fs)}
 
 
+def _spoken_phrase(it, caps):
+    """A label may replace its own spoken phrase, never the following caption."""
+    m, start = it['m'], it['t0']
+    index = next((i for i, c in enumerate(caps) if c['t0'] <= start < c['t1']), None)
+    if index is None:
+        return
+    cap = caps[index]
+    end = cap['t1']
+    label = m['text']
+    words = cap['text'].split()
+    cue = bare(str(m['at'].get('word', ''))) if isinstance(m.get('at'), dict) else ''
+    keys = [bare(word) for word in words]
+    # A and B are often transcribed as their own very short sentence. Pair each
+    # with its immediate description instead of flashing a single letter.
+    if (len(label) == 1 and len(words) == 1 and end - start < 0.45 and index+1 < len(caps)
+            and caps[index+1]['t0'] <= end+0.04 and caps[index+1]['t0'] < it['t1']):
+        following = caps[index+1]
+        label += '. ' + following['text']
+        end = following['t1']
+    elif cue in keys:
+        # Preserve the words after the label in the same spoken chunk, e.g.
+        # "DAY one." and "TEST the glaze". Amounts and times can span words.
+        pos = keys.index(cue) + 1
+        if m['trend_cue'] == 'value':
+            value = [bare(word) for word in label.split()]
+            if cue in value:
+                for word in value[value.index(cue)+1:]:
+                    if pos >= len(keys) or keys[pos] != word:
+                        break
+                    pos += 1
+        if pos < len(words):
+            label += ' ' + ' '.join(words[pos:])
+    it['m'] = {**m, 'text': label}
+    it['t1'] = min(it['t1'], end)
+    if it['t1'] - start < 1.0:
+        it['entry'] = 1
+
+
 def apply_slot(it, spec):
     """A front headline takes its slot. One that has to take the caption line holds it for a beat, captions off."""
     if it['slot'][0] == 'swap':
-        it['t1'] = round(min(it['t1'], it['t0'] + SWAP_MAX), 3)
+        # A book takes the place of all its spoken title words, including across a cut.
+        if not it['m'].get('book_title'):
+            it['t1'] = round(min(it['t1'], it['t0'] + SWAP_MAX), 3)
         spec['hide_cap'].append((it['t0'], it['t1']))
 
 
@@ -189,6 +229,7 @@ def build(plan, edit):
     shots = edit['shots']
     lang = edit.get('lang', plan.get('lang', 'en'))
     items, sfx, flashes, whips, dropped = [], [], [], [], []
+    voices = []
     rtl = lang == 'he'
     lines = layout.caption_lines([_face(s) for s in shots])
     spec = {'items': items, 'hide_cap': [], 'cap_lines': [(s['out_in'], s['out_out'], y) for s, y in zip(shots, lines)]}
@@ -215,6 +256,9 @@ def build(plan, edit):
             if kind == 'sound':
                 sound(resolve(m['at'], shots), m['name'], m.get('gain', -6))
                 continue
+            if kind == 'voice':
+                voices.append((round(max(0.0, resolve(m['at'], shots)), 3), m['file'], float(m.get('gain', 0))))
+                continue
             if kind == 'flash':
                 t = resolve(m['at'], shots)
                 flashes.append(round(t, 3))
@@ -226,6 +270,8 @@ def build(plan, edit):
                 sound(t - 0.08, m.get('sound', 'whoosh'), m.get('gain', -3))
                 continue
             t0 = resolve(m['at'], shots)
+            if kind == "insert" and m.get("source_credit") and m.get("response_at") and t0 <= PRE_ROLL:
+                t0 = 0.0
             t1 = _until(m, shots, t0)
         except CueError as e:
             raise CueError(f'moment {i} ({kind}): {e}')
@@ -236,6 +282,10 @@ def build(plan, edit):
         it['face'], it['cap_y'] = face_union(sel), line_for(sel)
         snd, gain = m.get('sound', 'whoosh'), m.get('gain', -6)
         if kind == 'headline':
+            if m.get('trend_cue'):
+                _spoken_phrase(it, caps)
+            if m.get('book_title'):
+                it['entry'] = 1
             place = m.get('place', 'sky')
             it['slot'] = layout.headline_slot(it['face'], it['cap_y'], place)
             # behind the head only where there is sky to stand in: on a tight selfie the head would hide it all
@@ -294,9 +344,20 @@ def build(plan, edit):
             elif kind == 'card_stat':
                 it['windows'] = [(it['t0'], round(min(it['t1'], it['t0'] + m.get('hold', STAT_HOLD)), 3))]
             else:
-                hold = min(INSERT_MAX, it['t1'] - it['t0']) if 'until' in m else m.get('hold', INSERT_HOLD)
+                # Only the cleared source can follow its claim across the next take.
+                if m.get('source_credit') and m.get('response_at') and 'until' in m:
+                    hold = it['t1'] - it['t0']
+                    it['entry'] = 0
+                    # The last caption stays in its source column through the camera-stop pause.
+                    if (caps and it['t1'] >= shots[-1]['out_out'] - 0.001
+                            and caps[-1]['t0'] >= it['t0'] and 0 < it['t1'] - caps[-1]['t1'] <= 1.5):
+                        caps[-1]['t1'] = it['t1']
+                else:
+                    hold = min(INSERT_MAX, it['t1'] - it['t0']) if 'until' in m else m.get('hold', INSERT_HOLD)
                 it['windows'] = [(it['t0'], round(min(it['t1'], it['t0'] + hold), 3))]
             for k, (a, _b) in enumerate(it['windows']):         # the first cut to a scene flashes; a return is a plain
+                if m.get('source_credit'):
+                    continue  # the source needs to be readable on its first frame
                 if k == 0:                                        # cut with a soft whoosh (four flashes in ten seconds
                     flashes.append(a)                             # were part of "it transitions too fast", 11-Nov)
                     sound(a, 'flash', m.get('flash_gain', -8))
@@ -304,7 +365,7 @@ def build(plan, edit):
                     sound(a, 'whoosh', -12)
         sound(it['t0'], snd, gain)
         items.append(it)
-    spec.update(sfx=sorted(sfx), flashes=sorted(set(flashes)), whips=sorted(whips), captions=caps, dropped=dropped,
+    spec.update(sfx=sorted(sfx), voices=sorted(voices), flashes=sorted(set(flashes)), whips=sorted(whips), captions=caps, dropped=dropped,
                 duration=edit['duration'])
     return spec
 

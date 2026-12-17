@@ -14,7 +14,7 @@
 import {
   mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync,
 } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -176,6 +176,51 @@ const SCRIPT_WORDS = {
   issues: 'script has issues to check',
 };
 
+// The owner's three spoken lengths are independent of where an idea came
+// from, its visual opening, and editorial status. Keep these fields optional
+// on calls from workspaces without the owner's length controls.
+const VIDEO_LENGTHS = {
+  short: 'Short, 10 to 20 seconds',
+  medium: 'Medium, 30 to 60 seconds',
+  regular: 'Regular, 2 to 3 minutes',
+};
+const TOPIC_VIEWS = {
+  best: 'Needs review',
+  improve: 'Needs AI work',
+  discuss: 'Needs my thinking',
+  away: 'Put away',
+};
+const LENGTH = {
+  type: 'string', enum: Object.keys(VIDEO_LENGTHS),
+  description: 'Owner video length. Short or super short = 10 to 20 seconds. Medium or one minute = 30 to 60 seconds. Regular = 2 to 3 minutes.',
+};
+const LENGTHS = {
+  type: 'array', items: LENGTH,
+  description: 'Allowed lengths, in one request. Short or medium, no regular = ["short","medium"]. Omit for any length.',
+};
+const lengthOf = (t) => t.video_format || t.video_length;
+const lengthList = (values) => [...new Set(values || [])];
+const lengthQuery = (values) => values.length ? '&video_formats=' + values.join(',') : '';
+const lengthWords = (values) => values.map((v) => VIDEO_LENGTHS[v].split(',')[0]).join(' or ');
+const lengthMatch = (t, values) => !values.length || values.includes(lengthOf(t));
+
+function videoDetails(t) {
+  const fields = ['video_format', 'video_length', 'video_length_suggested', 'source_category',
+    'assigned_visual_hook_name', 'assigned_trend_name', 'trend_based', 'hook_idea', 'no_visual_hook'];
+  return Object.fromEntries(fields.filter((key) => t[key] !== undefined).map((key) => [key, t[key]]));
+}
+
+function videoNote(t, full = false) {
+  const words = VIDEO_LENGTHS[lengthOf(t)];
+  const details = [];
+  if (words) details.push((full ? words : words.split(',')[0]) + (t.video_length_suggested ? ' (suggested)' : ''));
+  if (t.assigned_visual_hook_name) details.push('visual hook ' + t.assigned_visual_hook_name);
+  else if (!t.no_visual_hook && t.hook_idea && t.hook_idea.kind !== 'spoken') details.push('opening idea ' + t.hook_idea.text);
+  if (t.assigned_trend_name) details.push('trend ' + t.assigned_trend_name);
+  else if (t.trend_based) details.push('trend-based');
+  return details.length ? ' - ' + details.join(', ') : '';
+}
+
 const DECISIONS = {
   this_week: 'this_week',
   'this week': 'this_week',
@@ -272,6 +317,53 @@ export function idText(raw) {
  */
 function isAway(t) {
   return Boolean(t.put_away) && !(t.in_this_week && t.decision === 'this_week');
+}
+
+/** An uncommitted recording draft. The same topic can be offered under one subject only. */
+function recordingDraft(workshop, mix, count) {
+  const subjects = ['build', 'copy', 'news'];
+  const target = Number.isInteger(count) && count >= 1 && count <= 15 ? count : 12;
+  const news = Math.round(target / 4);
+  const copy = Math.round(target / 3);
+  const wanted = mix ?? { build: target - news - copy, copy, news };
+  const counts = subjects.map((subject) => wanted[subject]);
+  if (!counts.every((n) => Number.isInteger(n) && n >= 0) ||
+      counts.reduce((a, b) => a + b, 0) < 1 || counts.reduce((a, b) => a + b, 0) > 15) {
+    return { error: 'The three recording counts must add up to between one and fifteen.' };
+  }
+  const saved = (topics) => (topics || []).map((t) => ({
+    id: t.candidate_id, title: t.title, evidence: t.big_idea, state: 'topic',
+    ...videoDetails(t), ...t.news_source,
+  }));
+  const demos = (workshop.studio?.build_demos || []).map((d) => ({
+    id: d.moment_id, title: d.product + ': ' + d.behavior.split(/(?<=[.!?])\s/)[0],
+    evidence: d.behavior, url: d.public_url, state: 'proposed demo',
+  }));
+  const announcements = (workshop.studio?.primary_announcements || []).map((a) => ({
+    id: a.url, title: /^v?\d[\d.]+$/.test(a.title) ? a.publisher + ' ' + a.title : a.title,
+    date: a.date, publisher: a.publisher, url: a.url, evidence: a.summary, state: 'proposed experiment',
+  }));
+  const copies = saved(workshop.copy);
+  const reservedCopy = new Set(copies.slice(0, wanted.copy).map((t) => t.id));
+  const pools = {
+    build: [...demos, ...saved((workshop.builds || []).filter((t) => t.about_software && !reservedCopy.has(t.candidate_id)))],
+    copy: copies, news: [...saved(workshop.news), ...announcements],
+  };
+  const ideas = [], missing = {}, ids = new Set(), titles = new Set();
+  for (const subject of subjects) {
+    let remaining = wanted[subject];
+    for (const row of pools[subject]) {
+      if (!remaining) break;
+      const key = String(row.title || '').trim().toLowerCase();
+      if (!key || !row.id || ids.has(row.id) || titles.has(key)) continue;
+      ids.add(row.id);
+      titles.add(key);
+      ideas.push({ number: ideas.length + 1, subject, ...row });
+      remaining--;
+    }
+    missing[subject] = remaining;
+  }
+  return { ideas, missing, requested: wanted };
 }
 
 export function register(server, call, { reply, failure, shortId }) {
@@ -448,7 +540,7 @@ export function register(server, call, { reply, failure, shortId }) {
 
   server.tool(
     'tce_trend_action',
-    'When the creator explicitly asks to research, retry, make or drop one of the trends from tce_week, act on its trend_id. Make needs the current ready idea timestamp and the creator’s confirmation of every listed fact. Report the actual result.',
+    'When the creator explicitly asks to research, retry, make or drop one of the trends from tce_week or tce_trends, act on its trend_id. A yes to one of TCE\'s ready trend ideas is research: it keeps the idea he heard. Make needs the current ready idea timestamp and the creator’s confirmation of every listed fact. Report the actual result.',
     { type:'object', required:['format_id','action'], properties:{
       format_id:{type:'string'}, action:{type:'string',enum:['research','retry','make','drop']},
       source_ids:{type:'array',items:{type:'string'}}, idea_at:{type:'string'}, confirmed:{type:'boolean'},
@@ -474,23 +566,203 @@ export function register(server, call, { reply, failure, shortId }) {
     }
   );
 
+  // T-29568 (Ziv, 16-Dec): the workshop read came back about 80,000 characters and the
+  // call could name one trend. This read is small on purpose: every trend TCE supports,
+  // one line each, and TCE's ready ideas without their steps. One trend in full is a
+  // second call with its id.
+  const TREND_CHOICE = { want: 'he said yes', pass: 'he said no' };
+  const TREND_IDEA = { ready: 'idea ready', writing: 'idea being written', failed: 'idea not written yet' };
+  const clip = (text, n) => {
+    const s = String(text || '').replace(/\s+/g, ' ').trim();
+    return s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s;
+  };
+  server.tool(
+    'tce_trends',
+    'Every trend TCE supports: how many, each one\'s name and what it is in one line, whether he '
+      + 'said yes or no, and TCE\'s ready ideas for the ones he has not decided on, each built from '
+      + 'something he said on a call, with the facts to confirm. Read-only and small: use it whenever '
+      + 'trends come up ("what trends do we have", "go over the trends", "any trend ideas"), never '
+      + 'the workshop. Give trend (its id) for one idea in full with its steps.',
+    { type: 'object', properties: {
+      trend: { type: 'string', description: 'A trend id from this list, for its idea in full.' },
+    } },
+    async ({ trend } = {}) => {
+      const result = await call('GET', '/hooks/trend-list');
+      if (!result.ok) return failure(result, 'read the trends');
+      const rows = Array.isArray(result.data?.trends) ? result.data.trends : [];
+      const ideas = Array.isArray(result.data?.suggestions) ? result.data.suggestions : [];
+      if (trend) {
+        const row = rows.find((t) => t.trend_id === trend);
+        if (!row) return reply('That is not one of the trends TCE supports. Read the list without an id.', { trend });
+        const found = ideas.find((t) => t.trend_id === trend);
+        if (!found) {
+          return reply(`${row.trend}: TCE has no idea of its own ready for it`
+            + (row.decision === 'want' ? '. He said yes to it: its idea is in tce_week.' : '.'), { trend: row });
+        }
+        const idea = found.idea || {};
+        const lines = [`${row.trend} (trend ID ${row.trend_id}). TCE's idea: ${idea.idea}`,
+          `Topic: ${idea.topic}${idea.pillar ? ` (${idea.pillar})` : ''}. Why it fits: ${idea.why || ''}`.trim(),
+          `What it builds on: ${idea.said || ''}`.trim()];
+        (idea.steps || []).forEach((s) => lines.push(`- ${s.label}: ${s.say || s.line}`));
+        if ((idea.confirm || []).length) lines.push(`To confirm with him, one at a time: ${idea.confirm.join('; ')}.`);
+        return reply(lines.join('\n'), { trend: row, idea: {
+          topic: idea.topic, pillar: idea.pillar, from_calls: (idea.from_calls || []).map((c) => ({ on: c.on, where: c.where })),
+          confirm: idea.confirm || [], at: found.at } });
+      }
+      const total = result.data?.supported ?? rows.length;
+      const lines = [`TCE supports ${total} trend${total === 1 ? '' : 's'}. In order:`];
+      rows.forEach((t, n) => {
+        const state = [TREND_CHOICE[t.decision] || 'not decided', TREND_IDEA[t.idea_state]].filter(Boolean).join(', ');
+        lines.push(`${n + 1}. ${t.trend}: ${clip(t.what, 140)} (${state}; trend ID ${t.trend_id})`);
+      });
+      if (ideas.length) {
+        lines.push(`TCE has ${ideas.length} trend idea${ideas.length === 1 ? '' : 's'} ready for trends he has not decided on:`);
+        ideas.forEach((t) => {
+          const idea = t.idea || {};
+          const confirm = (idea.confirm || []).length ? ` To confirm: ${clip(idea.confirm.join('; '), 220)}.` : '';
+          lines.push(`- ${t.trend}: ${clip(idea.idea, 260)} Topic: ${clip(idea.topic, 120)}. `
+            + `Builds on: ${clip(idea.said, 180)}.${confirm} (trend ID ${t.trend_id})`);
+        });
+      } else {
+        lines.push('No trend idea of TCE\'s own is ready yet; they are being written.');
+      }
+      return reply(lines.join('\n'), {
+        supported: total,
+        trends: rows.map((t) => ({ trend_id: t.trend_id, trend: t.trend, decision: t.decision || null, idea_state: t.idea_state })),
+        ideas_ready: ideas.map((t) => ({ trend_id: t.trend_id, topic: (t.idea || {}).topic, at: t.at })),
+      });
+    }
+  );
+
+
+  async function readCodeReview(limit, fill = false, lengths = [], source) {
+    const result = await call('GET', '/editorial/topics?filter=software&limit=' + (source ? 60 : limit) + lengthQuery(lengths));
+    const page = result.ok && result.data?.filter === 'software' && Array.isArray(result.data.topics)
+      ? result.data : null;
+    const topics = (page?.topics || []).filter((t) => t.candidate_id && t.title && !t.decision
+      && !t.filmed && !t.in_this_week && !t.set_aside_by_engine && lengthMatch(t, lengths)
+      && (!source || t.source_category === source)).slice(0, limit).map((t) => ({
+      candidate_id: t.candidate_id, title: t.title, big_idea: t.big_idea,
+      source_category_label: t.source_category_label, solution_label: t.solution_label, ...videoDetails(t),
+    }));
+    const review = { saved_total: page ? (source ? topics.length : page.total) : null, topics, proposals: [] };
+    const lines = [page ? `Saved software topics awaiting a decision: ${review.saved_total}.`
+      : 'The saved software topic list is unavailable.'];
+    for (const t of topics) {
+      lines.push(`Saved topic (id ${shortId(t.candidate_id)}): ${t.title}${videoNote(t)}. ${t.big_idea || ''} ${t.source_category_label || ''}`.trim());
+    }
+    if (lengths.length || source) {
+      if (!topics.length) lines.push('No saved match returned. Keep the requested length and source for any further search.');
+    } else if (!topics.length || (fill && topics.length < limit)) {
+      const studio = await call('GET', '/hooks/workshop');
+      if (studio.ok && Array.isArray(studio.data?.build_demos)) {
+        const savedProducts = new Set(topics.map((t) => t.solution_label).filter(Boolean));
+        review.proposals = studio.data.build_demos
+          .filter((d) => d.moment_id && d.product && d.behavior && !savedProducts.has(d.product))
+          .slice(0, limit - topics.length)
+          .map(({ moment_id, product, behavior, public_url }) => ({ moment_id, product, behavior, public_url }));
+        for (const d of review.proposals) lines.push(`Proposed demo from a build: ${d.product}. ${d.behavior}`);
+        if (!review.proposals.length) lines.push('No additional demonstrated build was returned.');
+      } else {
+        lines.push('The build demo list is unavailable.');
+      }
+    }
+    lines.push('For review, discuss one at a time. Open each saved topic by its candidate id. '
+      + 'For an unsaved demo, say it is a proposal and explain what the viewer would see. '
+      + 'Only a saved topic has an id for an editorial decision.');
+    return { review, text: lines.join('\n') };
+  }
+
+  // Only the owner's opt-in creative brief asks for this context. Never put
+  // private notes into the speakable answer. Missing, denied or slow context
+  // must leave the original answer intact, even during a mixed-version release.
+  const studioOption = { type: 'boolean', description: 'Only for owner studio calls when the brief explicitly requests it.' };
+  async function studioContext(enabled, topic) {
+    if (enabled !== true) return {};
+    let timer;
+    try {
+      const path = '/hooks/studio-memory' + (topic ? '?topic=' + encodeURIComponent(topic) : '');
+      const result = await Promise.race([
+        call('GET', path),
+        new Promise((resolve) => { timer = setTimeout(() => resolve(null), 400); }),
+      ]);
+      const data = result?.data;
+      if (!result?.ok || !Array.isArray(data?.preferences) || !Array.isArray(data?.decisions)) return {};
+      return { studio_memory: { preferences: data.preferences, decisions: data.decisions } };
+    } catch {
+      return {};
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   server.tool(
     'tce_week',
     'This week at a glance: the recording list in order with each script\'s state (or that he '
       + 'filmed it already: never offer to record a filmed one again), and the ideas '
       + 'still waiting for a decision, each with its id (and, for a client with pillars, each one\'s '
       + 'pillar and how many wait in each pillar), and the trends he said yes to with TCE\'s idea for each. '
+      + 'Use video_formats for Short, Medium or Regular, optionally with source for calls, builds or news. '
+      + 'For unapproved topics related to code, use subject=code even when no number or project is named. '
       + 'Read-only. Start here when he says "the week"; '
-      + 'a change to one of them takes the id listed here.',
-    { type: 'object', properties: {} },
-    async () => {
+      + 'a change to one of them takes the id listed here. For the trends TCE supports and its trend ideas use '
+      + 'tce_trends, not the workshop. For weekly planning or brainstorming '
+      + 'openings, set workshop=true to see build, copywriting and news pitches, visual formats and dated observations.',
+    { type: 'object', properties: {
+      studio: studioOption,
+      video_formats: LENGTHS,
+      view: { type: 'string', enum: [...Object.keys(TOPIC_VIEWS), 'week'],
+        description: 'Read one view only. best = Needs review, improve = Needs AI work, discuss = Needs my thinking, away = Put away, week = this week and reserve.' },
+      source: { type: 'string', enum: ['calls', 'builds', 'news'], description: 'Owner source, independent of length. For software demos use subject=code.' },
+      subject: { type: 'string', enum: ['code'], description: 'Review software topics awaiting a decision and evidenced build demos.' },
+      workshop: { type: 'boolean', description: 'Discuss ideas, hooks, trends or the weekly mix.' },
+      count: { type: 'integer', description: 'How many distinct titles the creator asked for, up to 15.' },
+      mix: { type: 'object', description: 'The requested numbers of builds, copywriting lessons and AI news stories.',
+        properties: { build: { type: 'integer' }, copy: { type: 'integer' }, news: { type: 'integer' } },
+        required: ['build', 'copy', 'news'] },
+    } },
+    async ({ subject, workshop = false, mix, count: requestedCount, studio: recall, video_formats, source, view } = {}) => {
+      const lengths = lengthList(video_formats);
+      const scoped = Boolean(lengths.length || source || view);
+      const inScope = (t) => lengthMatch(t, lengths) && (!source || source === t.source_category)
+        && (subject !== 'code' || t.about_software);
+      const params = lengthQuery(lengths);
+      const limit = Number.isInteger(requestedCount) ? Math.min(15, Math.max(1, requestedCount)) : 15;
+      const studioRead = studioContext(recall);
+      if (view && view !== 'week') {
+        const filter = view === 'best' ? (source || 'best') : view;
+        const result = await call('GET', '/editorial/topics?filter=' + filter + '&limit=60' + params);
+        if (!result.ok) return failure(result, 'read ' + TOPIC_VIEWS[view]);
+        const rows = (result.data?.topics || []).filter((t) => inScope(t)
+          && (view !== 'best' || (!t.decision && !t.in_this_week && !t.filmed && !t.set_aside_by_engine)));
+        const shown = rows.slice(0, limit).map((t) => ({
+          candidate_id: t.candidate_id, title: t.title, decision: t.decision,
+          big_idea: t.big_idea, source_category_label: t.source_category_label, ...videoDetails(t),
+        }));
+        const lines = [TOPIC_VIEWS[view] + (shown.length ? ' - ' + shown.length + ' shown.' : ' - no matches returned.')];
+        shown.forEach((t, n) => lines.push(`${n + 1}. ${t.title}${videoNote(t)} (id ${shortId(t.candidate_id)})`));
+        if (result.data?.total > result.data?.topics?.length) lines.push('This is a partial page of results.');
+        return reply(lines.join('\n'), { view, view_topics: shown, needs_decision: view === 'best' ? shown : [],
+          ...await studioRead });
+      }
+      if (subject === 'code' && view !== 'week') {
+        const { review, text } = await readCodeReview(limit, requestedCount !== undefined, lengths, source);
+        return reply(text, { code_review: review, ...await studioRead });
+      }
+      workshop = workshop || Boolean(mix) || (!scoped && requestedCount !== undefined);
       const today = await call('GET', '/editorial/today');
-      if (!today.ok) return failure(today, 'read this week');
+      if (!today.ok && !workshop) return failure(today, 'read this week');
       // 3-Nov: 60, not 8, so the count per pillar covers the waiting list, not its top.
-      const waiting = await call('GET', '/editorial/topics?filter=best&limit=60');
-      const week = today.data.week || {};
-      const primary = week.primary || [];
-      const lines = [];
+      const week = today.data?.week || {};
+      const owner = Boolean(week.source_counts);
+      const [waiting, trendRead, codePreview] = await Promise.all([
+        view === 'week' ? { ok: false } : call('GET', '/editorial/topics?filter=' + (source || 'best') + '&limit=60' + params),
+        scoped ? { ok: false } : call('GET', '/hooks/trend-ideas'),
+        owner && !workshop && !scoped ? readCodeReview(1) : null,
+      ]);
+      const primary = (week.primary || []).filter(inScope);
+      const lines = codePreview ? [codePreview.text, 'Read the rest of this code queue with subject=code.'] : [];
+      if (lengths.length || source) lines.push('Showing only ' + [lengthWords(lengths), source ? 'from ' + source : ''].filter(Boolean).join(' ') + '.');
       // 28-Sep review: a topic he filmed stays in its week, and Today counts it out
       // of "scripts ready". Said as filmed here too, or the call counts one more
       // script to film than the screen in his hand.
@@ -499,44 +771,54 @@ export function register(server, call, { reply, failure, shortId }) {
         lines.push(`This week has ${primary.length} topic${primary.length === 1 ? '' : 's'}:`);
         primary.forEach((t, n) => {
           const state = t.filmed ? 'filmed already' : (SCRIPT_WORDS[t.script_state] || t.script_state);
-          lines.push(`${n + 1}. ${t.title} - ${state} (id ${shortId(t.candidate_id)})`);
+          lines.push(`${n + 1}. ${t.title}${videoNote(t)} - ${state} (id ${shortId(t.candidate_id)})`);
         });
       } else {
-        lines.push('Nothing is in this week yet.');
+        lines.push(today.ok ? (scoped ? 'No matching topics in the main lineup.' : 'Nothing is in this week yet.') : 'The weekly lineup could not be read.');
       }
-      const reserve = week.reserve || [];
+      const reserve = (week.reserve || []).filter(inScope);
       if (reserve.length) {
         lines.push(`${reserve.length} more in reserve:`);
-        reserve.forEach((t) => lines.push(`- ${t.title}${filmedNote(t)} (id ${shortId(t.candidate_id)})`));
+        reserve.forEach((t) => lines.push(`- ${t.title}${videoNote(t)}${filmedNote(t)} (id ${shortId(t.candidate_id)})`));
       }
       const topics = (waiting.ok ? waiting.data.topics : []) || [];
-      const undecided = topics.filter((t) => !t.decision);
-      const count = today.data.attention?.waiting ?? undecided.length;
+      const matching = topics.filter((t) => !t.decision && (!scoped || (
+        inScope(t) && !t.filmed && !t.in_this_week && !t.set_aside_by_engine)));
+      const undecided = scoped ? matching.slice(0, limit) : matching;
+      const count = scoped ? undecided.length : today.data?.attention?.waiting ?? undecided.length;
       // A lane client's ideas carry their pillar (Tim 3-Nov: the call could not split
       // "how many in each lane"). The owner's ideas have none and read as before.
-      const pillar = (t) => (t.lane_label ? ` [${t.lane_label}]` : '');
+      const pillar = (t) => (!owner && t.lane_label ? ` [${t.lane_label}]` : '');
       const perPillar = new Map();
       undecided.forEach((t) => {
-        if (t.lane_label) perPillar.set(t.lane_label, (perPillar.get(t.lane_label) || 0) + 1);
+        if (!owner && t.lane_label) perPillar.set(t.lane_label, (perPillar.get(t.lane_label) || 0) + 1);
       });
       if (count) {
-        lines.push(`${count} idea${count === 1 ? '' : 's'} need${count === 1 ? 's' : ''} a decision, best first:`);
-        undecided.slice(0, 5).forEach((t) => lines.push(`- ${t.title}${pillar(t)} (id ${shortId(t.candidate_id)})`));
+        if (scoped) lines.push(`${count} matching idea${count === 1 ? '' : 's'} to review:`);
+        else lines.push(`${count} idea${count === 1 ? '' : 's'} need${count === 1 ? 's' : ''} a decision, best first:`);
+        undecided.slice(0, scoped ? limit : 5).forEach((t) => lines.push(`- ${t.title}${videoNote(t)}${pillar(t)} (id ${shortId(t.candidate_id)})`));
         if (perPillar.size) {
           const partial = (waiting.data?.total ?? 0) > topics.length ? ` (of the first ${topics.length})` : '';
           lines.push(`By pillar${partial}: ${[...perPillar].map(([label, n]) => `${n} ${label}`).join(', ')}.`);
         }
-      } else {
-        lines.push('No ideas are waiting for a decision.');
+      } else if (view !== 'week') {
+        lines.push(waiting.ok ? (scoped ? 'No matching ideas returned for review.' : 'No ideas are waiting for a decision.') : 'The waiting list could not be read.');
       }
-      const reviews = today.data.attention?.pending_reviews || 0;
-      if (reviews) lines.push(`${reviews} proposed change${reviews === 1 ? ' is' : 's are'} waiting for a yes or no.`);
-      if (today.data.next_action?.label) lines.push(`Next: ${today.data.next_action.label}. ${today.data.next_action.detail || ''}`.trim());
+      const reviews = today.data?.attention?.pending_reviews || 0;
+      if (!scoped && reviews) lines.push(`${reviews} proposed change${reviews === 1 ? ' is' : 's are'} waiting for a yes or no.`);
+      if (!scoped && today.data?.next_action?.label) lines.push(`Next: ${today.data.next_action.label}. ${today.data.next_action.detail || ''}`.trim());
       // T-26074 (Ziv, 27-Nov): a trend he said yes to on the Trends page comes back on his
       // next talk with TCE's idea for it. Owner only: a client's key is refused, and the
       // week reads exactly as before.
-      const trendRead = await call('GET', '/hooks/trend-ideas');
       const trends = (trendRead.ok ? trendRead.data.trends : []) || [];
+      // T-29568: the call always knows every trend TCE supports and how many, in one line.
+      const supported = trendRead.ok && Array.isArray(trendRead.data.supported) ? trendRead.data.supported : [];
+      if (supported.length) {
+        const ready = trendRead.data.suggestions_ready || 0;
+        lines.push(`TCE supports ${supported.length} trend${supported.length === 1 ? '' : 's'}: ${supported.join(', ')}.`
+          + (ready ? ` TCE has ${ready} trend idea${ready === 1 ? '' : 's'} of its own ready for ones he has not decided on.` : '')
+          + ' Read every trend and those ideas with tce_trends.');
+      }
       if (trends.length) {
         lines.push('Trends he said yes to on the Trends page (bring a ready idea up early in the call):');
         trends.forEach((t) => {
@@ -551,12 +833,62 @@ export function register(server, call, { reply, failure, shortId }) {
             + `Why it fits: ${idea.why} Steps: ${steps}.${confirm} Trend ID: ${t.trend_id}. Ready plan: ${idea.at}.`);
         });
       }
+      let workshopData;
+      if (workshop) {
+        const [studio, builds, news, copy] = await Promise.all([
+          call('GET', '/hooks/workshop'),
+          call('GET', '/editorial/topics?filter=software&limit=15' + params),
+          call('GET', '/editorial/topics?filter=news&limit=60' + params),
+          call('GET', '/editorial/topics?filter=copy&limit=60' + params),
+        ]);
+        const onList = new Set([...primary, ...reserve].map((t) => t.candidate_id));
+        const shortlist = (result, eligible = () => true) => result.ok
+          ? (result.data.topics || []).filter((t) => !t.decision && !t.filmed && !onList.has(t.candidate_id) && inScope(t) && eligible(t))
+            .slice(0, 15).map((t) => {
+              const { candidate_id, title, big_idea, source_category_label, about_software, news_source } = t;
+              return { candidate_id, title, big_idea, source_category_label, about_software, ...videoDetails(t),
+                ...(news_source && { news_source: {
+                  publisher: news_source.publisher, date: news_source.date, url: news_source.url,
+                } }) };
+            })
+          : null;
+        workshopData = {
+          weekly_target: week.primary_slots ?? null, source_counts: week.source_counts ?? null,
+          builds: shortlist(builds), copy: shortlist(copy),
+          news: shortlist(news, (t) => t.news_kind === 'ai' && !t.news_story_parked
+            && !t.freshness_note?.startsWith('Went stale')),
+          studio: studio.ok ? (scoped
+            ? { ...studio.data, build_demos: [], primary_announcements: [] } : studio.data) : null,
+        };
+        workshopData.draft = recordingDraft(workshopData, mix, requestedCount ?? workshopData.weekly_target);
+        const draft = workshopData.draft;
+        if (draft.ideas && (mix || requestedCount !== undefined)) {
+          lines.push('Requested draft. Speak each numbered title, in order, once. These are suggestions.');
+          draft.ideas.forEach((d) => {
+            const source = d.subject === 'news' && d.publisher && d.date ? ` (${d.publisher}, ${d.date})` : '';
+            lines.push(d.number + '. ' + d.subject + ': ' + d.title + videoNote(d) + source);
+          });
+          if (Object.values(draft.missing).some(Boolean)) lines.push('Unfilled slots: ' + JSON.stringify(draft.missing));
+        }
+        lines.push('Use the workshop data to compare two options for his audience. Open a topic by id for its evidence. '
+          + 'A format is a way to film. Only call something a current trend when a dated observation supports it. '
+          + (scoped ? 'Keep the requested scope. Report gaps without substituting other lengths, sources or unsized proposals.' :
+            'For a proposed demo, explain the behavior attached to that row. Its evidence moment ID is not a saved topic ID. '
+          + 'For a proposed experiment, cite its dated announcement and describe a test conditionally. '
+          + 'If saved news pitches run short, studio.primary_announcements provides dated publisher sources for proposed tests. '
+          + 'Use what the source actually says, distinguish vendor evidence from an owner demo, and never reuse a parked subject. ')
+          + 'A null list is unavailable; an empty list means there were no matching candidates.');
+      }
       return reply(lines.join('\n'), {
+        ...await studioRead,
+        ...(codePreview ? { code_review: codePreview.review } : {}),
+        ...(workshop ? { workshop: workshopData } : {}),
         trend_ideas: trends,
-        week: primary.map((t) => ({ candidate_id: t.candidate_id, title: t.title, rank: t.rank, script_state: t.script_state, packet_id: t.packet_id, filmed: Boolean(t.filmed) })),
-        reserve: reserve.map((t) => ({ candidate_id: t.candidate_id, title: t.title, filmed: Boolean(t.filmed) })),
-        needs_decision: undecided.map((t) => ({ candidate_id: t.candidate_id, title: t.title, ...(t.lane ? { lane: t.lane, pillar: t.lane_label } : {}) })),
-        attention: today.data.attention,
+        trends_supported: supported.length || undefined,
+        week: primary.map((t) => ({ candidate_id: t.candidate_id, title: t.title, ...videoDetails(t), rank: t.rank, script_state: t.script_state, packet_id: t.packet_id, filmed: Boolean(t.filmed) })),
+        reserve: reserve.map((t) => ({ candidate_id: t.candidate_id, title: t.title, ...videoDetails(t), filmed: Boolean(t.filmed) })),
+        needs_decision: undecided.map((t) => ({ candidate_id: t.candidate_id, title: t.title, ...videoDetails(t), ...(!owner && t.lane ? { lane: t.lane, pillar: t.lane_label } : {}) })),
+        attention: scoped ? undefined : today.data?.attention,
       });
     },
   );
@@ -571,10 +903,10 @@ export function register(server, call, { reply, failure, shortId }) {
       + 'aloud only the part he asked about.',
     {
       type: 'object',
-      properties: { topic: { type: 'string', description: 'Id, short id, or words from the title.' } },
+      properties: { studio: studioOption, topic: { type: 'string', description: 'Id, short id, or words from the title.' } },
       required: ['topic'],
     },
-    async ({ topic }) => {
+    async ({ topic, studio }) => {
       // Reading: the only close title may be read back; he hears which one it is.
       const found = await resolve(topic);
       if (found.stop) return found.stop;
@@ -584,8 +916,14 @@ export function register(server, call, { reply, failure, shortId }) {
         : t.in_this_week ? 'In this week.'
         : t.decision ? `Decision: ${t.decision.replace('_', ' ')}.` : 'Not decided yet.';
       lines.push(state);
+      const video = videoNote(t, true);
+      if (video) lines.push('Video' + video + '.');
       const b = t.brief.values || {};
       if (b.big_idea) lines.push(`Big idea: ${b.big_idea}`);
+      if (t.news_source) {
+        const { publisher, date, url } = t.news_source;
+        lines.push(`Primary news source: ${publisher}, ${date}. ${url}`);
+      }
       // 18 Nov call: 6 of 11 ideas could not be decided on the big idea alone.
       // The decision pack says why now, what the source said, his angle, a
       // takeaway and the points, and names what is still missing.
@@ -632,7 +970,7 @@ export function register(server, call, { reply, failure, shortId }) {
         }
       }
       if (t.research?.state === 'done' && t.research.summary) lines.push(t.research.summary);
-      return reply(lines.join('\n'), t);
+      return reply(lines.join('\n'), { ...t, ...await studioContext(studio, t.candidate_id) });
     },
   );
 
@@ -690,7 +1028,9 @@ export function register(server, call, { reply, failure, shortId }) {
     'tce_decide',
     'Decide a topic. His four choices (18-Nov-2026): good = this_week (keep it, this week or as soon '
       + 'as we can), bad = away (ditch it), improve (needs more AI work: files it out of the week and '
-      + 'starts fresh research on it), discuss (needs his own thinking). later still works for a client. '
+      + 'checks sources and returns a rewritten pitch to Needs review for the owner), discuss (needs his own thinking). later still works for a client. '
+      + 'Choosing good starts its script by itself at its planned length (script_started), so do not '
+      + 'also call tce_write_script. '
       + `For away, prefer tce_put_away. Returns a change id; tce_undo takes it back. ${FIND_FIRST}`,
     {
       type: 'object',
@@ -711,6 +1051,9 @@ export function register(server, call, { reply, failure, shortId }) {
       if (!result.ok) return spokenError(result, 'decide that topic');
       const d = result.data;
       const sameOnWeek = d.changed === false && !d.added_to_week && !d.removed_from_week;
+      if (sameOnWeek && d.pitch_requested) {
+        return reply("TCE will retry the rewrite and return it to Needs review.", d);
+      }
       if (sameOnWeek && !d.brought_back) {
         return reply(
           `"${t.title}" is already ${ALREADY[wanted] || wanted}. Nothing was changed, so there is nothing new to undo.`,
@@ -727,14 +1070,21 @@ export function register(server, call, { reply, failure, shortId }) {
         this_week: `"${t.title}" is in this week's list${result.data.placed ? `, place ${result.data.placed.rank}` : ''}.`,
         discuss: `"${t.title}" is marked to think about.`,
         later: `"${t.title}" is saved for later.`,
-        improve: `"${t.title}" is marked as needing more AI work. Fresh research on it has started; I will say when it is ready.`,
+        improve: d.pitch_requested ? "TCE will rewrite the pitch and return it to Needs review."
+          : "Fresh research on this idea has started.",
         away: `"${t.title}" is put away. It can be brought back.`,
       }[wanted];
-      if (wanted === 'improve' && d.research_id) {
+      if (wanted === 'improve' && d.research_id && !d.pitch_requested) {
         track({ kind: 'research', title: t.title, candidate_id: t.candidate_id, research_id: d.research_id });
       }
       const back = d.brought_back ? ' It is back from the withdrawn ideas.' : '';
-      return reply(`${said}${back}${change}`, d);
+      // 15-Dec-2026: choosing it for the week starts its script; tce_jobs says when it is ready.
+      let script = '';
+      if (wanted === 'this_week' && d.script_started) {
+        script = ' Its script is being written now.';
+        track({ kind: 'script', title: t.title, candidate_id: t.candidate_id, replaces_version: null });
+      }
+      return reply(`${said}${back}${script}${change}`, d);
     },
   );
 
@@ -814,6 +1164,120 @@ export function register(server, call, { reply, failure, shortId }) {
         `Done. The opening of "${t.title}" is now option ${option}${line ? `: "${line.after}"` : ''}. (change ${d.short_id})`,
         d,
       );
+    },
+  );
+
+  /*
+   * T-28289 (9-Dec): his visual openings for a video, up to three, first choice
+   * first. The first is put on the video through the same pick the Hooks page
+   * uses; the second and third wait in his order, for when the one before cannot
+   * be used. Different from tce_choose_hook, which picks the written opening LINE.
+   */
+  const openingNames = (list) => list.map((o) => `${o.place} ${o.name}${o.note ? ` (${o.note})` : ''}`).join(', ');
+  const onVideoWords = (d) => ((d.on_video || []).length
+    ? `On the video now: ${d.on_video.map((o) => o.name).join(' and ')}.`
+    : 'No visual opening is on the video now.');
+
+  async function putOnVideo(candidateId, opening) {
+    const path = opening.kind === 'format'
+      ? `/hooks/formats/${encodeURIComponent(opening.id)}/pick`
+      : `/hooks/${encodeURIComponent(opening.id)}/pick`;
+    return call('POST', path, { candidate_id: candidateId });
+  }
+
+  server.tool(
+    'tce_openings',
+    'Read the visual openings on one video: his ordered list (up to three, first choice first, '
+      + 'with his note on each) and which opening is on the video now. Read only. Also returns every '
+      + `opening he can name (choices), for tce_set_openings. ${FIND_FIRST}`,
+    {
+      type: 'object',
+      properties: { topic: TOPIC_ID },
+      required: ['topic'],
+    },
+    async ({ topic }) => {
+      const found = await byId(topic);
+      if (found.stop) return found.stop;
+      const t = found.topic;
+      const result = await call('GET', `/hooks/openings/${t.candidate_id}`);
+      if (!result.ok) return spokenError(result, 'read the openings');
+      const d = result.data;
+      const list = d.openings || [];
+      const said = list.length
+        ? `Openings for "${t.title}": ${openingNames(list)}. ${onVideoWords(d)}`
+        : `"${t.title}" has no list of openings yet. ${onVideoWords(d)}`;
+      const filmed = d.filmed ? ' It is already filmed, so a new opening can only be added in the edit.' : '';
+      return reply(`${said}${filmed}`, d);
+    },
+  );
+
+  server.tool(
+    'tce_set_openings',
+    'Set the visual openings for one video, up to three, first choice first. Each opening is its id '
+      + 'or its name from tce_openings choices; notes (optional, same order) keep what he said about '
+      + 'each one ("only if the script has a real number"). The first one is put on the video; the '
+      + 'second and third wait in his order. Read the whole list back to him and get a yes before '
+      + 'calling this. An empty list clears it. If the list changed since you read it, nothing is '
+      + `written and the list as it is now comes back. Undoable. ${FIND_FIRST}`,
+    {
+      type: 'object',
+      properties: {
+        topic: TOPIC_ID,
+        openings: {
+          type: 'array', maxItems: 3, items: { type: 'string' },
+          description: 'Up to three opening ids or names, his first choice first.',
+        },
+        notes: {
+          type: 'array', maxItems: 3, items: { type: 'string' },
+          description: 'Optional. His note on each opening, in the same order ("" for none).',
+        },
+      },
+      required: ['topic', 'openings'],
+    },
+    async ({ topic, openings, notes }) => {
+      const found = await byId(topic);
+      if (found.stop) return found.stop;
+      const t = found.topic;
+      const before = await call('GET', `/hooks/openings/${t.candidate_id}`);
+      if (!before.ok) return spokenError(before, 'read the openings');
+      const items = (openings || []).map((id, i) => ({ id: String(id), note: String((notes || [])[i] || '') }));
+      const result = await call('PUT', `/hooks/openings/${t.candidate_id}`, {
+        openings: items,
+        by: 'voice',
+        expect: (before.data.openings || []).map((o) => o.id),
+      });
+      if (!result.ok) return spokenError(result, 'set the openings');
+      const d = result.data;
+      const list = d.openings || [];
+      let moved = null;
+      let after = d;
+      if (list.length && !d.first_is_on && !d.filmed) {
+        const picked = await putOnVideo(t.candidate_id, list[0]);
+        if (picked.ok) {
+          moved = (before.data.on_video || []).find((o) => o.kind === list[0].kind) || null;
+          const again = await call('GET', `/hooks/openings/${t.candidate_id}`);
+          if (again.ok) after = again.data;
+        } else {
+          remember({
+            kind: 'openings', candidate_id: t.candidate_id, title: t.title,
+            previous: d.previous || [], set: list.map((o) => o.id), was_on: null,
+            summary: `the openings of "${t.title}"`,
+          });
+          return spokenError(picked, `put ${list[0].name} on the video`,
+            `The list is saved: ${openingNames(list)}. ${onVideoWords(d)}`);
+        }
+      }
+      remember({
+        kind: 'openings', candidate_id: t.candidate_id, title: t.title,
+        previous: d.previous || [], set: list.map((o) => o.id),
+        was_on: moved ? { id: moved.id, kind: moved.kind } : null,
+        summary: `the openings of "${t.title}"`,
+      });
+      if (!list.length) return reply(`The openings list of "${t.title}" is cleared. ${onVideoWords(after)}`, after);
+      const filmed = d.filmed && !d.first_is_on
+        ? ' It is already filmed, so the first one was not put on the video here; it goes on in the edit.'
+        : '';
+      return reply(`Done. Openings for "${t.title}": ${openingNames(list)}. ${onVideoWords(after)}${filmed}`, after);
     },
   );
 
@@ -990,6 +1454,15 @@ export function register(server, call, { reply, failure, shortId }) {
         return reply(said, result.data);
       };
 
+      if (entry.kind === 'length') {
+        const result = await call('POST', `/editorial/topics/${entry.candidate_id}/length`, {
+          video_format: entry.previous, expect_video_format: entry.set, by: 'voice',
+        });
+        if (!result.ok) return refusedWith(result, 'put the previous length back');
+        const previous = VIDEO_LENGTHS[entry.previous] || 'the suggested length';
+        return done(result, `Undone. "${entry.title}" is back to ${previous}.`);
+      }
+
       if (entry.kind === 'decision') {
         // The server holds what this write replaced and what it did to a week's
         // list, under its change id: the undo takes back exactly this write, from
@@ -1002,6 +1475,28 @@ export function register(server, call, { reply, failure, shortId }) {
         const d = result.data || {};
         if (d.already) return done(result, d.said);
         return done(result, d.said ? `Undone. ${d.said}` : `Undone. "${entry.title}" is back where it was.`);
+      }
+
+      if (entry.kind === 'openings') {
+        // His list goes back to what it was, only if nobody changed it since; an
+        // opening this change put on the video is swapped back for the one before.
+        const result = await call('PUT', `/hooks/openings/${entry.candidate_id}`, {
+          openings: entry.previous || [], by: 'voice', expect: entry.set || [],
+        });
+        if (!result.ok) return refusedWith(result, 'put the openings back');
+        let back = result.data;
+        if (entry.was_on) {
+          const picked = await putOnVideo(entry.candidate_id, entry.was_on);
+          if (!picked.ok) {
+            return refusedWith(picked, 'put the earlier opening back on the video');
+          }
+          const again = await call('GET', `/hooks/openings/${entry.candidate_id}`);
+          if (again.ok) back = again.data;
+        }
+        const list = back.openings || [];
+        return done({ ...result, data: back }, `Undone. ${list.length
+          ? `Openings for "${entry.title}": ${openingNames(list)}.`
+          : `"${entry.title}" has no openings list again.`} ${onVideoWords(back)}`);
       }
 
       if (entry.kind === 'script') {
@@ -1024,11 +1519,45 @@ export function register(server, call, { reply, failure, shortId }) {
     },
   );
 
+  server.tool(
+    'tce_set_length',
+    'Set the length of one unscripted owner topic, without starting a script or changing the week. '
+      + 'For a new script or a rewrite in a chosen length, use tce_write_script directly. '
+      + `Read back the title and chosen length first. ${FIND_FIRST}`,
+    { type: 'object', required: ['topic', 'video_format'], properties: { topic: TOPIC_ID, video_format: LENGTH } },
+    async ({ topic, video_format }) => {
+      const found = await byId(topic);
+      if (found.stop) return found.stop;
+      const t = found.topic;
+      const words = VIDEO_LENGTHS[video_format];
+      const previous = t.video_format || 'auto';
+      if (previous === video_format) {
+        return reply(`"${t.title}" is already set to ${words}.`, { candidate_id: t.candidate_id, video_format });
+      }
+      if (t.script) {
+        return reply(`"${t.title}" has a script, version ${t.script.version}. Making it ${words} requires a rewrite. `
+          + `Nothing changed. Ask if he wants to replace this script. After his yes use tce_write_script with replace true and video_format ${video_format}.`,
+        { ok: false, code: 'has_script', candidate_id: t.candidate_id, version: t.script.version, expected_packet_id: t.script.packet_id, video_format });
+      }
+      if (rehearsing()) return reply(`Rehearsal. Would set "${t.title}" to ${words}. Nothing changed.`,
+        { rehearsal: true, candidate_id: t.candidate_id, video_format });
+      const result = await call('POST', `/editorial/topics/${t.candidate_id}/length`, {
+        video_format, expect_video_format: previous, by: 'voice',
+      });
+      if (!result.ok) return spokenError(result, 'change the length');
+      const id = randomUUID();
+      remember({ kind: 'length', id, title: t.title, candidate_id: t.candidate_id, previous,
+        set: video_format, summary: `the length of "${t.title}"` });
+      return reply(`Set "${t.title}" to ${words}. No script started.`,
+        { ...result.data, candidate_id: t.candidate_id, video_format, change_id: id });
+    },
+  );
+
   // ------------------------------------------------------------------ jobs
 
   server.tool(
     'tce_write_script',
-    'Start writing the script for a topic. Takes a few minutes on his PC worker; this returns at '
+    'Write or resize the script in the requested video_format. Omit it to keep the existing length. Takes a few minutes on his PC worker; this returns at '
       + 'once. Tell him it has started; tce_jobs says when it is ready. If the topic already has a '
       + 'script (tce_topic says "Script version N"), writing a new one replaces the current script '
       + 'when it finishes, together with any edits made to it meanwhile. So this refuses and reads '
@@ -1040,6 +1569,11 @@ export function register(server, call, { reply, failure, shortId }) {
       type: 'object',
       properties: {
         topic: TOPIC_ID,
+        video_format: LENGTH,
+        expected_packet_id: {
+          type: 'string',
+          description: 'On resize, the packet_id of the exact script version he agreed to replace. Take it from tce_topic or the read-back.',
+        },
         replace: {
           type: 'boolean',
           description: 'Only after he agreed to replace the script the topic already has.',
@@ -1047,29 +1581,50 @@ export function register(server, call, { reply, failure, shortId }) {
       },
       required: ['topic'],
     },
-    async ({ topic, replace }) => {
+    async ({ topic, replace, video_format, expected_packet_id }) => {
       const found = await byId(topic);
       if (found.stop) return found.stop;
       const t = found.topic;
-      const hasScript = (version, status) => reply(
-        `"${t.title}" already has a script (version ${version}, ${status}). A new one replaces it `
+      // An owner who asks to write a suggestion from a filtered queue
+      // expects the length they just heard. A new explicit choice wins.
+      if (!video_format && !t.script && t.video_length_suggested && LENGTH.enum.includes(t.video_length)) {
+        video_format = t.video_length;
+      }
+      const format = video_format ? { video_format } : {};
+      const requested = video_format ? ` at ${VIDEO_LENGTHS[video_format]}` : '';
+      if (replace && expected_packet_id && t.script?.packet_id !== expected_packet_id) {
+        const latest = t.script ? `version ${t.script.version}` : 'no current script';
+        return reply(`The script for "${t.title}" changed. It now has ${latest}. Nothing started. Read the topic again and ask before replacing it.`,
+          { ok: false, code: 'changed', candidate_id: t.candidate_id });
+      }
+      const hasScript = (version, status, packet_id = t.script?.packet_id) => reply(
+        `"${t.title}" already has a script (version ${version}, ${status}). A new one${requested} replaces it `
           + 'when it is written, together with any edits made to it meanwhile. Nothing was started. '
-          + 'Ask him if he wants it rewritten; if he says yes, call tce_write_script again with replace true.',
-        { ok: false, code: 'has_script', version, candidate_id: t.candidate_id },
+          + 'Ask him if he wants it rewritten. After his yes, call tce_write_script again with replace true'
+          + (video_format ? ` and video_format ${video_format}.` : '.'),
+        { ok: false, code: 'has_script', version, candidate_id: t.candidate_id, expected_packet_id: packet_id, ...format },
       );
       if (t.script && !replace) return hasScript(t.script.version, t.script.status);
+      if (rehearsing()) return reply(`Rehearsal. Would write "${t.title}"${requested}. No script started.`,
+        { rehearsal: true, started: false, candidate_id: t.candidate_id, ...format });
       const result = await call('POST', `/editorial/candidates/${t.candidate_id}/packet`, {
-        replace: Boolean(replace),
+        replace: Boolean(replace), ...format,
+        ...(replace && (expected_packet_id || video_format) && t.script?.packet_id
+          ? { expected_packet_id: t.script.packet_id } : {}),
         by: 'voice',
       });
       const detail = result.data?.detail;
-      if (result.status === 409 && detail?.code === 'has_script') return hasScript(detail.version, detail.status);
+      if (result.status === 409 && detail?.code === 'has_script') return hasScript(detail.version, detail.status, detail.packet_id);
       const already = result.status === 409 && /already being written/.test(String(detail || ''));
       if (!result.ok && !already) return spokenError(result, 'start the script');
+      if (already && video_format) {
+        return reply(`A script for "${t.title}" is already being written. No new length was applied. Check it after the current job finishes.`,
+          { started: false, code: 'already_running', candidate_id: t.candidate_id });
+      }
       const replaces = already ? null : result.data?.replaces_version ?? null;
       const rewriteId = already ? null : result.data?.rewrite_id ?? null;
       track({
-        kind: 'script', title: t.title, candidate_id: t.candidate_id, replaces_version: replaces,
+        kind: 'script', title: t.title, candidate_id: t.candidate_id, replaces_version: replaces, ...format,
       });
       if (Number.isInteger(replaces)) {
         // Undoable like any other change of this call, by the rewrite's id: the
@@ -1088,9 +1643,9 @@ export function register(server, call, { reply, failure, shortId }) {
       return reply(
         already
           ? `The script for "${t.title}" is already being written. I will say when it is ready.`
-          : `Started ${replaces ? 'a new script' : 'the script'} for "${t.title}". It takes a few minutes; I will say when it is ready.${when}${change}`,
+          : `Started ${replaces ? 'a new script' : 'the script'} for "${t.title}"${requested}. It takes a few minutes. I will say when it is ready.${when}${change}`,
         {
-          started: !already, candidate_id: t.candidate_id, replaces_version: replaces, change_id: rewriteId,
+          started: !already, candidate_id: t.candidate_id, ...format, replaces_version: replaces, change_id: rewriteId,
         },
       );
     },
@@ -1165,6 +1720,7 @@ export function register(server, call, { reply, failure, shortId }) {
       type: 'object',
       properties: {
         said: { type: 'string', description: 'His own words describing the idea, as close to verbatim as you have them.' },
+        video_format: LENGTH,
         idea: { type: 'string', description: 'The idea in one plain line, the line you read back to him.' },
         angle: { type: 'string', description: 'Optional: the angle or example he gave, in his words.' },
         confirmed: { type: 'boolean', description: 'True only after he said yes to the read-back.' },
@@ -1172,7 +1728,9 @@ export function register(server, call, { reply, failure, shortId }) {
       },
       required: ['said', 'idea'],
     },
-    async ({ said, idea, angle, confirmed, write_script }) => {
+    async ({ said, idea, angle, confirmed, write_script, video_format }) => {
+      const format = video_format ? { video_format } : {};
+      const length = video_format ? ` (${VIDEO_LENGTHS[video_format]})` : '';
       const words = String(said || '').trim();
       const line = String(idea || '').trim();
       if (words.length < 3 || line.length < 3) {
@@ -1181,24 +1739,24 @@ export function register(server, call, { reply, failure, shortId }) {
       const scriptToo = write_script !== false;
       if (!confirmed) {
         return reply(
-          `Read this back to him and ask if it is right: "${line}"${angle ? ` (angle: ${String(angle).trim()})` : ''}. `
+          `Read this back to him and ask if it is right: "${line}"${angle ? ` (angle: ${String(angle).trim()})` : ''}${length}. `
             + (scriptToo ? 'If he says yes it is checked, saved if it passes, and its script is started. ' : 'If he says yes it is checked and saved if it passes. ')
             + 'Nothing is saved until you call tce_new_idea again with confirmed true.',
-          { ok: false, code: 'read_back', idea: line, saved: false },
+          { ok: false, code: 'read_back', idea: line, ...format, saved: false },
         );
       }
       const callId = String(process.env.TCE_VOICE_CALL_ID || process.env.KMBOT_VOICE_SESSION || '').trim() || null;
       const rehearsal = rehearsing();
       const result = await call('POST', '/editorial/spoken-idea', {
         said: words, idea: line, angle: angle ? String(angle).trim() : null,
-        call_id: callId, write_script: scriptToo, by: 'voice', ...(rehearsal ? { rehearsal: true } : {}),
+        call_id: callId, write_script: scriptToo, ...format, by: 'voice', ...(rehearsal ? { rehearsal: true } : {}),
       });
       if (!result.ok) return spokenError(result, 'save the idea');
-      track({ kind: 'idea', title: line, run_id: result.data.run_id, write_script: scriptToo });
+      track({ kind: 'idea', title: line, ...format, run_id: result.data.run_id, write_script: scriptToo });
       return reply(
-        `Checking "${line}" against the four checks now${scriptToo ? '; if it passes its script starts by itself' : ''}. `
+        `Checking "${line}"${length} against the four checks now${scriptToo ? '; if it passes its script starts by itself' : ''}. `
           + 'I will say how it went.',
-        { started: true, run_id: result.data.run_id, ...(rehearsal ? { rehearsal: true } : {}) },
+        { started: true, run_id: result.data.run_id, ...format, ...(rehearsal ? { rehearsal: true } : {}) },
       );
     },
   );
@@ -1209,11 +1767,13 @@ export function register(server, call, { reply, failure, shortId }) {
   const FIND_TYPES = ['news', 'coaching', 'build', 'any', 'trend_reaction', 'magic_clip', 'behind_scenes',
     'in_the_wild', 'from_teaching', 'practice_room', 'taming_fire', 'sacred_flame', 'keeper_of_flame',
     'smart_ideas', 'from_my_courses', 'coaching_room', 'parent_artist', 'creative_life', 'typewriter_poetry',
-    'dance_floor_stories', 'wedding_news', 'party_craft'];
+    'dance_floor_stories', 'wedding_news', 'party_craft', 'family_decision', 'why_israel_now',
+    'family_questions', 'buying_steps', 'homes_they_love', 'after_the_keys'];
 
   server.tool(
     'tce_find_ideas',
-    'Go and find NEW video topics in the background, when he asks for new topics or ideas. He can say '
+    'Start background research when the creator asks to generate new topics. To go over unapproved code ideas '
+      + 'already available, use tce_week with subject=code first. He can say '
       + 'HOW MANY (count, 1-10; 3 if he does not say) and WHAT TYPE: "news" (things happening in AI and '
       + 'tools, found on the web), "coaching" (from his own recent calls), "build" (from his own recent '
       + 'commits), or "any". A performer\'s workspace has its own types instead: "trend_reaction" (event '
@@ -1227,8 +1787,10 @@ export function register(server, call, { reply, failure, shortId }) {
       + 'in the news), "parent_artist" (from his parent and artist prompts) and "typewriter_poetry" '
       + '(from typewriter and poem pages). A wedding emcee and coach\'s: "wedding_news" (weddings in the '
       + 'news), "dance_floor_stories" (from her dance floor prompts) and "party_craft" (from party craft '
-      + 'pages). "news" on either is its news lane. '
-      + 'If he did not say a number or a type, ask once in a short sentence, then go. '
+      + 'pages). "news" on either is its news lane. A home-buying adviser\'s workspace has her three pillars: '
+      + '"family_decision", "why_israel_now" and "family_questions", or "buying_steps", "homes_they_love" and '
+      + '"after_the_keys"; "any" reads all three of hers. '
+      + 'For owner video lengths use video_formats independently of type. Default to any type unless his seat says otherwise. '
       + 'Give the topic or angle he named; leave it out for "surprise me". Every idea goes through the '
       + 'four checks and is saved only if it passes; a repeat of one on his list is not saved twice. Takes '
       + 'several minutes and returns at once: tce_jobs reports it on this call, and if he hangs up the new '
@@ -1239,11 +1801,14 @@ export function register(server, call, { reply, failure, shortId }) {
       properties: {
         topic: { type: 'string', description: 'The topic or angle he named. Leave out for "surprise me".' },
         count: { type: 'integer', minimum: 1, maximum: 10, description: 'How many new topics he wants. Default 3.' },
+        video_formats: LENGTHS,
         type: { type: 'string', enum: FIND_TYPES, description: 'The type of video he asked for. Default any.' },
-        days: { type: 'integer', minimum: 1, maximum: 60, description: 'How far back in his calls or commits, in days ("last two weeks" = 14). Default 21.' },
+        days: { type: 'integer', minimum: 1, description: 'How far back in his calls or commits, in days ("last two weeks" = 14, "last three months" = 90). Up to 300 days for builds or 180 for calls. Longer windows are clipped and reported. Default 21.' },
       },
     },
-    async ({ topic, count, type, days }) => {
+    async ({ topic, count, type, days, video_formats }) => {
+      const lengths = lengthList(video_formats);
+      const formats = lengths.length ? { video_formats: lengths } : {};
       const about = String(topic || '').trim();
       const n = Math.max(1, Math.min(10, Number.isInteger(count) ? count : 3));
       const kind = FIND_TYPES.includes(type) ? type : 'any';
@@ -1254,20 +1819,29 @@ export function register(server, call, { reply, failure, shortId }) {
         smart_ideas: 'smart idea', from_my_courses: 'course', coaching_room: 'coaching',
         parent_artist: 'parent and artist', creative_life: 'creative life', typewriter_poetry: 'typewriter poetry',
         dance_floor_stories: 'dance floor', wedding_news: 'wedding news', party_craft: 'party craft',
+        family_decision: 'family decision', why_israel_now: 'why Israel now', family_questions: 'family question',
+        buying_steps: 'buying step', homes_they_love: 'project', after_the_keys: 'after the keys',
       };
-      const back = Number.isInteger(days) ? Math.max(1, Math.min(60, days)) : 21;
+      const PILLARS = ['family_decision', 'why_israel_now', 'family_questions', 'buying_steps', 'homes_they_love',
+        'after_the_keys'];
+      // T-27536 (Ziv, 5-Dec): "I need it to be 180 days." Past that, say so out loud.
+      const MAX_DAYS = kind === 'build' ? 300 : 180;
+      const asked = Number.isInteger(days) ? Math.max(1, days) : 21;
+      const back = Math.min(MAX_DAYS, asked);
+      const cut = asked > MAX_DAYS && (kind === 'coaching' || kind === 'build')
+        ? ` (${MAX_DAYS} days is the furthest I look back, not the ${asked} you asked for)` : '';
       const rehearsal = rehearsing();
       const result = await call('POST', '/editorial/idea-research', {
-        topic: about || null, by: 'voice', count: n, type: kind, days: back,
+        topic: about || null, by: 'voice', count: n, type: kind, days: back, ...formats,
         ...(rehearsal ? { rehearsal: true } : {}),
       });
       if (!result.ok) return spokenError(result, 'start the research');
       const title = about || 'what you have been working on';
-      track({ kind: 'idea_research', title, run_id: result.data.run_id });
+      track({ kind: 'idea_research', idea_type: kind, ...formats, title, run_id: result.data.run_id });
       const word = LANE_WORD[kind] || kind;
-      const what = `${n} new ${kind === 'any' ? '' : `${word} `}topic${n === 1 ? '' : 's'}`;
-      const where = kind === 'coaching' ? ` from your calls of the last ${back} days`
-        : kind === 'build' ? ` from your commits of the last ${back} days`
+      const what = `${n} new ${lengths.length ? lengthWords(lengths) + ' ' : ''}${kind === 'any' ? '' : `${word} `}topic${n === 1 ? '' : 's'}`;
+      const where = kind === 'coaching' ? ` from your calls of the last ${back} days${cut}`
+        : kind === 'build' ? ` from your commits of the last ${back} days${cut}`
         : kind === 'magic_clip' ? ' from your clips'
         : kind === 'behind_scenes' ? ' from your story seeds'
         : kind === 'from_teaching' ? ' from your teaching'
@@ -1279,11 +1853,12 @@ export function register(server, call, { reply, failure, shortId }) {
         : kind === 'typewriter_poetry' ? ' from your typewriter and poem pages'
         : kind === 'dance_floor_stories' ? ' from your dance floor prompts'
         : kind === 'party_craft' ? ' from your party craft pages'
+        : PILLARS.includes(kind) ? ' from your pillar'
         : about ? ` about "${about}"` : ' about what you have been working on lately';
       return reply(
         `Started looking for ${what}${where}. It takes a few minutes; I will say what it found. `
           + 'If you hang up, they will be on your Topics page and your phone gets a notification.',
-        { started: true, run_id: result.data.run_id, ...(rehearsal ? { rehearsal: true } : {}) },
+        { started: true, run_id: result.data.run_id, ...formats, ...(rehearsal ? { rehearsal: true } : {}) },
       );
     },
   );
@@ -1349,9 +1924,17 @@ export function register(server, call, { reply, failure, shortId }) {
       // so tce_jobs says when it is ready like any other script.
       if (job.kind === 'idea' && res.saved && res.script_started && !job.script_tracked) {
         job.script_tracked = true;
-        track({ kind: 'script', title: res.title || job.title, candidate_id: res.candidate_id, replaces_version: null });
+        track({ kind: 'script', title: res.title || job.title, candidate_id: res.candidate_id,
+          replaces_version: null, video_format: res.video_format || job.video_format });
       }
-      return { state: 'done', said: d.said || 'is done', candidate_id: res.candidate_id ?? null };
+      if (job.kind === 'idea_research' && Array.isArray(res.ideas) && res.ideas.length) {
+        const ideas = res.ideas.filter((t) => t.candidate_id && t.title)
+          .map((t) => ({ candidate_id: t.candidate_id, title: t.title, ...videoDetails(t) }));
+        if (ideas.length) return { state: 'done', ideas, idea_type: res.kind,
+          said: (d.said || 'is done') + ' Open the first saved topic by id ' + shortId(ideas[0].candidate_id)
+            + ' and discuss it before moving on.' };
+      }
+      return { state: 'done', said: d.said || 'is done', candidate_id: res.candidate_id ?? null, idea_type: res.kind };
     }
     const r = await call('GET', `/editorial/research/${job.research_id}`);
     if (!r.ok) return { state: 'unknown', said: 'could not be checked' };
@@ -1365,28 +1948,40 @@ export function register(server, call, { reply, failure, shortId }) {
     'What happened to the scripts, openings and research started in this call, and to a new version '
       + 'of a video made from his notes (or going back from one). Finished ones come first, so you can '
       + 'tell him "the new script for X is ready". Set new_only to hear only what finished since you '
-      + 'last asked.',
+      + 'last asked. For one-by-one code review use idea_type=build to stay with that search.',
     {
       type: 'object',
-      properties: { new_only: { type: 'boolean', description: 'Only jobs that finished since the last check.' } },
+      properties: {
+        new_only: { type: 'boolean', description: 'Only jobs that finished since the last check.' },
+        idea_type: { type: 'string', enum: FIND_TYPES, description: 'Check only the requested idea research lane.' },
+      },
     },
-    async ({ new_only }) => {
+    async ({ new_only, idea_type }) => {
       if (!ledger.jobs.length) return reply('Nothing was started in this call.', { jobs: [] });
       const rows = [];
       for (const job of ledger.jobs) {
+        if (idea_type && (job.kind !== 'idea_research' || (job.idea_type && job.idea_type !== idea_type))) continue;
         const s = await jobState(job);
+        if (idea_type && (job.idea_type || s.idea_type) !== idea_type) continue;
         rows.push({ job, ...s });
       }
+      if (idea_type && !rows.length) return reply(`No matching ${idea_type} search is tracked in this call.`, { jobs: [] });
       const finished = rows.filter((r) => FINISHED.has(r.state));
       const running = rows.filter((r) => !FINISHED.has(r.state));
       const fresh = finished.filter((r) => !r.job.announced);
       const shown = new_only ? fresh : [...finished, ...running];
       fresh.forEach((r) => { r.job.announced = true; });
       if (fresh.length) save();
-      const jobs = rows.map((r) => ({ kind: r.job.kind, title: r.job.title, candidate_id: r.job.candidate_id, state: r.state }));
+      const jobs = rows.map((r) => ({
+        kind: r.job.kind, title: r.job.title, candidate_id: r.candidate_id || r.job.candidate_id, state: r.state,
+        ...(r.job.video_format ? { video_format: r.job.video_format } : {}),
+        ...(r.job.video_formats ? { video_formats: r.job.video_formats } : {}),
+        ...(r.ideas ? { ideas: r.ideas } : {}),
+      }));
       if (!shown.length) return reply('Nothing new has finished yet.', { jobs });
       const lines = shown.map((r) => {
-        const head = `${JOB_WORDS[r.job.kind]} for "${r.job.title}" ${r.said}`;
+        const requested = r.job.video_formats ? ' (' + lengthWords(r.job.video_formats) + ')' : videoNote(r.job);
+        const head = `${JOB_WORDS[r.job.kind]} for "${r.job.title}"${requested} ${r.said}`;
         // A state sentence can end in its own full stop (a new version's status does).
         const base = /[.!?]$/.test(head) ? head : `${head}.`;
         const version = Number.isInteger(r.replaced) ? r.replaced : r.job.replaces_version;

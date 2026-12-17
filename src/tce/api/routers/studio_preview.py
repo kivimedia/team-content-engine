@@ -32,7 +32,7 @@ _preview_slot = asyncio.Semaphore(1)
 
 class AuditionRequest(BaseModel):
     hook_id: str = Field(min_length=1, max_length=64)
-    inputs: dict[str, str | bool | float] = Field(default_factory=dict, max_length=20)
+    inputs: dict[str, str | bool | int | float] = Field(default_factory=dict, max_length=20)
 
 
 @router.get("/clips")
@@ -99,12 +99,22 @@ async def candidate_brief(candidate_id: uuid.UUID, ws: uuid.UUID = Depends(requi
         RecordingPacket.candidate_id == candidate_id).order_by(RecordingPacket.version.desc()).limit(1))
     line = next((str(p).strip() for p in (packet.script_phrases or []) if isinstance(p, str) and p.strip()), "") if packet else ""
     material = " ".join(filter(None, [candidate.title, candidate.lesson, candidate.public_angle, line]))
-    suggestions = [{"id": h.id, "reason": h.fit_reason} for h in HOOKS if h.fits and matches(h, material)]
+    from tce.hooks import auto_inputs
+    script = " ".join(str(t) for t in (packet.script_phrases or [])) if packet else line
+    prepared = auto_inputs.for_candidate(ws, candidate_id, script)
+    choices = auto_inputs.preferred(prepared)
+    suggestions = [{"id": hid, "reason": "This opening uses your approved image." if hid == "proof-pop" else
+                    "Your script contains the cues for this opening."} for hid in choices]
+    suggestions.extend({"id": h.id, "reason": h.fit_reason}
+                       for h in HOOKS if h.id not in choices and h.fits and matches(h, material)
+                       and auto_inputs.can_prepare(h.id, prepared))
     if not suggestions:
         suggestions.append({"id":"word-by-word" if line else "whip-in",
                             "reason":"The viewer can read your first line as you say it." if line else
                             "This opens immediately on your footage and works with a single take."})
     return {"title":candidate.title, "first_line":line, "suggestions":suggestions[:3],
+            "approved_picture":prepared.get("proof_picture"),
+            "prepared_comment":prepared.get("comment"), "prepared_openings":choices,
             "status":packet.status if packet else "needs_script",
             "format_id":((candidate.gates or {}).get("_studio_draft") or {}).get("format_id"),
             "room_url":f"/topics/{candidate_id}",
@@ -131,7 +141,16 @@ async def audition(upload_id: uuid.UUID, body: AuditionRequest, ws: uuid.UUID = 
     plan = row.edit_plan or {}
     pictures = reels.pictures_of(plan)
     transcript = row.transcript or []
-    renderer_version = 7 if hook.id in {"blind-ab", "mistake-replay"} else 6
+    from tce.hooks import auto_inputs
+    approved = auto_inputs.studio_proof(ws, row.candidate_id, hook.id, body.inputs, pictures, preview=True)
+    if approved:
+        pictures = [*pictures, {"id":approved.stem, "file":approved.name, "_approved":approved}]
+    from tce.api.routers.hooks import _opening_inputs
+    from tce.api.routers.production import edit_revision, studio_ranges
+    revision = edit_revision(row)
+    body.inputs = _opening_inputs(hook.id, body.inputs)
+    plan = studio_ranges(plan, hook.id, duration)
+    renderer_version = 10
     identity = [renderer_version, row.sha256, hook.id, body.inputs, plan.get("keep"), plan.get("words"), transcript,
                 reels.pictures_seen(pictures), (plan.get("overrides") or {}).get("accent")]
     ref = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:24]
@@ -147,7 +166,7 @@ async def audition(upload_id: uuid.UUID, body: AuditionRequest, ws: uuid.UUID = 
                                             transcript, pictures, baseline)
                 except ValueError as exc:
                     raise HTTPException(409, str(exc)) from None
-    return {"ref": ref, "url": f"hooks/studio/clips/{upload_id}/auditions/{ref}",
+    return {"edit_revision":revision, "ref": ref, "url": f"hooks/studio/clips/{upload_id}/auditions/{ref}",
             "original_url": f"hooks/studio/clips/{upload_id}/auditions/{base_ref}"}
 
 
@@ -189,8 +208,16 @@ async def keep_cut(upload_id: uuid.UUID, ref: str, ws: uuid.UUID = Depends(requi
         raise HTTPException(404, "Cut not found")
     folder = _kept_dir(row)
     target = folder / ref
+    # A retry of a completed Keep reads its immutable receipt. Only the
+    # current revision may create a new receipt, even during a racing render.
     if (target / "cut.json").is_file():
         return json.loads((target / "cut.json").read_text("utf-8"))
+    from tce.api.routers.production import studio_verdict
+    if row.render_ref != ref:
+        raise HTTPException(409, "A newer version is available. Review it first.")
+    ready, detail = studio_verdict(row)
+    if not ready:
+        raise HTTPException(409, detail)
     if row.render_ref != ref or not row.edited_path:
         raise HTTPException(409, "The cut has changed. Watch the new version before keeping it.")
     source = Path(row.edited_path)
@@ -214,6 +241,9 @@ async def keep_cut(upload_id: uuid.UUID, ref: str, ws: uuid.UUID = Depends(requi
             copy.stat().st_size != sidecar.get("file_size") or after.st_mtime_ns != sidecar.get("file_mtime_ns")
         ):
             raise HTTPException(409, "A newer edit arrived. Review it before keeping the file.")
+        await db.refresh(row, with_for_update=True)
+        if row.render_ref != ref or not studio_verdict(row)[0]:
+            raise HTTPException(409, "The recording changed. Review the latest cut.")
         (completed / "cut.json").write_text(json.dumps(info), encoding="utf-8")
         try:
             os.rename(completed, target)
@@ -233,3 +263,43 @@ async def saved_file(upload_id: uuid.UUID, ref: str, request: Request, download:
     if not path.is_file():
         raise HTTPException(404, "Cut not found")
     return studio_video(request, path, filename=f"cut-{ref}.mp4", download=download)
+
+
+async def _check_proof_topic(db, ws, candidate_id):
+    cid = await db.scalar(select(TopicCandidate.id).where(
+        TopicCandidate.workspace_id == ws, TopicCandidate.id == candidate_id))
+    if not cid:
+        raise HTTPException(404, "This video is unavailable.")
+
+
+@router.post("/candidates/{candidate_id}/proof")
+async def approve_proof(candidate_id: uuid.UUID, file: UploadFile, ws: uuid.UUID = Depends(require_owner),
+                        db: AsyncSession = Depends(get_db)):
+    from tce.hooks import auto_inputs
+    await _check_proof_topic(db, ws, candidate_id)
+    content = await file.read(10 * 1024 * 1024 + 1)
+    try:
+        return await asyncio.to_thread(auto_inputs.approve_picture, ws, candidate_id, content)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.delete("/candidates/{candidate_id}/proof")
+async def revoke_proof(candidate_id: uuid.UUID, ws: uuid.UUID = Depends(require_owner),
+                       db: AsyncSession = Depends(get_db)):
+    from tce.hooks import auto_inputs
+    await _check_proof_topic(db, ws, candidate_id)
+    auto_inputs.remove_picture(ws, candidate_id)
+    return {"removed": True}
+
+
+@router.get("/candidates/{candidate_id}/proof/{key}")
+async def show_proof(candidate_id: uuid.UUID, key: str, ws: uuid.UUID = Depends(require_owner),
+                     db: AsyncSession = Depends(get_db)):
+    from fastapi.responses import FileResponse
+    from tce.hooks import auto_inputs
+    await _check_proof_topic(db, ws, candidate_id)
+    path = auto_inputs.picture(ws, candidate_id, key)
+    if not path:
+        raise HTTPException(404, "This picture is unavailable.")
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, no-store"})

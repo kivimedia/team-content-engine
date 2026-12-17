@@ -13,6 +13,7 @@ are read back from Drive.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import shutil
 from dataclasses import dataclass
@@ -141,6 +142,15 @@ class GoogleDocsClient(Protocol):
     async def find_document_by_marker(self, marker: str) -> dict[str, str] | None: ...
 
 
+def script_text(blocks: list[DocBlock]) -> str:
+    """Exact text inserted into Docs, excluding Google's final paragraph terminator."""
+    return "".join(block.text.replace("\n", " ") + "\n" for block in blocks)
+
+
+def script_sha256(blocks: list[DocBlock]) -> str:
+    return hashlib.sha256(script_text(blocks).encode("utf8")).hexdigest()
+
+
 def _doc_requests(blocks: list[DocBlock]) -> list[dict[str, Any]]:
     """Google Docs batchUpdate requests, inserted at the end of the body in order."""
     sizes = {"title": 30, "heading": 24, "bullet": 22, "phrase": 26, "body": 16}
@@ -149,7 +159,7 @@ def _doc_requests(blocks: list[DocBlock]) -> list[dict[str, Any]]:
     for block in blocks:
         text = block.text.replace("\n", " ") + "\n"
         requests.append({"insertText": {"location": {"index": index}, "text": text}})
-        end = index + len(text)
+        end = index + len(text.encode("utf-16-le")) // 2
         requests.append(
             {
                 "updateTextStyle": {
@@ -367,6 +377,7 @@ async def export_packet(
                 "intended": intended,
                 "verified": verified,
                 "detail": vdetail,
+                "script_sha256": script_sha256(blocks),
                 "status": "exported" if verified else "access_problem",
             }
             if verified:
@@ -453,6 +464,8 @@ async def export_packet_durable(
                     "detail": detail,
                     "status": "exported" if verified else "access_problem",
                 }
+                if (intent.access_readback or {}).get("script_sha256"):
+                    access["script_sha256"] = intent.access_readback["script_sha256"]
                 intent.access_readback = access
                 intent.status = "verified" if verified else "access_problem"
                 await session.commit()
@@ -528,6 +541,7 @@ async def export_packet_durable(
             + ", no link sharing",
             "verified": verified,
             "detail": readback,
+            "script_sha256": script_sha256(blocks),
             "status": "exported" if verified else "access_problem",
         }
         intent.access_readback = access

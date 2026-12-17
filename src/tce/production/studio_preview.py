@@ -42,25 +42,51 @@ def _opening_audio(hook, recipe, shots, length):
 
     if hook.id not in {"whip-in", "big-number"} or not recipe["words"]:
         return []
+    if hook.id == "big-number":
+        return [(recipe["cue_s"], "flash", -8), (recipe["cue_s"], "ding", -5)]
     moments, _ = edit_open.ensure_opening([], shots, hook)
     edit = {"shots": shots, "duration": shots[-1]["out_out"]}
     events = list(compose_plan.build({"moments": moments}, edit)["sfx"])
-    if hook.id == "big-number":
-        # compose.run adds a ding at the spoken number after compositing the opening.
-        events.append((recipe["cue_s"], "ding", -5))
     return [(t, name, gain) for t, name, gain in events if t < length]
+
+
+def _audition_windows(recipe, total):
+    """Keep late cues and the real outcome without decoding a long challenge in full."""
+    if replay.active(recipe):
+        return [(0, min(replay.output_duration(recipe), max(3.0, replay.prefix_end(recipe) + 1.75)))]
+    end = min(total, max(3.0, recipe["end_s"] + 0.2))
+    if recipe["id"] == "beat-the-clock":
+        start = max(0, recipe["challenge_start_s"] - 0.25)
+        end = min(total, recipe["challenge_end_s"] + 1.65)
+        if end - start > 12:
+            return [(start, start + 3), (end - 4, end)]
+        return [(start, end)]
+    return [(0, end)]
+
+
+def _audition_ranges(keep, windows):
+    ranges = []
+    for left, right in windows:
+        elapsed = 0
+        for start, end in keep:
+            stop = elapsed + end - start
+            lo, hi = max(elapsed, left), min(stop, right)
+            if lo < hi:
+                ranges.append((start + lo - elapsed, start + hi - elapsed))
+            elapsed = stop
+    return ranges
 
 
 def make_preview(source, output, duration, hook, inputs, plan, transcript, pictures, baseline=None):
     from tce.hooks import edit_open
-    from tce.production.creatorz.engine.creatorz_reel.opening import OpeningRenderer
+    from tce.production.creatorz.engine.creatorz_reel import compose_plan
+    from tce.production.creatorz.engine.creatorz_reel.opening import OpeningRenderer, _text, title_captions, number_caption_shots
 
     ff = media.ffmpeg_path()
     if not ff:
         raise ValueError("The video renderer is unavailable. Retry when the renderer is online.")
     keep = _ranges(plan.get("keep"), float(duration))
     total = sum(end - start for start, end in keep)
-    length = min(3.0, total)
     words = reels.engine_words(plan.get("words") or []) or [
         w for w in transcript if w.get("start_s") is not None and w.get("end_s") is not None
     ]
@@ -69,6 +95,17 @@ def make_preview(source, output, duration, hook, inputs, plan, transcript, pictu
     recipe = edit_open.recipe(hook, shots, pictures, inputs)
     if recipe.get("state") != "ready":
         raise ValueError(recipe.get("reason") or "This opening needs another input first.")
+    recipe["frame_s"] = 1 / FPS
+    windows = _audition_windows(recipe, total)
+    length = sum(stop - start for start, stop in windows)
+    original_ranges = _audition_ranges(keep, windows)
+    remapped = replay.active(recipe)
+    captions = []
+    if hook.id == "big-number":
+        captions = compose_plan.captions(number_caption_shots(recipe, shots), gap_s=reels.CAPTION_GAP_S)
+    if remapped or hook.id == "outline-behind-title":
+        grouped = replay.split_shots(recipe, shots) if remapped else shots
+        captions = title_captions(recipe, compose_plan.captions(grouped, gap_s=reels.CAPTION_GAP_S))
     ffbase = [ff, "-v", "error", "-nostdin", "-threads", "2"]
     pixels = SIZE[0] * SIZE[1] * 3
     scale = f"fps={FPS},scale={SIZE[0]}:{SIZE[1]}:force_original_aspect_ratio=increase,crop={SIZE[0]}:{SIZE[1]}"
@@ -104,7 +141,7 @@ def make_preview(source, output, duration, hook, inputs, plan, transcript, pictu
     def mask(t):
         return foreground.read(frame(t))
 
-    files = {p["id"]: reels.pictures_dir(source) / Path(p["file"]).name for p in pictures}
+    files = {p["id"]: p["_approved"] if isinstance(p.get("_approved"), Path) else reels.pictures_dir(source) / Path(p["file"]).name for p in pictures}
     renderer = OpeningRenderer(recipe, SIZE, frame, mask, files, (plan.get("overrides") or {}).get("accent"))
     output.parent.mkdir(exist_ok=True, parents=True)
     with ForegroundMasks() as foreground, tempfile.TemporaryDirectory(dir=output.parent) as folder:
@@ -113,10 +150,25 @@ def make_preview(source, output, duration, hook, inputs, plan, transcript, pictu
         with raw.open("wb") as sink, original.open("wb") as reference:
             for idx in range(max(1, math.ceil(length * FPS))):
                 t = idx / FPS
+                for start, stop in windows:
+                    if t < stop - start:
+                        t += start
+                        break
+                    t -= stop - start
                 base = frame(t)
                 if baseline:
                     reference.write(base.convert("RGB").tobytes())
-                sink.write(renderer.draw(base, t).convert("RGB").tobytes())
+                spoken_at = replay.source_time(recipe, t) if remapped else t
+                if remapped and t >= recipe["end_s"]:
+                    result = frame(spoken_at)
+                else:
+                    result = renderer.draw(base, t)
+                if spoken_at is not None and captions:
+                    spoken = next((c for c in captions if c["t0"] <= spoken_at < c["t1"]), None)
+                    if spoken:
+                        _text(result, spoken["text"], (SIZE[0] * 0.48, SIZE[1] * 0.73),
+                              SIZE[0] * 0.065, max_width=0.80, stroke=3)
+                sink.write(result.convert("RGB").tobytes())
         receipt = renderer.receipt()
         if receipt.get("state") == "needs_input":
             raise ValueError(receipt.get("reason") or "The opening needs a clearer shot.")
@@ -130,7 +182,7 @@ def make_preview(source, output, duration, hook, inputs, plan, transcript, pictu
         opening_audio = []
         if has_audio:
             filters, left = [], length
-            for index, (start, stop) in enumerate(keep):
+            for index, (start, stop) in enumerate(original_ranges):
                 span = min(left, stop - start)
                 filters.append(f"[1:a:0]atrim=start={start}:end={start+span},asetpts=PTS-STARTPTS[a{index}]")
                 left -= span
@@ -141,15 +193,16 @@ def make_preview(source, output, duration, hook, inputs, plan, transcript, pictu
             original_audio = ["-i", str(source), "-filter_complex", ";".join(filters),
                               "-map", "0:v", "-map", "[recorded]", "-c:a", "aac", "-b:a", "256k"]
             opening_audio = original_audio
-            if hook.id == "mistake-replay":
-                opening_audio = ["-i", str(source), "-filter_complex", replay.audio_filter(recipe, length, keep, "[1:a:0]"),
+            if remapped:
+                filters = [replay.audio_filter(recipe, length, keep, "[1:a:0]")]
+                opening_audio = ["-i", str(source), "-filter_complex", filters[0],
                                  "-map", "0:v", "-map", "[replayvoice]", "-c:a", "aac", "-b:a", "256k"]
-            events = _opening_audio(hook, recipe, shots, length)
+            events = replay.cues(recipe) if remapped else _opening_audio(hook, recipe, shots, length)
             if events:
                 from tce.production.creatorz.engine.creatorz_reel.mix import SFX_DIR
 
                 tracks = ["-i", str(source)]
-                labels = ["[recorded]"]
+                labels = ["[replayvoice]" if remapped else "[recorded]"]
                 for i, (at, name, gain) in enumerate(events):
                     tracks.extend(["-i", str(Path(SFX_DIR) / f"{name}.mp3")])
                     # Match mix.run's whoosh lead and per-effect gain below the voice.

@@ -64,3 +64,46 @@
 .owner-grid-preview .trend-versions { margin: 6px; }
 .owner-grid-preview .trend-versions button { flex: 1 1 auto; min-width: 0; padding: 5px; white-space: normal; }
 .trend-versions [aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--white); }
+
+/* Keep the script itself readable before the catalog and the research controls. */
+.business-trends {display:grid;gap:12px;margin:0 0 22px;min-width:0;overflow-wrap:anywhere}
+.business-trends .card {margin:0;min-width:0}
+.business-trends [data-ready]{border-top:5px solid var(--moss);scroll-margin-top:90px}
+.business-top,.business-tabs,.business-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.business-top{justify-content:space-between}
+.business-top span,.business-source,.business-effort{font-weight:600;color:var(--helper);font-size:15px}
+.business-top h2{margin:0}
+.business-tabs{margin:16px 0}
+.business-tabs button{border:1px solid #8493a5;color:var(--ink);background:var(--white);min-height:46px;border-radius:6px;padding:8px 14px;font-weight:650}
+.business-tabs [aria-pressed=true]{color:white;background:var(--ink);border-color:var(--ink)}
+.business-trends h3{font-size:21px;margin:10px 0}
+.read-lines{max-width:46em;line-height:1.42;font-size:clamp(18px,1.5vw,22px);margin:14px 0}
+.business-trends .read-lines p{margin:0 0 .48em;color:var(--ink);font-size:inherit;line-height:inherit}
+.business-trends summary{font-weight:700;cursor:pointer;padding:14px 0;min-height:46px}
+.business-trends label{display:grid;gap:6px;color:var(--ink);font-size:16px;font-weight:600;margin-bottom:10px;min-width:0}
+.business-trends label.business-check{display:flex;gap:8px;align-items:center}
+.business-trends input:not([type=checkbox]),.business-trends select,.business-trends textarea{width:100%;min-width:0;max-width:100%;min-height:46px;background:var(--white);color:var(--ink);border:1px solid #788da6;border-radius:6px;font:16px/1.4 "Segoe UI",Arial,sans-serif;padding:10px}
+.business-trends input[type=checkbox]{width:22px;height:22px;flex:none}
+.business-trends fieldset{min-width:0;margin:12px 0;border:1px solid var(--line)}
+.business-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:10px}
+.business-status{font-weight:650;color:var(--moss)}
+.business-status:empty{display:none}
+.business-row{border-top:1px solid var(--line);margin-top:10px}
+.business-trends a{color:var(--lake);text-decoration:underline}
+.business-trends details.card{padding-block:7px}
+.business-trends .btn{white-space:normal}
+@media(max-width:520px){
+.business-tabs{display:grid;grid-template-columns:1fr 1fr 0.7fr;gap:5px}
+.business-tabs button{font-size:14px;padding:7px 4px}
+.business-trends .business-actions .primary{width:100%}
+.business-actions .btn.quiet{flex:1 1 120px;font-size:15px}
+}
+.trial-picker:empty{display:none}
+.trial-picker .btn{min-height:46px}
+@media(max-width:520px){
+.business-tabs:has([data-index="3"]){grid-template-columns:1fr 1fr}
+.trial-picker .btn.quiet{flex-basis:100%}
+}
+/* T-29310: the interviewer's question, added in the edit only, apart from his own words. */
+.studio-asks { display: block; margin: .3em 0; padding: .35em .6em; border-inline-start: 3px solid currentColor; opacity: .85; }
+.studio-asks i { display: block; font-size: .9em; }

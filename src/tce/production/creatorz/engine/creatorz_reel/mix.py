@@ -1,6 +1,8 @@
 """Stage 4: voice on top, the bed ducked under it, every sound cue (whoosh, tick, ding, flash, riser) from
-events.json, two-pass loudnorm to -14 LUFS with a -1.5 dBTP ceiling; then mux with overlay.mp4 -> the reel."""
+events.json, any spoken line added in the edit (a "voice" moment: the interviewer's question, T-29310) mixed into the
+voice before its chain so the bed ducks under it too, two-pass loudnorm to -14 LUFS with a -1.5 dBTP ceiling; then mux with overlay.mp4 -> the reel."""
 import json
+import math
 import os
 import re
 import subprocess
@@ -13,11 +15,21 @@ SFX_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 def final_cmd(overlay, mix_wav, out, late_ms=0):
     """The last step: the finished picture and the finished sound into one file. `late_ms` (19-Nov): a recording with
     few pictures a second shows lips that trail the sound, so the plan may ask for the whole sound to play a moment
-    later (TCE sets it from the recording itself). -shortest keeps the file exactly as long as its picture."""
+    later (TCE sets it from the recording itself). Cap the mux at the measured picture duration.
+    With reordered H.264 frames, -shortest can discard the last pictures when AAC ends first."""
+    cap = []
+    if os.path.isfile(overlay):
+        raw = subprocess.check_output(
+            ['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=duration',
+             '-of', 'csv=p=0', str(overlay)], text=True, timeout=20,
+        ).strip()
+        if not raw or raw == 'N/A' or not math.isfinite(float(raw)) or float(raw) <= 0:
+            raise ValueError("The finished video does not have a measurable duration.")
+        cap = ['-t', raw]
     late = int(late_ms or 0)
     delay = ['-af', f'adelay={late}:all=1'] if late > 0 else []
     return ['ffmpeg', '-v', 'error', '-y', '-i', overlay, '-i', mix_wav, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', *delay,
-            '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', '-shortest', out]
+            '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', *cap, out]
 
 
 def run(plan):
@@ -36,13 +48,30 @@ def run(plan):
     first_sfx = inputs.count('-i')          # count inputs, not args: -stream_loop adds two
     inputs += sum([['-i', os.path.join(SFX_DIR, f'{n}.mp3')] for n in names], [])
     idx = {n: first_sfx + k for k, n in enumerate(names)}
+    voices = ev.get('voices') or []
+    first_voice = inputs.count('-i')
+    for _t, path, _g in voices:
+        if not os.path.exists(path):
+            raise FileNotFoundError(f'voice line has no file {path}')
+        inputs += ['-i', path]
     receipt = ev.get("studio_opening") or {}
     opening = plan.get("studio_opening") or {}
     parts = []
     voice = "[0:a]"
-    if receipt.get("id") == "mistake-replay" and receipt.get("state") == "applied" and opening.get("id") == "mistake-replay":
-        parts.append(replay.audio_filter(opening, dur, [(0, dur)], voice))
+    if replay.active(opening) and receipt.get("id") == opening["id"] and receipt.get("state") == "applied":
+        source_duration = dur
+        dur = replay.output_duration(opening)
+        parts.append(replay.audio_filter(opening, dur, [(0, source_duration)], voice))
         voice = "[replayvoice]"
+    if voices:
+        labs = ''
+        for k, (t, _path, g) in enumerate(voices):
+            ms = max(0, int(t * 1000))
+            parts.append(f"[{first_voice + k}:a]aformat=channel_layouts=mono,aresample=48000,adelay={ms}|{ms},volume={g}dB[q{k}]")
+            labs += f'[q{k}]'
+        parts.append(f"{voice}aformat=channel_layouts=mono,aresample=48000[vmain]")
+        parts.append(f"[vmain]{labs}amix=inputs={len(voices) + 1}:normalize=0:duration=first[withq]")
+        voice = "[withq]"
     parts.append(f"{voice}highpass=f=85,acompressor=threshold=-20dB:ratio=3:attack=8:release=120:makeup=3,"
              "equalizer=f=3200:t=q:w=1.2:g=2,aresample=48000,asplit=2[vo][vkey]")
     mixin = ['[vo]']
@@ -84,5 +113,5 @@ def run(plan):
     out = plan['out']
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     subprocess.run(final_cmd(os.path.join(work, 'overlay.mp4'), os.path.join(work, 'mix.wav'), out, plan.get('sound_delay_ms')), check=True)
-    print(f"mix: {len(ev['sfx'])} cues, bed {'on' if bed else 'off'} -> {out}")
+    print(f"mix: {len(ev['sfx'])} cues, {len(voices)} voice lines, bed {'on' if bed else 'off'} -> {out}")
     return out

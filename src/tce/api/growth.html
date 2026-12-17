@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Instagram growth | TCE</title><link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{background:#f3f6fb;color:#182b45;font:17px/1.5 system-ui,sans-serif;margin:0}main{max-width:1060px;margin:auto;padding:18px 18px 85px}a{color:#165593;text-underline-offset:3px}nav,.bar{display:flex;align-items:center;flex-wrap:wrap;gap:12px 18px}nav{padding:6px 0 20px}nav strong{margin-right:auto}header{background:#10294b;color:white;padding:28px;border-radius:17px}header p{color:#dfebff}header a{color:white}h1,h2,h3,p{margin:0 0 10px}h1{font-size:clamp(1.85rem,4vw,2.7rem);letter-spacing:-.04em;line-height:1.13}h2{font-size:1.35rem;line-height:1.25}h3{font-size:1.06rem}p:last-child{margin:0}section,details.panel{border:1px solid #d2ddeb;border-radius:12px;background:white;margin-top:18px;padding:21px}summary{cursor:pointer;color:#134879;font-weight:700;padding:6px 0;min-height:44px}details[open]>summary{margin-bottom:12px}article{border-top:1px solid #dce5ef;padding:16px 0}article:last-child{padding-bottom:0}small,.sub,label{font-size:.91rem;color:#405876}label{display:block;font-weight:620;margin:10px 0 6px}input,select,button,.button{border:1px solid #879ab4;color:#112747;background:white;padding:10px;font:inherit;font-size:1rem;border-radius:8px;min-height:44px;max-width:100%}input:not([type=checkbox]),select{display:block;margin-top:5px;width:100%}input[type=checkbox]{width:20px;min-height:20px;vertical-align:middle;accent-color:#056c5b}button,.button{font-weight:650;cursor:pointer;display:inline-block;text-decoration:none;background:#165495;color:white;border-color:#165495}button:hover,.button:hover{background:#103860}.quiet{background:white;color:#164983}.quiet:hover{background:#e4f3ff}button:disabled{opacity:.7;cursor:progress}*:focus-visible{outline:3px solid #e48328;outline-offset:2px}.tiles,.cols{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr))}.tiles{margin-top:22px}.tiles div{border-left:3px solid #72d4c8;padding-left:12px}.tiles small{display:block;color:#d8eeff}.tiles b{font-size:1.8rem;letter-spacing:-.04em}.hint{background:#e8f6f4;color:#134e47;border-left:4px solid #137e73;padding:13px 16px;margin:15px 0}.warn{background:#fff4dd;color:#70430a;border-color:#c78624}ul,ol{padding-left:23px}li{margin-top:6px}.bar{margin:14px 0}.kicker{font-weight:680;color:#136a61;font-size:.92rem}#message:empty{display:none}#message{position:sticky;top:0;z-index:1;margin:0;background:#fff0c7;padding:12px 16px;color:#553412;white-space:pre-line;overflow-wrap:anywhere}#message.ok{background:#dff6ed;color:#0b5b46}form,article,.cols>*{min-width:0;overflow-wrap:anywhere}pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}a,summary,h2,h3,p{overflow-wrap:anywhere}form button{margin-top:10px}#kit{scroll-margin-top:80px}#kit:empty{display:none}.block{display:block}.muted{font-size:.9rem;font-weight:500}#draft{min-height:160px;background:#f5f9ff;color:#122742;width:100%;border:1px solid #879ab4;border-radius:8px;font:inherit;padding:10px}
+@media(max-width:600px){body{font-size:16px}main{padding:12px 11px 66px}section,details.panel,header{padding:16px}.tiles{grid-template-columns:1fr 1fr}.cols{gap:0}nav{gap:8px 15px}nav strong{width:100%}.bar{gap:10px}}
+.vertical{width:min(100%,380px);margin:auto;aspect-ratio:9/16;border-radius:18px;background:#0f2036;color:white;overflow:hidden;display:grid;grid-template-rows:1fr auto}.vertical video{width:100%;height:100%;min-height:0;object-fit:cover}.vertical>div{padding:17px 22px 32px;font-size:clamp(14px,4vw,17px)}.vertical strong{font-size:1.17em}.vertical p{color:white;margin:8px 0}
+</style></head><body><main>
+<nav><strong>TCE / Instagram</strong><a href="week">Week</a><a href="topics">Topics</a><a href="record">Record</a><a href="library">Library</a></nav>
+<div id="message" role="status" aria-live="polite">Reading your account and saved lessons…</div>
+<div id="hero"></div><section id="kit"></section><div id="dashboard"></div>
+</main><script>
+"use strict";
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+const root=(location.pathname.startsWith('/tce/')?'/tce':'')+'/api/v1/hooks/growth';
+const metric=x=>x==null?'Unknown':esc(x);
+let data, selected='', upload='', readId=0, timer;
+function message(text='',ok=false){
+  clearTimeout(timer);$('message').textContent=text;$('message').className=ok?'ok':'';
+  if(ok)timer=setTimeout(()=>message(),4000);
+}
+async function request(path='',body){
+  const r=await fetch(root+path,{cache:'no-store',credentials:'same-origin',method:body?'POST':'GET',
+    headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+  const obj=await r.json().catch(()=>({}));
+  if(!r.ok)throw Error(typeof obj.detail==='string'?obj.detail:'Could not complete this step. Check the fields and refresh.');
+  return obj;
+}
+function option(value,label,sel){return '<option value="'+esc(value)+'"'+(value===sel?' selected':'')+'>'+esc(label)+'</option>'}
+function pick(name,label,choices,sel){return '<label>'+esc(label)+'<select name="'+name+'" required>'+choices.map(x=>option(x[0],x[1],sel)).join('')+'</select></label>'}
+function num(name,label,value,max=1440,required=false){return '<label>'+esc(label)+'<input type="number" min="0" step="1" max="'+max+'" name="'+name+'" value="'+esc(value)+'" placeholder="Unknown" '+(required?'required':'')+'></label>'}
+function hidden(name,value){return '<input type="hidden" name="'+name+'" value="'+esc(value)+'">'}
+function submit(label){return '<button type="submit">'+label+'</button>'}
+function link(cid,uid=''){return '<a href="growth?topic='+esc(cid)+(uid?'&amp;upload='+esc(uid):'')+'">Open recording brief</a>'}
+function tile(n,label){return '<div><b>'+metric(n)+'</b><small>'+esc(label)+'</small></div>'}
+function localDay(){return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Jerusalem'}).format(new Date())}
+
+const titles={paused:'Paused',baseline:'Measuring your usual pace',running:'Campaign in progress',maturing:'Waiting for the final seven-day results',restart_window:'Check missing readings',extend:'More evidence needed',repeat:'Ready for an owner repeat',review_fit:'Review audience fit',revise:'Review what to change'};
+function learn(r){
+  const verified=(r.posts||[]).filter(p=>p.confirmed);
+  const pickTitle=p=>data.topics.find(x=>x.candidate_id===p.original_id)?.title||p.slot_id;
+  const valid=new Set((r.pairs||[]).filter(p=>p.valid).map(p=>p.pair_id));
+  const first=x=>x.arm==='story'?'scene':'curiosity';
+  const look=p=>{
+    const m=data.matches.find(x=>x.media_id===p.media_id);
+    const d=p.observations['7d'];
+    return '<a href="growth?topic='+esc(p.original_id)+'&amp;upload='+esc(m.upload_id)+'">'+esc(pickTitle(p))+'</a> · '+first(p)+' · '+metric(d.skip_rate)+'% left early · '+metric(d.reach)+' reached'+(m.first_words?'<br>“'+esc(m.first_words)+'…”':'')
+  };
+  let top='<h3>For your next recording</h3><p>'+metric(r.effort?.originals??verified.length)+' confirmed originals · '+verified.filter(p=>data.topics.some(t=>t.candidate_id===p.original_id&&t.news)).length+' from the news · '+metric(data.other_posts?.length??0)+' other or unverified posts in the measurement window.</p>';
+  const pairs=(r.pairs||[]).filter(p=>p.valid&&p.winner).sort((a,b)=>Math.abs(b.paired_pp)-Math.abs(a.paired_pp));
+  if(pairs.length&&!r.quality?.paused&&!r.quality?.confounded){
+    const pair=pairs[0],members=verified.filter(p=>p.pair_id===pair.pair_id);
+    if(members.length===2){
+      const better=members.find(p=>p.arm===pair.winner),revise=members.find(p=>p.arm!==pair.winner);
+      top+='<p><b>Revisit this example</b> · '+look(better)+'</p><p><b>Revise the first frame</b> · '+look(revise)+'</p><p class="sub">These comparable Reels were '+Math.abs(pair.paired_pp).toFixed(1)+' percentage points apart after seven days. Test the opening again on another lesson. Keep the assigned order.</p>';
+    }
+  }else top+='<p>Wait for two comparable organic Reels with seven-day readings before revising an opening.</p>';
+  for(let w=1;w<=4;w++){
+    const clips=verified.filter(p=>valid.has(p.pair_id)&&p.slot_id.startsWith('w'+w+'-'));
+    if(!clips.length||r.quality?.paused||r.quality?.confounded)continue;
+    const rank=clips.every(p=>p.observations['7d'].follows_per_1000_views!=null);
+    const value=x=>rank?x.observations['7d'].follows_per_1000_views:-x.observations['7d'].skip_rate;
+    const best=clips.sort((a,b)=>value(b)-value(a))[0];
+    top+='<details><summary>Week '+w+' · Carousel to review</summary><p>'+look(best)+'</p><p>'+ (rank?value(best).toFixed(1)+' attributed follows per 1,000 views.':'Lowest seven-day skip rate among matched lessons this week. Follows are unavailable for part or all of this group.')+' Check the example and approved words in the brief.</p></details>';
+  }
+  if(data.other_posts?.length)top+='<details><summary>Check other posts</summary>'+data.other_posts.map(p=>'<p>'+esc(p.date)+' · '+esc(p.kind)+' · '+esc(p.code||'No link on file')+'</p>').join('')+'</details>';
+  return top;
+}
+function topicName(x){return [x.source,x.prepared?'Script ready':'',x.title].filter(Boolean).join(' · ')}
+const themes=[['follow-up','A quote without a next step','demo'],['pricing','What the package includes','demo'],['delivery','A handoff that stalled','walk'],['automation','One task AI helps you check','demo'],['news','A verified change you can show','demo']];
+function planCard(sch,state){
+  const ready=data.readiness||{},a=state.assignments;
+  const count=sch.slots.filter(x=>a[x.slot_id]).length;
+  const next=sch.slots.find(x=>a[x.slot_id]&&ready[x.slot_id]?.recordable);
+  const open=sch.slots.filter(x=>!a[x.slot_id]&&x.date>=localDay()).length;
+  let out='<section id="recordingPlan"><p class="kicker">Your Instagram plan · '+count+' of '+sch.slots.length+' assigned</p>';
+  if(next){
+    const week=sch.slots.filter(x=>x.week===next.week);
+    const n=week.filter(x=>ready[x.slot_id]?.recordable).length;
+    out+='<h2>Week '+next.week+' · '+n+' ready to record</h2><p class="sub">The dates are for publication. Record early and keep each finished cut in Library until you choose to publish it.</p><div class="bar"><a class="button" href="record?growthWeek='+next.week+'">Record week '+next.week+' batch</a><a href="#week'+next.week+'">Review these lessons</a></div>';
+  }else if(!count)out+='<h2>Plan your first four weeks</h2>';
+  else out+='<h2>Check your recording progress</h2><p>Open a week to see which lessons have already been filmed or need attention.</p>';
+  if(open)out+='<form data-save="plan"><p>TCE will pair eligible scripts by topic, format and length. Your existing choices stay in place. Slots without a suitable script stay open.</p>'+submit('Plan '+open+' open '+(open===1?'slot':'slots'))+'</form>';
+  return out+'<p class="sub">Your regular Week is unchanged. If the same topic appears in both places, record it once. No automatic posting.</p></section>';
+}
+function render(){
+  const s=data.state,r=data.report,a=s.assignments,t=data.topics,v=s.review||{};
+  const choose='<section><h2>Prepare a recording</h2><form id="preview">'+pick('cid','Choose a lesson',[['','Select a topic'],...t.map(x=>[x.candidate_id,topicName(x)])],selected)+submit('Open brief')+'</form></section>';
+  if(!r){
+    $('hero').innerHTML='<header><h1>Instagram growth</h1><p>Waiting for the verified account snapshot. You can prepare recording briefs now.</p></header>';
+    $('dashboard').innerHTML=choose;return;
+  }
+  const sch=r.schedule,g=r.growth,o=r.opening,readings=data.readings||[],last=readings.at(-1),today=localDay();
+  const pretty=date=>new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',timeZone:'UTC'}).format(new Date(date+'T00:00:00Z'));
+  const day=today<sch.day_zero?'Baseline starts '+pretty(sch.day_zero):titles[r.decision]||'Instagram growth';
+  $('hero').innerHTML='<header><p>@'+esc(data.username)+' · Private campaign</p><h1>'+esc(day)+'</h1>'+
+    '<p>Baseline '+esc(sch.day_zero)+' to '+esc(sch.baseline_end)+' · Growth check '+esc(sch.campaign_end)+' · Final review '+esc(sch.review_on)+'</p>'+
+    '<div class="tiles">'+tile(last?.followers,'Last daily count')+tile(g.campaign_net,'Net new followers')+tile(g.extra,'Above baseline pace')+tile(o.valid_pairs+' / '+o.required_pairs,'Usable pairs / needed')+'</div></header>';
+  const activity=s.activity[today]||{};
+  let html=planCard(sch,s)+'<section><h2>Your next move</h2><p>'+esc((r.reasons||[]).join(' '))+'</p>'+
+    '<p class="sub">Daily boundary at 09:00 Israel time. The latest daily total is '+(last?'from '+esc(last.date):'pending')+'. A missing value stays unknown.</p>'+
+    '<div class="bar"><a href="#slots">All four weeks</a><a href="#score">See results</a><a href="#review">Review audience fit</a></div>'+
+    '<p>Keep your routine steady during baseline. Read the full posts from your morning list and leave only comments you stand behind. No automatic replies.</p>';
+  if(today>=sch.day_zero)html+='<form data-save="activity"><div class="cols"><label>Activity date<input name="date" type="date" min="'+esc(sch.day_zero)+'" max="'+today+'" value="'+today+'" required></label>'+num('minutes','Minutes spent',activity.minutes,1440,true)+num('comments','Comments you posted',activity.comments,1000,true)+'</div>'+submit('Save daily activity')+'</form>';
+  html+='</section>'+choose;
+  html+='<section id="slots"><h2>Four weeks of Reels</h2><p class="sub">Five originals each week. Keep about one in four for verified AI news. Use calls and builds for the rest. These are planning slots only. Your publishing queue stays unchanged.</p>';
+  for(let w=1;w<=4;w++){
+    const slots=sch.slots.filter(x=>x.week===w);
+    const count=slots.filter(x=>a[x.slot_id]).length;
+    html+='<details id="week'+w+'"><summary>Week '+w+' · '+esc(slots[0].date)+' · '+count+' of 5 assigned</summary>';
+    const total=slots.filter(x=>data.readiness?.[x.slot_id]?.recordable).length;
+    const firstReady=sch.slots.find(x=>data.readiness?.[x.slot_id]?.recordable);
+    if(total&&firstReady?.week!==w)html+='<p><a class="button" href="record?growthWeek='+w+'">Record week '+w+' batch · '+total+' ready</a></p>';
+    for(const x of slots){
+      const h=a[x.slot_id]||{}, pair=sch.slots.find(y=>y.pair_id===x.pair_id&&x.slot_id!==y.slot_id),other=a[pair.slot_id]||{};
+      const [category,prompt,format]=themes[Number(x.slot_id.slice(-1))-1];
+      const lesson=t.find(y=>y.candidate_id===h.candidate_id);
+      html+='<article id="'+esc(x.slot_id)+'"><span class="kicker">'+esc(x.date)+' · '+esc(x.scheduled_at.slice(11,16))+' · '+(x.arm==='story'?'Open with a scene':'Open with curiosity')+'</span>'+
+        '<h3>'+esc(lesson?.title||prompt)+'</h3><p class="sub">Match '+esc(pair.date)+' with a different lesson in the same category, format and length.</p>';
+      if(lesson){
+        const check=data.readiness?.[x.slot_id];
+        const record=check?.recordable?'<a class="button" href="record?candidate='+esc(h.candidate_id)+'">Record this Reel</a>':'';
+        if(check&&!check.recordable&&check.reason)html+='<p class="sub">'+esc(check.reason)+'</p>';
+        html+='<div class="bar">'+record+link(h.candidate_id)+'<a href="topics/'+esc(h.candidate_id)+'">Review topic</a></div>';
+      }
+      if(!s.confirmed[x.slot_id]&&x.date>=today){
+        const base=lesson?h:{topic:category,format:format,...other};
+        html+='<details><summary>'+(lesson?'Change assignment':'Assign an original')+'</summary><form data-save="assign">'+hidden('slot_id',x.slot_id)+
+          pick('candidate_id','Lesson',[['','Choose a topic'],...t.filter(y=>(!y.used||y.candidate_id===h.candidate_id)&&!Object.values(a).some(z=>z.candidate_id===y.candidate_id&&z!==h)).sort((a,b)=>Number(b.news===(base.topic==='news'))-Number(a.news===(base.topic==='news'))||Number(!!b.prepared)-Number(!!a.prepared)).map(y=>[y.candidate_id,topicName(y)])],h.candidate_id)+
+          '<div class="cols">'+pick('topic','Category',[['follow-up','Follow-up'],['pricing','Pricing'],['automation','AI at work'],['delivery','Delivery'],['news','AI news'],['other','Other']],base.topic)+
+          pick('audience','Audience',[['both','Both groups'],['coaches','Coaches'],['events','Event operators']],base.audience)+
+          pick('format','Format',[['walk','Walking'],['demo','Demonstration'],['talking-head','Talking head']],base.format)+
+          pick('length_bucket','Length',[['short','15 to 20 seconds'],['medium','30 to 60 seconds'],['regular','Longer lesson']],base.length_bucket)+'</div>'+submit('Save assignment')+'</form></details>';
+      }
+      for(const m of data.matches.filter(y=>y.slot_id===x.slot_id))html+=match(m);
+      html+='</article>';
+    }
+    html+='</details>';
+  }
+  html+='</section>';
+
+  const weeks=g.weekly||[];
+  html+='<section id="score"><h2>What changed?</h2><p>Net growth before the campaign, scaled to four weeks · <b>'+metric(g.baseline_pace)+'</b></p><p>Weekly net growth · '+weeks.map(metric).join(' / ')+'</p><p>Scene wins '+metric(o.story_wins)+' · Curiosity wins '+metric(o.curiosity_wins)+' · Ties '+metric(o.ties)+'</p>'+
+    '<div class="hint">'+(o.favorite?'Try the '+esc(o.favorite)+' opening again on a comparable lesson.':'No opening has earned a repeat yet. Keep the comparison balanced.')+'</div>'+
+    '<p>Look for 10 net new followers, 5 above the earlier pace and growth in three weeks. Check two relevant conversations and the effort needed before repeating.</p>'+
+    '<p>Compare seven-day skip rates on matched lessons reaching at least 20 accounts each. A favorite needs eight valid pairs, both rounds, two thirds of wins and a five-point median advantage. Account changes cannot identify which Reel brought a follower.</p>'+
+    '<p>Recording minutes per original · '+metric(r.effort?.minutes_per_original)+' · Retakes '+metric(r.effort?.retakes)+'</p>'+
+    learn(r)+'<details><summary>Daily readings and activity</summary>'+readings.map(x=>'<p>'+esc(x.date)+' · '+metric(x.followers)+' followers · '+metric(s.activity[x.date]?.minutes)+' minutes · '+metric(s.activity[x.date]?.comments)+' comments</p>').join('')+
+    '<p>Missing dates · '+esc(r.quality?.missing_dates?.join(', ')||'None reported')+'</p></details></section>';
+  html+='<section id="review"><h2>Review audience fit</h2><form data-save="review"><div class="cols">'+num('relevant_conversations','Distinct relevant conversations',v.relevant_conversations,100000)+
+    pick('sustainable','Can you maintain this pace?', [['unknown','Not yet known'],['true','Yes'],['false','No']],v.sustainable==null?'unknown':String(v.sustainable))+
+    '</div><p class="sub">Count unique coaches or event operators discussing a real need. Leave it blank if unchecked.</p>'+
+    [['major_event','Major outside event'],['paid','Paid promotion'],['profile_change','Profile change'],['outside_post','Other content during the test'],['paused','Pause campaign evaluation']].map(([k,l])=>'<label><input type="checkbox" name="'+k+'" '+((v.flags||[]).includes(k)||v[k]?'checked':'')+'> '+l+'</label>').join('')+submit('Save review')+'</form></section>';
+  $('dashboard').innerHTML=html;
+}
+function match(m){
+  const rows=['24h','7d'].map(key=>{
+    const x=m.observations?.[key];
+    return '<p>'+key+' · '+(!x?'Waiting for a reading':metric(x.reach)+' reached · '+metric(x.skip_rate)+'% left early · '+metric(x.avg_watch_s)+'s watched · '+metric(x.saved)+' saves · '+metric(x.shares)+' shares · '+(x.follows!=null&&x.views>0?(1000*x.follows/x.views).toFixed(1)+' follows per 1,000 views':'Follows unavailable'))+'</p>';
+  }).join('');
+  return '<details><summary>'+(m.exact_match?'Confirmed cut':'Check this Reel')+' · '+esc(m.edit_id)+'</summary><p>'+esc(m.first_words||'Check the final cut in Library')+'</p>'+rows+
+    '<form data-save="confirm">'+['slot_id','upload_id','edit_id','media_id'].map(k=>hidden(k,m[k])).join('')+
+    pick('arm','Opening in the published cut',[['','Choose what ran'],['story','Scene'],['curiosity','Curiosity'],['other','Different opening']],m.arm)+
+    pick('organic','Distribution',[['','Choose distribution'],['true','Organic'],['false','Paid']],String(m.organic))+
+    num('recording_minutes','Total recording minutes',m.recording_minutes)+num('retakes','Retakes',m.retakes,500)+submit('Confirm this exact cut')+'</form></details>';
+}
+function list(xs){return '<ul>'+xs.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>'}
+function sourceURL(id,edit=''){
+  return root.replace(/\/hooks\/growth$/,'')+'/production/uploads/'+encodeURIComponent(id)+(edit?'/edited?preview=1&v='+encodeURIComponent(edit):'/video')
+}
+function player(url,label){
+  return '<video aria-label="'+esc(label)+'" playsinline preload="none" controls style="display:block;width:100%;max-height:55vh;background:#151d2d;border-radius:12px" src="'+esc(url)+'"></video>'
+}
+function cutPreview(cut,d){
+  let out='';
+  if(cut?.edit_id){
+    out+='<details><summary>Check the finished cut and saved versions</summary>'+player(sourceURL(cut.id,cut.edit_id),'Finished edit')+
+      '<p>Keep a private copy of this exact render. To try another opening, use the existing Studio editor on a separate take. Watch the new version and keep it here. Trial publishing is off because the scheduler only supports ordinary Reels.</p>'+
+      '<button type="button" id="keep">Keep this cut privately</button> <button type="button" id="versions" class="quiet">My saved cuts</button><div id="copies"></div></details>';
+  }
+  if(cut?.duration_s)out+='<details><summary>Check the original take</summary>'+player(sourceURL(cut.id),'Unedited source')+'<p>Use this clock for the interval below. Trim movement at both ends. Check text placement on the finished edit.</p></details>';
+  if(d.kit.story?.paragraph&&d.footage.length){
+    const start=d.footage[0].start_s,src=sourceURL(d.footage[0].source_id);
+    out+='<details id="vertical"><summary>Preview a vertical Story</summary><p>First cleared frame for this lesson. Check the crop before use.</p><div class="vertical"><video aria-label="Cleared frame" muted playsinline preload="none" src="'+esc(src)+'#t='+start+'"></video><div><strong>'+esc(d.kit.story.headline)+'</strong><p>'+esc(d.kit.story.paragraph)+'</p></div></div></details>';
+  }
+  return out;
+}
+function mediaActions(cut,d){
+  if($('vertical')){
+    const video=$('vertical').querySelector('video');
+    $('vertical').ontoggle=()=>{
+      if($('vertical').open&&video.preload==='none'){
+        const clip=d.footage[0];video.style.visibility='hidden';
+        video.onloadedmetadata=()=>{video.currentTime=clip.start_s};
+        video.onseeked=video.onloadeddata=()=>{if(video.currentTime>=clip.start_s&&video.currentTime<clip.end_s)video.style.visibility='visible'};
+        video.onerror=()=>message('This source frame is unavailable. Check the original take.');
+        video.preload='auto';video.load()
+      }
+    };
+  }
+  if(!$('keep'))return;
+  async function show(keep){
+    const box=$('copies'),btn=$('keep'),list=$('versions');
+    const base=root.replace(/growth$/,'studio/clips/')+encodeURIComponent(cut.id);
+    btn.disabled=list.disabled=true;
+    try{
+      box.textContent=keep?'Checking and saving this exact edit…':'Reading private cuts…';
+      if(keep){
+        const res=await fetch(base+'/keep/'+encodeURIComponent(cut.edit_id),{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+        if(!res.ok)throw Error('The render is unavailable or has changed. Open the latest edit first.');
+      }
+      const r=await fetch(base+'/kept',{cache:'no-store'});
+      if(!r.ok)throw Error('Saved versions are unavailable. Check this recording in Library.');
+      const saved=(await r.json()).versions;
+      if(keep&&!saved.some(x=>x.render_ref===cut.edit_id))throw Error('Could not verify the saved version. Check My saved cuts before retrying.');
+      box.innerHTML=saved.map(v=>'<h3>'+esc(v.render_ref===cut.edit_id?'This edit':'Earlier edit')+' · '+esc(v.render_ref)+'</h3>'+player(base+'/kept/'+encodeURIComponent(v.render_ref),'Private saved version')).join('')||'<p>No private versions saved yet.</p>';
+      if(keep)message('Private cut saved and verified.',true)
+    }catch(e){box.textContent=e.message}
+    finally{btn.disabled=list.disabled=false}
+  }
+  $('keep').onclick=()=>show(true);$('versions').onclick=()=>show(false);
+}
+async function kit(cid,uid='',scroll=true){
+  const id=++readId;
+  message('Preparing the shot list and checking the approved words…');
+  const d=await request('/kit/'+encodeURIComponent(cid)+(uid?'?upload_id='+encodeURIComponent(uid):''));
+  if(id!==readId)return;
+  selected=cid;upload=uid;
+  const k=d.kit,story=k.story,cut=d.uploads.find(u=>u.id===uid);
+  const lines=[story?.headline,story?.paragraph,...(k.carousel||[]).map((x,i)=>(i+1)+'. '+x)].filter(Boolean);
+  let html='<p class="kicker">'+(d.slot_id?esc(d.slot_id)+' · '+esc(k.assigned_style):'Private brief')+'</p><h2>'+esc(d.title)+'</h2>'+
+    '<p class="sub">Preview only. The saved script, edit and publication queue stay unchanged.</p><div class="bar"><a href="topics/'+esc(cid)+'">Topic</a><a href="record?candidate='+esc(cid)+'">Record</a><a href="growth#slots">Campaign</a></div>';
+  if(d.uploads.length)html+=pick('take','Source',[['','Approved script'],...d.uploads.map((u,i)=>[u.id,'Take '+(d.uploads.length-i)+' · '+(u.edit_id||'Unedited')])],uid);
+  html+=cutPreview(cut,d);
+  if(k.changed)html+='<p class="hint warn">The final opening differs from the assignment. Review the cut before scoring.</p>';
+  if(k.reason)html+='<p class="hint warn">'+esc(k.reason)+'</p>';
+  if(k.first_frame)html+='<p class="hint"><b>First frame</b> · '+esc(k.first_frame)+'</p>';
+  if(k.shot_list.length)html+='<h3>Shots to capture</h3>'+list(k.shot_list);
+  if(k.openings?.scene||k.openings?.curiosity)html+='<h3>Openings</h3>'+list(['Scene · '+(k.openings.scene||'Needs review'),'Curiosity · '+(k.openings.curiosity||'Needs review')]);
+  if(k.payoff)html+='<p><b>Land on</b> · '+esc(k.payoff)+'</p>';
+  if(d.can_link)html+='<details><summary>Verify a published Reel by link</summary><p>If the scheduler returned only a queue number, match this exact edit to its Instagram Reel. Only links found in your own verified account are accepted.</p><form data-save="link">'+hidden('upload_id',uid)+hidden('edit_id',cut.edit_id)+'<label>Published Instagram Reel<input type="url" name="permalink" required></label><label><input type="checkbox" required> I checked the exact published cut against this take.</label>'+submit('Verify media link')+'</form></details>';
+  if(lines.length)html+='<details><summary>Story and carousel preview</summary><p>'+esc(story?.frame)+'</p><textarea id="draft" readonly aria-label="Companion copy">'+esc(lines.join('\n\n'))+'</textarea><button id="copy" class="quiet">Copy preview</button></details>';
+  if(k.variants.length)html+='<details><summary>Alternate cut</summary>'+list(k.variants.map(x=>x.opening+' '+x.instruction))+'<p>Keep this cut in review. Trial publishing is off for this route.</p></details>';
+
+  if(d.footage.length)html+='<h3>Cleared footage</h3>'+d.footage.map(x=>'<form data-save="footage">'+
+    hidden('upload_id',x.source_id)+hidden('framing',x.framing)+hidden('start_s',x.start_s)+hidden('end_s',x.end_s)+hidden('approved','false')+
+    esc(x.framing)+' · '+esc(x.start_s)+' to '+esc(x.end_s)+' seconds '+submit('Remove clearance')+'</form>').join('');
+  if(cut?.duration_s)html+='<details><summary>Mark footage for reuse</summary><p>Take length '+esc(cut.duration_s)+' seconds. Select an interval you have cleared for this lesson.</p>'+
+    '<form data-save="footage">'+hidden('upload_id',cut.id)+hidden('approved','true')+pick('framing','Shot',[['wide','Wide'],['detail','Detail'],['demo','Demonstration']])+
+    '<div class="cols">'+['start_s','end_s'].map((x,i)=>'<label>'+(i?'End':'Start')+' in seconds<input required type="number" min="0" max="'+esc(cut.duration_s)+'" step="any" name="'+x+'"></label>').join('')+'</div>'+
+    '<label><input type="checkbox" required> I checked the footage and have permission to reuse it.</label>'+submit('Save cleared interval')+'</form></details>';
+  $('kit').innerHTML=html;
+  mediaActions(cut,d);
+  if(scroll)$('kit').scrollIntoView();
+  message();
+  const take=$('kit').querySelector('[name="take"]');
+  if(take)take.onchange=()=>kit(cid,take.value).catch(e=>message(e.message));
+  if($('copy'))$('copy').onclick=async()=>{
+    try{await Promise.race([navigator.clipboard.writeText($('draft').value),new Promise((_,no)=>setTimeout(no,650))]);message('Preview copied.',true)}
+    catch{$('draft').focus();$('draft').select();message('Preview selected. Use Copy to keep it.')}
+  };
+}
+function expand(){
+  const id=location.hash.slice(1);
+  if(/^(week[1-4]|w[1-4]-[1-5]|slots|score|review)$/.test(id)&&$(id)){
+    const section=$(id).closest('details');if(section)section.open=true;$(id).scrollIntoView();
+  }
+}
+async function load(){
+  data=await request();render();
+  if(selected)await kit(selected,upload,false);
+  message();
+}
+document.addEventListener('change',e=>{
+  if(e.target.name==='candidate_id'){
+    const t=data.topics.find(x=>x.candidate_id===e.target.value);
+    const category=e.target.form.elements.topic;
+    if(t?.news)category.value='news';else if(category.value==='news')category.value='other'
+  }
+  if(e.target.name==='date'){
+    const form=e.target.form,row=data.state.activity[e.target.value];
+    form.elements.minutes.value=row?.minutes??'';form.elements.comments.value=row?.comments??'';
+  }
+});
+document.addEventListener('submit',async e=>{
+  e.preventDefault();const form=e.target;
+  if(form.id==='preview'){
+    location.assign('growth?topic='+encodeURIComponent(form.elements.cid.value));return;
+  }
+  if(!form.dataset.save||form.dataset.busy)return;
+  form.dataset.busy='1';
+  const button=form.querySelector('button');button.disabled=true;
+  const kind=form.dataset.save;
+  const body=Object.fromEntries(new FormData(form));
+  if(kind==='link'){
+    const m=body.permalink.trim().match(/^https:\/\/(?:www\.)?instagram\.com\/(?:reel|p)\/([\w-]+)\/?(?:[?#].*)?$/i);
+    if(!m){button.disabled=false;delete form.dataset.busy;message('Use the link to the individual Instagram Reel.');return}
+    body.shortcode=m[1];delete body.permalink;
+  }
+  for(const input of form.querySelectorAll('[type=number]'))body[input.name]=input.value===''?null:input.valueAsNumber;
+  if(kind==='review'){
+    body.flags=['major_event','paid','profile_change','outside_post'].filter(x=>body[x]);
+    body.flags.forEach(x=>delete body[x]);body.paused=!!body.paused;
+    body.sustainable=body.sustainable==='unknown'?null:body.sustainable==='true';
+  }
+  for(const key of ['approved','organic'])if(key in body)body[key]=body[key]==='true';
+  let saved=false;
+  try{
+    message('Saving your '+kind+' changes…');
+    if(kind==='plan')message('Checking available scripts, recordings and matched weeks…');
+    const result=await request('/'+kind,{...body,revision:data.state.revision});saved=true;
+    message('Checking the saved campaign…');await load();
+    if(body.slot_id&&$(body.slot_id)){$(body.slot_id).closest('details').open=true;$(body.slot_id).scrollIntoView({block:'center'})}
+    else if(kind==='footage')$('kit').scrollIntoView();
+    if(kind==='plan'){
+      if(data.state.revision<result.revision||result.added.some(k=>!data.state.assignments[k]))throw Error('The plan changed. Reopen the campaign.');
+      const gaps=Object.entries(result.unfilled||{});
+      if(gaps.length){
+        const panel=document.createElement('details');panel.open=true;
+        panel.innerHTML='<summary>Slots to review</summary>'+list(gaps.map(([id,why])=>id+' · '+why));
+        $('recordingPlan').append(panel);
+      }
+      $('recordingPlan').scrollIntoView();
+      message(result.added.length+' assigned. '+gaps.length+' still open.',true);
+    } else message('Saved and verified.',true);
+  }catch(err){message((saved?'Saved. Refresh to verify. ':'')+err.message)}
+  finally{button.disabled=false;delete form.dataset.busy}
+});
+const params=new URLSearchParams(location.search);
+window.addEventListener('hashchange',expand);
+selected=params.get('topic')||'';upload=params.get('upload')||'';
+load().then(()=>{if(selected)$('kit').scrollIntoView();else expand()}).catch(e=>message(e.message));
+</script></body></html>

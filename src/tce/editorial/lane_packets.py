@@ -22,6 +22,8 @@ import json
 import re
 from typing import Any
 
+from tce.editorial.common import citation_moment_ids
+
 PROMPT_VERSION = "lane_packet.v1"
 SLOT = "[הסיפור שלך כאן]"
 MAX_WORDS_PER_LINE = 16
@@ -198,6 +200,109 @@ _LANE_RULES = {
     ),
 }
 
+
+# 17-Dec: the two family_home profiles. The evidence is the idea as SHE approved it in her
+# pillar document: what the video says, and the question that brings back her true story.
+def _pillar_rule(key: str, about: str) -> str:
+    return (
+        f"THIS IDEA'S LANE: {key}. One of her own content pillars: {about}. The idea and its "
+        "evidence are the text she approved herself, so what it says the video explains, you "
+        "may explain, simply and in her voice, and nothing beyond it. Her own true story is "
+        "hers: you do not know what happened, so you never write it. Never a first-person past "
+        "tense sentence about a family or a client. When the script has a story line (see the "
+        "length), lead into it with one or two short questions that help her remember, and "
+        "close with a general truth, never an event. interviewer_prompt is the one memory "
+        "question she answers on camera."
+    )
+
+
+_LANE_RULES.update({
+    "family_decision": _pillar_rule(
+        "family_decision", "how a French family reaches its yes to Israel, at its own pace"),
+    "why_israel_now": _pillar_rule(
+        "why_israel_now", "the life a family finds in Israel and how it knows its right moment"),
+    "family_questions": _pillar_rule(
+        "family_questions", "a question French families ask her, and her calm, simple answer"),
+    "buying_steps": _pillar_rule(
+        "buying_steps", "one step of buying a home or getting a mortgage in Israel, in everyday "
+        "words"),
+    "homes_they_love": _pillar_rule(
+        "homes_they_love", "a real project or city French families like, and whom it suits"),
+    "after_the_keys": _pillar_rule(
+        "after_the_keys", "life after the keys, and how a good plan holds up in real life"),
+})
+for _own in ("her_ideas_fr", "her_ideas_he"):
+    _LANE_RULES[_own] = (
+        f"THIS IDEA'S LANE: {_own}. An idea she said herself; the evidence is her own words. "
+        "Keep it hers: her point, her words where she gave them, in the order that lands best. "
+        "Never add a fact, an event, a family or a quote she did not say. Where the idea leans "
+        "on a story she only mentioned, leave the story line for her to tell it."
+    )
+
+
+def length_rule(cand: Any, lane: str) -> str:
+    """What a planned length asks of the script, for a profile that plans lengths (17-Dec)."""
+    from tce.editorial.lane_profile import planned_length, profile_for_lane
+
+    kind = planned_length(cand)
+    profile = profile_for_lane(lane)
+    if not kind or profile is None or not profile.length_words:
+        return ""
+    low, high = profile.length_words[kind]
+    slot = profile.story_slot
+    middle = f"Write {low + (high - low) // 4}-{high - (high - low) // 4} spoken words"
+    shape = {
+        "short": (
+            "SHORT VIDEO, 20-30 seconds. One thought, said straight: the line that opens it, "
+            f"what is true, and the line that lands it. No {slot} line: there is no room for a "
+            "story. 6-10 lines."
+        ),
+        "medium": (
+            "MEDIUM VIDEO, about one minute. One complete point: the question or the situation, "
+            f"two or three things that matter, one line that is exactly {slot} where she gives "
+            "her real example in a sentence or two, and the thought it leaves. 10-16 lines."
+        ),
+        "regular": (
+            "REGULAR VIDEO, two to three minutes. The whole picture: where the family stands, "
+            "what they weigh, what helps, one line that is exactly "
+            f"{slot} where she tells her real story for up to a minute, and what it teaches "
+            "anyone watching. 20-34 lines."
+        ),
+    }[kind]
+    return f"LENGTH: {shape} {middle}, not counting {slot} (never under {low} or over {high})."
+
+
+def spoken_words(phrases: list[str], slot: str) -> int:
+    return sum(
+        bool(re.search(r"\w", token))
+        for line in phrases
+        for token in line.replace(slot, " ").split()
+    )
+
+
+def length_errors(clean: dict[str, Any], lane: str, kind: str) -> list[str]:
+    """A written script against the length planned for its idea. Empty = it fits."""
+    from tce.editorial.lane_profile import profile_for_lane
+
+    profile = profile_for_lane(lane)
+    if not kind or profile is None or not profile.length_words:
+        return []
+    phrases = list(clean.get("script_phrases") or [])
+    slot = profile.story_slot
+    low, high = profile.length_words[kind]
+    words = spoken_words(phrases, slot)
+    errors = []
+    if not low <= words <= high:
+        errors.append(f"a {kind} script needs {low}-{high} spoken words, got {words}")
+    slots = sum(1 for p in phrases if slot in p)
+    wanted = 0 if kind == "short" else 1
+    if slots != wanted:
+        errors.append(
+            f"a {kind} script has no {slot} line" if wanted == 0
+            else f"a {kind} script has exactly one line {slot} where her own story goes"
+        )
+    return errors
+
 _HOOK_RULE = (
     "- hook_options: exactly three openings, ranked best first, the way he opens when he "
     "talks to a friend: a plain, spoken first line that makes a viewer at an event stop "
@@ -332,10 +437,22 @@ def build_prompt(cand: Any, lane: str, post_rules: str = "") -> str:
     for item, fallback in zip(evidence, allowed, strict=False):
         if not item["moment_id"]:
             item["moment_id"] = fallback
+    if not allowed:
+        # T-29312: no stored moment ids, so show each citation's own source reference
+        # rather than an empty id the writer would copy and the validator refuse.
+        refs = [
+            ref
+            for c, ref in zip(cand.citations_private or [], citation_moment_ids(cand), strict=False)
+            if isinstance(c, dict)
+        ]
+        for item, ref in zip(evidence, refs, strict=False):
+            item["moment_id"] = item["moment_id"] or ref
     parts = []
     if post_rules:
         parts.append("HIS POST RULES (they always win):\n" + post_rules)
     parts.append(f"LANE: {lane}")
+    if length := length_rule(cand, lane):
+        parts.append(length)
     parts.append(
         "SELECTED IDEA:\n"
         + json.dumps(
@@ -360,11 +477,24 @@ def build_prompt(cand: Any, lane: str, post_rules: str = "") -> str:
 
 # A narrated event in any lane: unambiguous first-person past tense openers. Narrower
 # than lane_profile._INVENTED_MEMORY so "what I would change" (magic_clip) stays legal.
+# 8-Dec: a woman's Hebrew ("אני זוכרת") and the French openers.
 _INVENTED_EVENT = re.compile(
     r"(?:\b(?:I once|I remember|happened to me|last (?:week|month|year) I|"
     r"at (?:a|one) (?:wedding|event|show) I)\b|"
-    r"(?<![֐-׿])(?:קרה לי|זכור לי|אני זוכר|פעם אחת|באחת ההופעות|בהופעה אחת|"
-    r"בחתונה אחת|באירוע אחד|הופעתי)(?![֐-׿]))",
+    r"(?<![֐-׿])(?:קרה לי|זכור לי|אני זוכרת|אני זוכר|פעם אחת|באחת ההופעות|בהופעה אחת|"
+    r"בחתונה אחת|באירוע אחד|הופעתי)(?![֐-׿])|"
+    r"\b(?:je me souviens|je m['’]en souviens|je me rappelle|je m['’]en rappelle|"
+    r"(?:ça|cela|il|elle) m['’]est arrivée?|(?:un jour|une fois),? j['’](?:ai|étais)|"
+    r"(?:la semaine dernière|le mois dernier|l['’]année dernière|l['’]an dernier),? j['’])(?!\w))",
+    re.IGNORECASE,
+)
+# 17-Dec (the family_home profiles): the word "price" is their subject, a figure is not. Any
+# number beside a currency or a percent sign, spelled "million" included, in three languages.
+_FIGURE = re.compile(
+    r"(?:[₪€$%٪]\s?\d|\d[\d.,\s]*\s?(?:[₪€$%٪]|(?:k|millions?|milliers|mille|shekels?|euros?|"
+    r"pour cent|percent)\b|(?:ש\"ח|שקל|אלף|מיליון|אחוז|יורו))|"
+    r"(?<![֐-׿])(?:אלף|אלפי|מיליון|מיליוני|חצי מיליון) (?:שקל|ש\"ח|יורו)|"
+    r"\b(?:mille|cent|million|millions) (?:de )?(?:shekels?|euros?)\b)",
     re.IGNORECASE,
 )
 # Hebrew words take one-letter prefixes (ה, ב, ל, ו, כ, ש, מ): "המחיר", "בתקציב".
@@ -373,8 +503,9 @@ _MONEY = re.compile(
     r"(?<![֐-׿])[הבלוכשמ]?(?:שקלים|ש\"ח|מחיר|מחירים|תקציב|חובות|תזרים|משכורת)(?![֐-׿]))",
     re.IGNORECASE,
 )
+# 17-Dec: "what did they write to me" is a question about her own mail, never an ask.
 _ASK_HE = re.compile(
-    r"(?<![֐-׿])ו?(?:כתבו לי|תכתבו לי|שלחו לי|תשלחו לי|כתבו בתגובות|תכתבו בתגובות|"
+    r"(?<![֐-׿])(?<!מה )(?<!מי )(?<!איך )ו?(?:כתבו לי|תכתבו לי|שלחו לי|תשלחו לי|כתבו בתגובות|תכתבו בתגובות|"
     r"תגיבו|עקבו|תעקבו|הירשמו|תירשמו|לינק בביו|קישור בביו|דברו איתי)(?![֐-׿])"
 )
 
@@ -389,11 +520,11 @@ def _he_words(*words: str) -> re.Pattern[str]:
 
 
 _EVENT_HE = _he_words(
-    "קרה לי", "זכור לי", "אני זוכר", "פעם אחת", "באחת ההופעות", "בהופעה אחת",
+    "קרה לי", "זכור לי", "אני זוכרת", "אני זוכר", "פעם אחת", "באחת ההופעות", "בהופעה אחת",
     "בחתונה אחת", "באירוע אחד", "הופעתי",
 )
 _MEMORY_HE = _he_words(
-    "הופעתי", "הייתי", "קרה לי", "זכור לי", "אני זוכר", "פעם אחת", "באחת ההופעות",
+    "הופעתי", "הייתי", "קרה לי", "זכור לי", "אני זוכרת", "אני זוכר", "פעם אחת", "באחת ההופעות",
     "בהופעה אחת", "בחתונה אחת", "באירוע אחד", "ראיתי", "אמרתי", "עשיתי", "ניחשתי",
     "גיליתי", "פגשתי",
 )
@@ -412,7 +543,13 @@ def method_hit(text: str) -> re.Match[str] | None:
 
 def lane_errors(clean: dict[str, Any], lane: str) -> list[str]:
     """What breaks a lane rule in code. Empty = the packet may be saved."""
-    from tce.editorial.lane_profile import _INVENTED_MEMORY, PERFORMER, SEED_KIND, profile_for_lane
+    from tce.editorial.lane_profile import (
+        _INVENTED_MEMORY,
+        PERFORMER,
+        PILLAR_KINDS,
+        SEED_KIND,
+        profile_for_lane,
+    )
 
     profile = profile_for_lane(lane) or PERFORMER
     checks = profile.code_checks
@@ -454,6 +591,13 @@ def lane_errors(clean: dict[str, Any], lane: str) -> list[str]:
         if hit:
             errors.append(f"mentions money ('{hit.group(0)}'); never money or prices")
             break
+    for text in public if "figures" in checks else []:
+        hit = _FIGURE.search(text)
+        if hit:
+            errors.append(
+                f"states a figure ('{hit.group(0).strip()}'); never a price, a rate or a percentage"
+            )
+            break
     for text in public:
         hit = _ASK_HE.search(text)
         if hit:
@@ -485,18 +629,39 @@ def lane_errors(clean: dict[str, Any], lane: str) -> list[str]:
             errors.append(f"a {lane} script is built from questions: at least two lines ask")
         if "?" not in str(clean.get("interviewer_prompt") or ""):
             errors.append(f"interviewer_prompt must be the memory question {who} answers")
+    if lane_def is not None and lane_def.source_kind in PILLAR_KINDS:
+        own = profile.possessive
+        if sum(1 for p in phrases if slot in p) > 1:
+            errors.append(f"a {lane} script has at most one line {slot} where {own} own story goes")
+        for text in public:
+            bare = text.replace(slot, " ")
+            hit = _INVENTED_MEMORY.search(bare) or _MEMORY_HE.search(bare)
+            if hit:
+                errors.append(
+                    f"narrates an event as {own} ('{hit.group(0)}'); {own} own story is "
+                    f"{own}s to tell"
+                )
+                break
+        if "?" not in str(clean.get("interviewer_prompt") or ""):
+            errors.append(f"interviewer_prompt must be the memory question {who} answers")
     # One error per rule is enough to refuse; keep the list short and readable.
     return list(dict.fromkeys(errors))
 
 
-def validate(data: Any, lane: str, *, news_terms: list[str] | None = None) -> dict[str, Any]:
-    """The owner's shape rules (no LinkedIn post), then the lane's own rules."""
+def validate(
+    data: Any, lane: str, *, news_terms: list[str] | None = None, length: str = ""
+) -> dict[str, Any]:
+    """The owner's shape rules (no LinkedIn post), then the lane's own rules.
+
+    `length`: the planned length of the idea (lane_profile.planned_length), checked only
+    when the script is first written; a later edit of hers may make it any length.
+    """
     from tce.editorial.packets import PacketValidationError, validate_packet_output
 
     clean = validate_packet_output(
         data, news_terms=news_terms, forbid_asks=True, require_linkedin=False
     )
-    problems = lane_errors(clean, lane)
+    problems = lane_errors(clean, lane) + length_errors(clean, lane, length)
     if problems:
         raise PacketValidationError("; ".join(problems))
     return clean

@@ -41,7 +41,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tce.api.private_access import require_private_workspace, scoped_editor_workspace
+from tce.api.private_access import require_private_workspace, scoped_editor_workspace, solo_allowed
 from tce.db.session import get_db
 from tce.editorial.agent_talk_topics import talk_topic
 from tce.models.editorial import RecordingUpload
@@ -170,10 +170,11 @@ async def create_agent_talk(
     db: AsyncSession = Depends(get_db),
 ):
     # 12-Oct: a take with no script is the owner's first, until Ziv says a client gets it.
+    # 17-Dec: a workspace whose lane profile has it may (private_access.solo_allowed).
     if (
         agent_talks.is_solo(body.agent)
-        and not settings.production_solo_for_clients
-        and scoped_editor_workspace(request.headers.get("x-tce-editor-key")) is not None
+        and (client_ws := scoped_editor_workspace(request.headers.get("x-tce-editor-key"))) is not None
+        and not solo_allowed(client_ws)
     ):
         raise HTTPException(status_code=403, detail="Recording without a script is not on for this workspace yet")
     try:

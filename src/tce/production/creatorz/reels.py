@@ -33,7 +33,7 @@ from typing import Any
 from tce.production.creatorz.engine.creatorz_reel import compose_plan
 from tce.production.creatorz.engine.creatorz_reel import cut as engine_cut
 from tce.production.creatorz.engine.creatorz_reel import plan as engine_plan
-from tce.production.retakes import CAPTION_GAP_S, EDIT_FPS
+from tce.production.retakes import CAPTION_GAP_S, EDIT_FPS, join_split_words
 from tce.settings import settings
 
 _log = logging.getLogger(__name__)
@@ -111,6 +111,13 @@ def with_picture_files(
     missing: list[str] = []
     kept: list[tuple[int, dict[str, Any]]] = []
     for i, m in enumerate(moments):
+        m = {k: v for k, v in m.items() if k != "price_image"}
+        if m.get("type") == "headline" and m.get("price_picture"):
+            image = files.get(m["price_picture"])
+            if image and image.is_file():
+                m["price_image"] = str(image.resolve())
+            else:
+                missing.append(str(m["price_picture"]))
         if m.get("type") == "insert":
             path = files.get(m.get("picture"))
             if path is None or not path.is_file():
@@ -171,13 +178,18 @@ def bed_for(upload_id: uuid.UUID) -> str | None:
     return str(beds[int(hashlib.sha256(str(upload_id).encode()).hexdigest(), 16) % len(beds)])
 
 
-def engine_words(plan_words: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The plan's kept words as the engine reads them. "[sound]" marks a noise, not a word."""
-    return [
+def engine_words(
+    plan_words: list[dict[str, Any]], language: str = "en", anchors: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """The plan's kept words as the engine reads them. "[sound]" marks a noise, not a word.
+    In a French workspace a word the recogniser split ("d" + "'acheter") is one word, so
+    its caption reads "d'acheter" (8-Dec); a word a caption note starts on stays its own."""
+    words = [
         {"text": str(w["text"]), "start_s": float(w["start"]), "end_s": float(w["end"])}
         for w in plan_words
         if str(w.get("text") or "").strip() and str(w.get("text")) != "[sound]"
     ]
+    return join_split_words(words, language, anchors)
 
 
 def shots_for(keep: list[list[float]], words: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -263,6 +275,44 @@ def moments_key(
     return hashlib.sha256(body.encode()).hexdigest()[:20]
 
 
+def _opening_moments(opening, keep, moments):
+    """Keep a saved decorative headline from replacing the selected hook and its speech."""
+    if not opening or opening.get("state") != "ready" or opening.get("id") not in {
+        "punch-in", "big-number", "window-grow", "comment-answer", "outline-behind-title",
+    }:
+        return moments
+    starts, elapsed = [], 0.0
+    for a, b in keep:
+        starts.append(elapsed)
+        elapsed += b - a
+    omit = set()
+    for i, m in enumerate(moments):
+        if m.get("type") != "headline" or any(m.get(k) for k in (
+            "trend_cue", "beat_grid", "book_title", "price_picture", "price_image",
+        )) or m.get("text") in (opening.get("format_labels") or ()):
+            continue
+        at = m.get("at")
+        pick = at.get("pick") if isinstance(at, dict) else None
+        if isinstance(pick, int) and 0 <= pick < len(starts):
+            stop = 4.0 if opening["id"] == "big-number" else min(opening.get("end_s", 3.0), 4.0)
+            if starts[pick] >= stop:
+                continue
+            # Do not suppress a later headline in a long unbroken shot.
+            if starts[pick] + keep[pick][1] - keep[pick][0] > stop:
+                token = str(at.get("word", "")).casefold().strip(".,!?")
+                if not any(starts[pick] <= w["s"] < stop and
+                           w["text"].casefold().strip(".,!?") == token for w in opening.get("words", [])):
+                    continue
+            omit.add(i)
+    if not omit:
+        return moments
+    omit.update(i for i, m in enumerate(moments) if m.get("type") == "strike" and m.get("target") in omit)
+    retained = {i: m for i, m in enumerate(moments) if i not in omit}
+    index = {old: new for new, old in enumerate(retained)}
+    return [dict(m, target=index[m["target"]]) if m.get("type") == "strike" and m.get("target") in index
+            else m for m in retained.values()]
+
+
 def reel_plan(
     *, src: Path, words_path: Path, keep: list[list[float]], lang: str, work: Path,
     moments: list[dict[str, Any]], punchline: int | None, bed: str | Path | None,
@@ -290,7 +340,7 @@ def reel_plan(
         "work": str(work),
         "out": str(Path(work) / "reel.mp4"),
         "picks": [{"span": [s, e]} for s, e in keep],
-        "moments": moments,
+        "moments": _opening_moments(studio_opening, keep, moments),
         "punchline": punchline,
         "bed": str(bed) if bed else None,
         "length_range": [5, 3600],  # a full edit, not a 40 second reel
@@ -300,7 +350,7 @@ def reel_plan(
 # ---------------------------------------------------------------- the moments
 _COMMON = {"at", "until", "sound", "gain"}
 _ALLOWED: dict[str, set[str]] = {
-    "headline": _COMMON | {"text", "color", "look", "place", "size", "check"},
+    "headline": _COMMON | {"text", "color", "look", "place", "size", "check", "book_title", "beat_grid", "trend_cue"},
     "strike": {"target", "at", "until", "sound", "gain"},
     "pair": _COMMON | {"light", "bold", "color", "size", "bold_at"},
     "badge": _COMMON | {"text", "color", "side"},
@@ -314,7 +364,7 @@ _ALLOWED: dict[str, set[str]] = {
     "riser": {"into", "gain"},
     "sound": {"name", "at", "gain"},
     # 11-Nov: one of his own pictures, by its id; the file is found at render time, never named by the writer
-    "insert": {"at", "until", "picture", "source_credit"},
+    "insert": {"at", "until", "picture", "source_credit", "response_at"},
 }
 # The engine draws white or the video's ONE accent color (10-Nov: five glowing colors in one video read as
 # cheap). The old color names are still accepted from saved plans; each means "accent".
@@ -354,8 +404,9 @@ def _missing(m: dict[str, Any]) -> str | None:
             return f"it has no {field}"
     if kind == "sound" and m["name"] not in _SOUNDS:
         return f"there is no sound called {m['name']}"
+    max_chars = 120 if kind == "headline" and m.get("book_title") is True else 40
     for field in ("text", "bold"):
-        if isinstance(m.get(field), str) and len(m[field]) > 40:
+        if isinstance(m.get(field), str) and len(m[field]) > max_chars:
             return f"its {field} is too long for the screen"
     if kind == "card_list" and not (isinstance(m["items"], list) and 1 <= len(m["items"]) <= 6):
         return "a list card holds 1 to 6 lines"
@@ -524,13 +575,16 @@ MOMENTS_SCHEMA: dict[str, Any] = {
 }
 
 
+_LANGUAGE_NAMES = {"he": "Hebrew", "fr": "French"}  # 8-Dec: a French workspace's lines are French
+
+
 def moments_prompt(shots: list[dict[str, Any]], lang: str, pictures: list[dict[str, Any]] = ()) -> str:
     lines = [
         f"[{s['pick']}] ({s['out_out'] - s['out_in']:.1f}s) {s['text']}" for s in shots if s.get("text")
     ]
     length = shots[-1]["out_out"] if shots else 0.0
     text = (
-        f"Language: {'Hebrew' if lang == 'he' else 'English'}. The video is {length:.0f} seconds long, so about "
+        f"Language: {_LANGUAGE_NAMES.get(lang, 'English')}. The video is {length:.0f} seconds long, so about "
         f"{max(1, round(length / 3.5))} moments.\n\nLines:\n" + "\n".join(lines)
     )
     if pictures:
@@ -581,7 +635,7 @@ def _hole_sentences(holes: list[tuple[float, float]], shots: list[dict[str, Any]
 
 async def get_moments(
     shots: list[dict[str, Any]], lang: str, ask: Ask, pictures: list[dict[str, Any]] = (), hook: Any = None,
-    fmt: Any = None,
+    fmt: Any = None, style: str = "",
 ) -> dict[str, Any]:
     """The writer's moments, checked. Anything wrong goes back once with the exact reasons,
     a stretch with nothing on screen included; after that the good ones go ahead and the
@@ -589,10 +643,14 @@ async def get_moments(
 
     With `hook` (the hook library's pick for this topic, T-25711) the writer is asked to
     open with it, and the opening is put in by rule when its answer does not. With `fmt`
-    (a trend format on the topic, T-25834) each of its words goes on screen as he says it."""
+    (a trend format on the topic, T-25834) each of its words goes on screen as he says it.
+    `style` is the block of his style examples (style_examples.directive, T-28115); a trend
+    format is its own recipe, so with `fmt` the style block is left out."""
     from tce.hooks import edit_open, format_edit
 
     prompt = moments_prompt(shots, lang, pictures) + edit_open.directive(hook, list(pictures)) + format_edit.directive(fmt)
+    if style and fmt is None:
+        prompt += style
     try:
         answer = await ask(prompt, MOMENTS_SYSTEM, MOMENTS_SCHEMA, 0)
     except CreatorzFailed:
@@ -619,6 +677,11 @@ async def get_moments(
             now = (len(quiet_gaps(better, shots, lang)) if better else 10**6, -len(better))
             if now <= was:
                 moments, answer = better, second
+    for moment in moments:
+        moment.pop("trend_cue", None)
+        moment.pop("beat_grid", None)
+        moment.pop("book_title", None)
+        moment.pop("response_at", None)
     opening = ""
     if hook is not None:
         opened, opening = edit_open.ensure_opening(moments, shots, hook, list(pictures))
@@ -643,7 +706,9 @@ async def get_moments(
                 sentence = ("Applied " + ", ".join(kept) + ". " if kept else "") + (
                     "Could not place " + ", ".join(rejected) + " at its required time."
                 )
-        if fmt.id == "sourced-reaction" and fmt.asset_mode != "owned":
+        # Only the explicitly cleared source may ever become a reaction insert.
+        # Scrub writer suggestions even when an upload is missing or ambiguous.
+        if fmt.id == "sourced-reaction":
             moments = [m for m in moments if m.get("type") != "insert"]
         extra, finish = format_edit.finishing(fmt, shots, list(pictures), moments)
         if extra:
@@ -678,6 +743,14 @@ _PROGRESS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^backdrop: scene (\d+)/(\d+) kept real"), r"new backgrounds, scene \1 of \2 keeps its real background"),
     (re.compile(r"^backdrop: joined (\d+)/(\d+)"), r"new backgrounds on \1 of \2 scenes, putting the picture back together"),
 ]
+
+
+# 14-Dec (James, new-client test): "preparing the footage" stood for most of a 7-minute
+# change, with nothing saying how long or whether he could leave. It runs on the server.
+PREPARING = ("Creatorz style: preparing the footage. This takes several minutes (about 7 the "
+             "last time we timed it); you can leave this page, it keeps going.")
+WAITING_TURN = ("Creatorz style: waiting for the video ahead of this one to finish; you can leave "
+                "this page, it starts by itself.")
 
 
 def progress_sentence(line: str) -> str | None:
@@ -823,6 +896,10 @@ async def render_reel(
 ) -> ReelResult:
     work = Path(work)
     work.mkdir(parents=True, exist_ok=True)
+    if any(m.get("beat_grid") == 120 for m in moments):
+        from tce.hooks import montage
+
+        bed = str(await montage.beat_bed(work))
     words_path = work / "words.json"
     plan_path = work / "plan.json"
     words_path.write_text(json.dumps(words, ensure_ascii=False), encoding="utf-8")
@@ -839,9 +916,9 @@ async def render_reel(
         encoding="utf-8",
     )
     if _one_render.locked():
-        await on_status("Creatorz style: waiting for the video ahead of this one to finish")
+        await on_status(WAITING_TURN)
     async with _one_render:
-        await on_status("Creatorz style: preparing the footage")
+        await on_status(PREPARING)
         tail = await _run_engine(plan_path, work, on_status, backdrop)
     out, voice = work / "reel.mp4", work / "voice.wav"
     if not out.exists() or out.stat().st_size == 0 or not voice.exists():

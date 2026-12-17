@@ -21,9 +21,19 @@ from tests.unit import test_recording_studio_mobile as mobile
 from tests.unit.test_editorial_packets import good_output
 from tests.unit.test_hebrew_studio_screens import server  # noqa: F401 - fixture
 from tests.unit.test_recording_studio_mobile import studio  # noqa: F401 - fixture
-from tests.unit.test_recording_studio_walk_safety import LANDSCAPE_CAMERA, _record, _studio_page
+from tests.unit.test_recording_studio_walk_safety import LANDSCAPE_CAMERA, _record, _studio_page as _enter_studio
 
 pytest.importorskip("playwright.sync_api")
+
+
+def _studio_page(pw, base, *scripts):
+    browser, context, page = _enter_studio(pw, base, *scripts)
+    # The numbered phrases can trigger a Big number suggestion before the
+    # teleprompter opens. Acknowledge the same guidance a creator sees.
+    if page.locator("#visualHookSheet").is_visible():
+        page.tap("#visualHookReady")
+        page.wait_for_selector("#visualHookSheet", state="hidden")
+    return browser, context, page
 
 
 def _settings(page):

@@ -19,11 +19,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import load_only
 
 from tce.db.workspace_filter import workspace_language
 from tce.editorial import status as job_status
 from tce.editorial.common import current_week_start, open_session
+from tce.editorial.lane_profile import PILLAR_KINDS
 from tce.models.editorial import EvidenceMoment, EvidenceSource, TopicCandidate
 
 logger = structlog.get_logger()
@@ -34,6 +36,14 @@ KIND_RESEARCH = "idea_research"
 MAX_RESEARCH_URLS = 6
 MAX_RESEARCH_IDEAS = 3
 SEED_DAYS = 21
+# T-27536 (Ziv, 5-Dec): "I need it to be 180 days." The furthest a hunt in his calls or
+# commits looks back. Past it the spoken result says so; it never trims quietly.
+MAX_DAYS = 180
+BUILD_MAX_DAYS = 300
+# How many of his calls or commit groups one hunt reads. He logs about 70 commit
+# groups a day, so these are spread across the whole window he asked for, never
+# just the newest (which was about one day of commits).
+MAX_SOURCES_READ = 60
 
 # 27-Sep: "research new topics, decide how many, choose a specific type of videos".
 # A topic's type (its lane) is a fact of its evidence, so each type is found where
@@ -50,13 +60,19 @@ OWNER_KINDS = ("any", "news", "coaching", "build")
 # 05-Nov: the clown_poet workspace (Chris) the same way: creativity and play in the news,
 # his parent-and-artist prompts and typewriter and poem pages as evergreen.
 # 06-Nov: the wedding_coach demo workspace (a fictional creator) the same way.
+# 17-Dec: the two family_home workspaces: the prompts of each one's three approved pillars.
 LANE_KINDS = ("trend_reaction", "magic_clip", "behind_scenes",
               "in_the_wild", "from_teaching", "practice_room",
               "taming_fire", "sacred_flame", "keeper_of_flame",
               "smart_ideas", "from_my_courses", "coaching_room",
               "parent_artist", "creative_life", "typewriter_poetry",
-              "dance_floor_stories", "wedding_news", "party_craft")
-KINDS = OWNER_KINDS + LANE_KINDS
+              "dance_floor_stories", "wedding_news", "party_craft",
+              "family_decision", "why_israel_now", "family_questions",
+              "buying_steps", "homes_they_love", "after_the_keys")
+# 17-Dec: a workspace whose lanes are all pillars has no news lane and no web search, so
+# "any" (and "news") reads the prompts of every pillar it has.
+ALL_PILLARS = "all_pillars"
+KINDS = (*OWNER_KINDS, *LANE_KINDS, ALL_PILLARS)
 KIND_LABEL = {"any": "", "news": "news", "coaching": "coaching", "build": "build",
               "trend_reaction": "trend", "magic_clip": "clip", "behind_scenes": "story",
               "in_the_wild": "negotiation", "from_teaching": "teaching",
@@ -66,24 +82,36 @@ KIND_LABEL = {"any": "", "news": "news", "coaching": "coaching", "build": "build
               "coaching_room": "coaching", "parent_artist": "parent and artist",
               "creative_life": "creative life", "typewriter_poetry": "typewriter poetry",
               "dance_floor_stories": "dance floor", "wedding_news": "wedding news",
-              "party_craft": "party craft"}
+              "party_craft": "party craft", "family_decision": "family decision",
+              "why_israel_now": "why Israel now", "family_questions": "family questions",
+              "buying_steps": "buying steps", "homes_they_love": "homes they love",
+              "after_the_keys": "after the keys", ALL_PILLARS: ""}
 KIND_SOURCES = {"coaching": ("fathom_meeting",), "build": ("github_commit_group",),
                 "magic_clip": ("curated_clip",), "behind_scenes": ("story_seed",),
                 "from_teaching": ("curated_clip",), "practice_room": ("story_seed",),
                 "sacred_flame": ("curated_clip",), "keeper_of_flame": ("story_seed",),
                 "from_my_courses": ("curated_clip",), "coaching_room": ("story_seed",),
                 "parent_artist": ("story_seed",), "typewriter_poetry": ("curated_clip",),
-                "dance_floor_stories": ("story_seed",), "party_craft": ("curated_clip",)}
+                "dance_floor_stories": ("story_seed",), "party_craft": ("curated_clip",),
+                "family_decision": ("pillar_one",), "why_israel_now": ("pillar_two",),
+                "family_questions": ("pillar_three",), "buying_steps": ("pillar_one",),
+                "homes_they_love": ("pillar_two",), "after_the_keys": ("pillar_three",),
+                ALL_PILLARS: PILLAR_KINDS}
 KIND_WHERE = {"coaching": "calls", "build": "commits", "magic_clip": "clips",
               "behind_scenes": "story seeds", "from_teaching": "teaching pages",
               "practice_room": "practice prompts", "sacred_flame": "fire history pages",
               "keeper_of_flame": "story prompts", "from_my_courses": "course lessons",
               "coaching_room": "coaching prompts", "parent_artist": "parent and artist prompts",
               "typewriter_poetry": "typewriter and poem pages",
-              "dance_floor_stories": "dance floor prompts", "party_craft": "party craft pages"}
+              "dance_floor_stories": "dance floor prompts", "party_craft": "party craft pages",
+              **dict.fromkeys(("family_decision", "why_israel_now", "family_questions",
+                               "buying_steps", "homes_they_love", "after_the_keys",
+                               ALL_PILLARS), "pillar prompts")}
 EVERGREEN_KINDS = ("magic_clip", "behind_scenes", "from_teaching", "practice_room",
                    "sacred_flame", "keeper_of_flame", "from_my_courses", "coaching_room",
-                   "parent_artist", "typewriter_poetry", "dance_floor_stories", "party_craft")
+                   "parent_artist", "typewriter_poetry", "dance_floor_stories", "party_craft",
+                   "family_decision", "why_israel_now", "family_questions",
+                   "buying_steps", "homes_they_love", "after_the_keys", ALL_PILLARS)
 # A lane workspace's "news" is its news lane.
 NEWS_LANES = ("trend_reaction", "in_the_wild", "taming_fire", "smart_ideas", "creative_life",
               "wedding_news")
@@ -96,11 +124,18 @@ def kinds_for(ws: uuid.UUID | str | None) -> tuple[str, ...]:
     profile = profile_for(ws)
     if profile is None:
         return OWNER_KINDS
-    return ("any", *[k for k in LANE_KINDS if k in profile.lane_keys])
+    kinds = ("any", *[k for k in LANE_KINDS if k in profile.lane_keys])
+    return kinds if profile.has_news_lane else (*kinds, ALL_PILLARS)
 
 
 def resolve_kind(ws: uuid.UUID | str | None, kind: str) -> str:
-    """A lane workspace's \"news\" is its news lane; owners' kinds pass through."""
+    """A lane workspace's \"news\" is its news lane; owners' kinds pass through.
+
+    With no news lane there is nothing to look for on the web: "any" and "news" read the
+    prompts of every pillar.
+    """
+    if kind in ("any", "news") and ALL_PILLARS in kinds_for(ws):
+        return ALL_PILLARS
     if kind == "news":
         lane = next((k for k in NEWS_LANES if k in kinds_for(ws)), None)
         if lane is not None:
@@ -166,6 +201,7 @@ async def record_spoken_idea(
     angle: str | None = None,
     by: str = "voice",
     call_id: str | None = None,
+    video_format: str | None = None,
     now: datetime | None = None,
 ) -> tuple[EvidenceSource, EvidenceMoment]:
     """His words, kept verbatim, as one evidence source with one moment.
@@ -193,7 +229,8 @@ async def record_spoken_idea(
         revision=1,
         fetch_status="ok",
         payload_private={"said": said, "idea": idea, "angle": angle, "call_id": call_id},
-        meta={"origin": "voice_idea", "run_id": str(run_id), "by": by, "call_id": call_id},
+        meta={"origin": "voice_idea", "run_id": str(run_id), "by": by, "call_id": call_id,
+              **({"video_format": video_format} if video_format else {})},
     )
     session.add(source)
     await session.flush()
@@ -252,6 +289,7 @@ async def run_spoken_idea(
     source_id: uuid.UUID,
     *,
     write_script: bool,
+    video_format: str | None = None,
     by: str = "voice",
 ) -> None:
     """Gate the idea, and on a pass start its script. Never raises."""
@@ -272,6 +310,7 @@ async def run_spoken_idea(
             on_activity=on_activity,
             source_ids=[source_id],
             adds_only=True,
+            **({"video_formats": [video_format]} if video_format else {}),
         )
     except Exception as exc:
         logger.exception("idea_lane.spoken_failed", run_id=key)
@@ -307,7 +346,8 @@ async def run_spoken_idea(
 
     cand = result.candidates[0]
     cid = cand["id"]
-    await _mark_origin(sm, ws, [cid], "Your idea, said on a call")
+    origin = {"workspace": "Your idea", "voice": "Your idea, said on a call"}.get(by, "Your idea, typed in Topics")
+    await _mark_origin(sm, ws, [cid], origin)
     script_started = False
     if write_script:
         script_started = await _start_script(sm, ws, uuid.UUID(cid), by=by)
@@ -316,9 +356,11 @@ async def run_spoken_idea(
         result={
             "saved": True, "candidate_id": cid, "title": cand.get("title"),
             "script_started": script_started, "gates": cand.get("gates"),
+            **({"video_format": cand["video_format"]} if cand.get("video_format") else {}),
         },
         said=(
             f'is saved as "{cand.get("title")}"'
+            + (f' for a {cand["video_format"]} video' if cand.get("video_format") else "")
             + ("; its script is being written now" if script_started else "")
         ),
     )
@@ -415,6 +457,7 @@ async def run_idea_research(
     count: int = MAX_RESEARCH_IDEAS,
     kind: str = "any",
     days: int = SEED_DAYS,
+    video_formats: list[str] | None = None,
     search: Any = None,
     fetch_text: Any = None,
     complete: Any = None,
@@ -424,17 +467,18 @@ async def run_idea_research(
     count = max(1, min(MAX_IDEAS_ASKED, int(count or MAX_RESEARCH_IDEAS)))
     kind = resolve_kind(ws, kind)
     kind = kind if kind in KINDS else "any"
-    if kind in LANE_KINDS and kind not in kinds_for(ws):
+    if kind in (*LANE_KINDS, ALL_PILLARS) and kind not in kinds_for(ws):
         kind = "any"
     # 27-Sep: "five ideas from the last two weeks of Fathom" - his window, not ours.
-    days = max(1, min(60, int(days or SEED_DAYS)))
+    days, cut = _window(days, kind)
     try:
         if kind in KIND_SOURCES:
-            await _run_from_his_work(sm, ws, run_id, topic=topic, count=count, kind=kind, days=days)
+            await _run_from_his_work(sm, ws, run_id, topic=topic, count=count, kind=kind, days=days,
+                                     cut=cut, video_formats=video_formats)
         else:
             await _run_idea_research(
                 sm, ws, run_id, topic=topic, search=search, fetch_text=fetch_text,
-                complete=complete, count=count, kind=kind,
+                complete=complete, count=count, kind=kind, video_formats=video_formats,
             )
     except Exception as exc:
         logger.exception("idea_lane.research_failed", run_id=key)
@@ -445,9 +489,127 @@ async def run_idea_research(
         )
 
 
+def _window(days: Any, kind: str) -> tuple[int, str]:
+    """Bound the search by its source and disclose when the request was clipped."""
+    limit = BUILD_MAX_DAYS if kind == "build" else MAX_DAYS
+    asked = max(1, int(days or SEED_DAYS))
+    if asked <= limit:
+        return asked, ""
+    return limit, f" ({limit} days is the furthest it looks back, so not the {asked} you asked for)"
+
+
+def _when():
+    """When the call or commit happened; when it was recorded only if that is unknown."""
+    return func.coalesce(EvidenceSource.occurred_at, EvidenceSource.created_at)
+
+
+def _spread(rows: list[tuple[uuid.UUID, datetime]], cap: int, since: datetime,
+            until: datetime) -> list[uuid.UUID]:
+    """At most `cap` ids, newest first, spread evenly over [since, until].
+
+    `rows` is newest first. The window is cut into `cap` equal slices and each slice
+    gives its newest row, so a busy last week cannot crowd out the months before it.
+    Slices with nothing in them leave room that is filled evenly from the rest.
+    """
+    if len(rows) <= cap:
+        return [r[0] for r in rows]
+    span = max((until - since).total_seconds(), 1.0)
+    taken: dict[int, int] = {}
+    for i, (_id, when) in enumerate(rows):
+        age = (until - when).total_seconds() if when is not None else span
+        slot = min(cap - 1, max(0, int(age / span * cap)))
+        taken.setdefault(slot, i)
+    picked = set(taken.values())
+    rest = [i for i in range(len(rows)) if i not in picked]
+    need = cap - len(picked)
+    if need > 0 and rest:
+        step = len(rest) / need
+        picked.update(rest[int(k * step)] for k in range(need))
+    return [rows[i][0] for i in sorted(picked)]
+
+
+async def _build_sample(
+    db, ws: uuid.UUID, topic: str | None, since: datetime, until: datetime
+) -> tuple[list[uuid.UUID], int, int]:
+    """Sample current, usable commit groups across projects and the requested dates."""
+    from tce.editorial import news_rules
+    from tce.editorial.selector import source_is_excluded
+
+    when = _when()
+    moment = select(EvidenceMoment.id).where(
+        EvidenceMoment.workspace_id == ws,
+        EvidenceMoment.source_id == EvidenceSource.id,
+        EvidenceMoment.status == "active",
+        or_(
+            EvidenceMoment.source_version_hash == EvidenceSource.version_hash,
+            EvidenceMoment.source_version_hash == "",
+            EvidenceMoment.source_version_hash.is_(None),
+        ),
+    )
+    if news_rules.owner_policy(ws):
+        # Commit extraction validates every reference before storing the moment.
+        # Proposals and unpinned summaries cannot produce a demonstrated code idea.
+        ref = EvidenceMoment.code_refs[0]
+        moment = moment.where(
+            EvidenceMoment.claim_type.in_(("demonstrated", "measured")),
+            ref["path"].as_string() != "", ref["repo"].as_string() != "",
+            func.length(ref["sha"].as_string()).in_((40, 64)),
+        )
+    if topic:
+        term = _clean(topic, 80)
+        moment = moment.where(or_(
+            EvidenceSource.title.icontains(term, autoescape=True),
+            EvidenceSource.meta["repo"].as_string().icontains(term, autoescape=True),
+            EvidenceMoment.lesson_summary.icontains(term, autoescape=True),
+        ))
+    query = (
+        select(EvidenceSource, when)
+        .options(load_only(EvidenceSource.meta, EvidenceSource.fetch_status, EvidenceSource.external_id))
+        .where(EvidenceSource.workspace_id == ws, EvidenceSource.source_kind == "github_commit_group",
+               when.between(since, until), moment.exists())
+        .order_by(when.desc(), EvidenceSource.id)
+    )
+    by_repo: dict[str, list[tuple[uuid.UUID, datetime]]] = {}
+    for source, date in (await db.execute(query)).all():
+        if source_is_excluded(source):
+            continue
+        repo = (source.meta or {}).get("repo")
+        if not repo and "@" in source.external_id:
+            repo = source.external_id.partition("@")[0]
+        by_repo.setdefault(str(repo or "").casefold(), []).append((source.id, date))
+
+    # Allocate one slot per repository before giving any a second. If there are more
+    # projects than slots, spread their latest activity across the requested dates.
+    heads = [rows[0] for rows in by_repo.values()]
+    heads_in_sample = set(_spread(heads, MAX_SOURCES_READ, since, until))
+    projects = [repo for repo, rows in by_repo.items() if rows[0][0] in heads_in_sample]
+    slots = dict.fromkeys(projects, 0)
+    free = MAX_SOURCES_READ
+    while free and any(slots[repo] < len(by_repo[repo]) for repo in projects):
+        for repo in projects:
+            if free and slots[repo] < len(by_repo[repo]):
+                slots[repo] += 1
+                free -= 1
+    ids = [ident for repo in projects
+           for ident in _spread(by_repo[repo], slots[repo], since, until)]
+    return ids, sum(map(len, by_repo.values())), sum(bool(repo) for repo in projects)
+
+
+def _idea_summary(candidate: dict[str, Any]) -> dict[str, Any]:
+    idea = {"candidate_id": candidate["id"], "title": candidate.get("title")}
+    if candidate.get("video_format"):
+        idea["video_format"] = candidate["video_format"]
+    return idea
+
+
+def _read_ideas(ideas: list[dict[str, Any]]) -> str:
+    return "; ".join(f'"{i["title"]}"' + (f' ({i["video_format"]})' if i.get("video_format") else "")
+                     for i in ideas)
+
+
 async def _run_from_his_work(
     sm: Any, ws: uuid.UUID, run_id: uuid.UUID, *, topic: str | None, count: int, kind: str,
-    days: int = SEED_DAYS,
+    days: int = SEED_DAYS, cut: str = "", video_formats: list[str] | None = None,
 ) -> None:
     """Coaching topics from his recent calls, build topics from his recent commits,
     through the same selector and gates as the weekly run, adds-only."""
@@ -459,22 +621,41 @@ async def _run_from_his_work(
     evergreen = kind in EVERGREEN_KINDS
     job_status.update(ws, KIND_RESEARCH, key, current_activity=(
         f"Reading your {where}" if evergreen else f"Reading your recent {where}"))
+    total = 0
+    repositories = 0
     async with open_session(sm) as db:
-        q = select(EvidenceSource.id).where(
-            EvidenceSource.workspace_id == ws,
-            EvidenceSource.source_kind.in_(KIND_SOURCES[kind]),
-        )
-        if not evergreen:
+        if kind == "build":
+            source_ids, total, repositories = await _build_sample(db, ws, topic, since, _now())
+        elif evergreen:
             # Clips and seeds are evergreen: a curated clip does not age out.
-            q = q.where(EvidenceSource.created_at >= since)
-        if topic:
-            q = q.where(EvidenceSource.title.ilike(f"%{_clean(topic, 80)}%"))
-        source_ids = list((await db.execute(q.order_by(EvidenceSource.created_at.desc()).limit(60))).scalars().all())
+            q = select(EvidenceSource.id).where(
+                EvidenceSource.workspace_id == ws,
+                EvidenceSource.source_kind.in_(KIND_SOURCES[kind]),
+            )
+            if topic:
+                q = q.where(EvidenceSource.title.ilike(f"%{_clean(topic, 80)}%"))
+            source_ids = list((await db.execute(
+                q.order_by(EvidenceSource.created_at.desc()).limit(MAX_SOURCES_READ))).scalars().all())
+        else:
+            # T-27536: the window is when he held the call or made the commit, and the
+            # read is spread across all of it, not the newest MAX_SOURCES_READ.
+            when = _when()
+            q = select(EvidenceSource.id, when).where(
+                EvidenceSource.workspace_id == ws,
+                EvidenceSource.source_kind.in_(KIND_SOURCES[kind]),
+                when >= since,
+            )
+            if topic:
+                q = q.where(EvidenceSource.title.ilike(f"%{_clean(topic, 80)}%"))
+            rows = [(r[0], r[1]) for r in (await db.execute(q.order_by(when.desc()))).all()]
+            total = len(rows)
+            source_ids = _spread(rows, MAX_SOURCES_READ, since, _now())
     if not source_ids:
         job_status.update(
             ws, KIND_RESEARCH, key, state="done", finished_at=_now().isoformat(),
-            said=f"found no {where} of yours"
-            + ("" if evergreen else f" from the last {days} days")
+            said=("found no commit groups with current, usable evidence" if kind == "build"
+                  else f"found no {where} of yours")
+            + ("" if evergreen else f" from the last {days} days{cut}")
             + (f" about {topic}" if topic else "") + ". Nothing on your list changed.",
             result={"ideas": [], "kind": kind},
         )
@@ -483,26 +664,34 @@ async def _run_from_his_work(
                       + ("checks" if evergreen else "four checks"))
     result = await selector.select_candidates(
         sm, ws, current_week_start(), max_candidates=count, selection_run_id=run_id,
-        source_ids=source_ids, adds_only=True,
+        source_ids=source_ids, adds_only=True, software_only=(kind == "build"),
+        **({"video_formats": video_formats} if video_formats else {}),
         on_activity=lambda msg, **kw: job_status.update(ws, KIND_RESEARCH, key, current_activity=msg),
     )
     if result.status == "waiting_capacity":
         job_status.update(ws, KIND_RESEARCH, key, state="waiting", detail=result.detail,
                           said="waits for the writing computer and carries on by itself.")
         return
-    ideas = [{"candidate_id": c["id"], "title": c.get("title")} for c in result.candidates]
+    ideas = [_idea_summary(c) for c in result.candidates]
     await _mark_origin(sm, ws, [c["candidate_id"] for c in ideas],
                        f"From your {where}" if evergreen else f"From your recent {where}")
-    looked = (f"read {len(source_ids)} of your {where}" if evergreen
-              else f"read {len(source_ids)} of your {where} from the last {days} days")
+    if evergreen:
+        looked = f"read {len(source_ids)} of your {where}"
+    elif total > len(source_ids):
+        looked = (f"read {len(source_ids)} of your {total} {where} from the last {days} days{cut}, "
+                  "spread across the whole time")
+    else:
+        looked = f"read {len(source_ids)} of your {where} from the last {days} days{cut}"
+    if kind == "build" and repositories:
+        looked += f" across {repositories} {'repository' if repositories == 1 else 'repositories'}"
     if ideas:
-        said = f"{looked}. {_topics_word(len(ideas), kind).capitalize()} on your list: " + "; ".join(
-            f'"{c["title"]}"' for c in ideas) + "."
+        said = f"{looked}. {_topics_word(len(ideas), kind).capitalize()} on your list: " + _read_ideas(ideas) + "."
     else:
         why = _rejection_said(result.rejected[0]) if result.rejected else ""
-        said = f"{looked}. Nothing new passed the checks; the rest is already on your list. {why}".strip()
+        said = f"{looked}. Nothing new passed the requested topic checks. {why}".strip()
     job_status.update(ws, KIND_RESEARCH, key, state="done", finished_at=_now().isoformat(),
-                      said=said, result={"ideas": ideas, "kind": kind, "sources": len(source_ids)})
+                      said=said, result={"ideas": ideas, "kind": kind, "sources": len(source_ids),
+                                        **({"repositories_sampled": repositories} if kind == "build" else {})})
     await _tell_his_phone(sm, ws, run_id, ideas, kind)
 
 
@@ -517,6 +706,7 @@ async def _run_idea_research(
     complete: Any,
     count: int = MAX_RESEARCH_IDEAS,
     kind: str = "any",
+    video_formats: list[str] | None = None,
 ) -> None:
     from tce import llm as _llm
     from tce.editorial.selector import select_candidates
@@ -685,6 +875,7 @@ async def _run_idea_research(
         selection_run_id=run_id,
         source_ids=source_ids,
         adds_only=True,
+        **({"video_formats": video_formats} if video_formats else {}),
         on_activity=lambda msg, **kw: activity(msg),
     )
     if result.status == "waiting_capacity":
@@ -694,11 +885,11 @@ async def _run_idea_research(
             "by itself.",
         )
         return
-    ideas = [{"candidate_id": c["id"], "title": c.get("title")} for c in result.candidates]
+    ideas = [_idea_summary(c) for c in result.candidates]
     label = f"From research on {topic}" if topic else "From research on your recent work"
     await _mark_origin(sm, ws, [c["candidate_id"] for c in ideas], label)
     if ideas:
-        names = "; ".join(f'"{c["title"]}"' for c in ideas)
+        names = _read_ideas(ideas)
         said = f"{looked} New on your list: {names}."
     else:
         why = _rejection_said(result.rejected[0]) if result.rejected else ""
@@ -727,7 +918,7 @@ REHEARSAL_SAID = "This was a rehearsal: nothing was kept, searched or sent to yo
 
 
 def rehearse_spoken_idea(
-    ws: uuid.UUID, run_id: uuid.UUID, *, idea: str, write_script: bool
+    ws: uuid.UUID, run_id: uuid.UUID, *, idea: str, write_script: bool, video_format: str | None = None,
 ) -> None:
     """A test call's spoken idea: heard and answered, never kept or checked."""
     key = str(run_id)
@@ -736,14 +927,16 @@ def rehearse_spoken_idea(
                      idea=line, write_script=write_script, rehearsal=True)
     job_status.update(
         ws, KIND_SPOKEN, key, state="done", finished_at=_now().isoformat(),
-        result={"saved": False, "rehearsal": True},
-        said=f'was heard as "{_clean(line, 200)}". {REHEARSAL_SAID}',
+        result={"saved": False, "rehearsal": True, **({"video_format": video_format} if video_format else {})},
+        said=f'was heard as "{_clean(line, 200)}"'
+             + (f" for a {video_format} video" if video_format else "") + f". {REHEARSAL_SAID}",
     )
 
 
 async def rehearse_idea_research(
     sm: Any, ws: uuid.UUID, run_id: uuid.UUID, *, topic: str | None, count: int, kind: str,
     days: int = SEED_DAYS,
+    video_formats: list[str] | None = None,
 ) -> dict[str, Any]:
     """A test call's hunt: reads where a real one would start, then stops. Never raises.
 
@@ -752,12 +945,20 @@ async def rehearse_idea_research(
     """
     key = str(run_id)
     count = max(1, min(MAX_IDEAS_ASKED, int(count or MAX_RESEARCH_IDEAS)))
-    days = max(1, min(60, int(days or SEED_DAYS)))
+    days, cut = _window(days, kind)
     job_status.start(ws, KIND_RESEARCH, key, "Rehearsal: reading where a hunt would start",
                      topic=topic, count=count, type=kind, rehearsal=True)
     result: dict[str, Any] = {"ideas": [], "kind": kind, "rehearsal": True}
     try:
-        if kind in KIND_SOURCES:
+        if kind == "build":
+            until = _now()
+            async with open_session(sm) as db:
+                source_ids, total, repositories = await _build_sample(
+                    db, ws, topic, until - timedelta(days=days), until)
+            result.update(sources=total, repositories_sampled=repositories)
+            would = (f"would read {len(source_ids)} of your {total} usable commit groups "
+                     f"from the last {days} days{cut}")
+        elif kind in KIND_SOURCES:
             where = KIND_WHERE[kind]
             evergreen = kind in EVERGREEN_KINDS
             async with open_session(sm) as db:
@@ -766,13 +967,13 @@ async def rehearse_idea_research(
                     EvidenceSource.source_kind.in_(KIND_SOURCES[kind]),
                 )
                 if not evergreen:
-                    q = q.where(EvidenceSource.created_at >= _now() - timedelta(days=days))
+                    q = q.where(_when() >= _now() - timedelta(days=days))
                 if topic:
                     q = q.where(EvidenceSource.title.ilike(f"%{_clean(topic, 80)}%"))
                 n = int((await db.execute(q)).scalar_one() or 0)
             result["sources"] = n
-            would = f"would read {n} of your {where}" + (
-                "" if evergreen else f" from the last {days} days")
+            would = f"would read {min(n, MAX_SOURCES_READ)} of your {where}" + (
+                "" if evergreen else f" from the last {days} days{cut}")
         else:
             if topic:
                 queries = [_clean(topic, 200)]
@@ -797,6 +998,8 @@ async def rehearse_idea_research(
         return result
     job_status.update(
         ws, KIND_RESEARCH, key, state="done", finished_at=_now().isoformat(),
-        said=f"{would}. {REHEARSAL_SAID}", result=result,
+        said=would + (f" for {' or '.join(video_formats)} videos" if video_formats else "")
+             + f". {REHEARSAL_SAID}",
+        result={**result, **({"video_formats": video_formats} if video_formats else {})},
     )
     return result

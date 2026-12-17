@@ -66,8 +66,42 @@ def _headline(it):
     """image + spot for a headline by its slot: above the head, under the caption line, or on it for a beat"""
     m = it['m']
 
+    if m.get('book_title'):
+        # Render the complete pair, with a consistent baseline inside the caption-safe area.
+        import textwrap
+        from PIL import Image, ImageDraw
+
+        lines = textwrap.wrap(m['text'], width=24, break_on_hyphens=False)
+        size = min(88, 300 // len(lines), *(draw.fit(t, 760, 88, W - 210).size for t in lines))
+        labels = [draw.text_img(t, draw.font(size, 760, text=t), draw.WHITE, margin=3, shadow=False) for t in lines]
+        width = max(line.width for line in labels) + 48
+        height = sum(line.height for line in labels) + 24
+        panel = Image.new('RGBA', (width, height))
+        ImageDraw.Draw(panel).rounded_rectangle((0, 0, width-1, height-1), radius=20, fill=(12, 19, 30, 235))
+        y = 12
+        for line in labels:
+            panel.alpha_composite(line, ((width - line.width) // 2, y))
+            y += line.height
+        cy = min(it['cap_y'], layout.BOTTOM_SAFE - height // 2 - 8)
+        it['img'], it['pos'] = panel, [W // 2, cy]
+        return
+
     def make(size):
         img = draw.styled(m['text'], m.get('color', 'white'), m.get('look', 'plain'), size)
+        if m.get('price_image'):
+            from PIL import Image, ImageOps
+
+            edge = min(152, max(48, round(size * 1.2)))
+            try:
+                with Image.open(m['price_image']) as photo:
+                    tile = ImageOps.contain(photo.convert('RGBA'), (edge, edge), Image.Resampling.LANCZOS)
+            except (OSError, ValueError):
+                return img
+            combined = Image.new('RGBA', (tile.width + 18 + img.width, max(img.height, tile.height)))
+            combined.alpha_composite(tile, (0, (combined.height - tile.height) // 2))
+            combined.alpha_composite(img.convert('RGBA'), (tile.width + 18, (combined.height - img.height) // 2))
+            combined.thumbnail((W - 112, H), Image.Resampling.LANCZOS)
+            img = combined
         return draw.with_check(img) if m.get('check') else img
     if it['layer'] == 'sky':
         it['img'] = make(m.get('size') or 240)
@@ -236,6 +270,18 @@ def run(plan, stills=None):
     lang = edit.get('lang', 'en')
     draw.set_accent(plan.get('accent') or edit.get('accent') or 'sand')
     spec = cp.build(plan, edit)
+    opening_plan = plan.get("studio_opening") or {}
+    number_opening = opening_plan.get("id") == "big-number" and opening_plan.get("state") == "ready"
+    if number_opening:
+        # An old writer-generated stat could flash the first number even
+        # when the creator selected a different figure. Use one effect clock.
+        first = next(iter(plan.get("moments") or []), None)
+        stat = next((it for it in spec['items'] if it['kind'] == 'card_stat' and it['m'] == first), None)
+        if stat is not None and stat['t0'] < 4:
+            spec['items'].remove(stat)
+            spec['flashes'] = [t for t in spec['flashes'] if abs(t - stat['t0']) > 0.002]
+            spec['sfx'] = [e for e in spec['sfx'] if e[1] != 'flash' or abs(e[0] - stat['t0']) > 0.002]
+        spec['sfx'].append((opening_plan['cue_s'], 'flash', -8))
     items = spec['items']
     _images(spec, lang)
     by_idx = {it['idx']: it for it in items}
@@ -275,7 +321,14 @@ def run(plan, stills=None):
             it['layer'], it['pos'], it['tgt'] = tgt['layer'], tgt['pos'], tgt
             # a strike lives only while its headline shows: a red line over nothing is a glitch (10-Nov)
             it['t0'], it['t1'] = max(it['t0'], tgt['t0']), min(it['t1'], tgt['t1'])
-    caps = spec['captions']
+    from .opening import title_captions, number_caption_shots
+    caps = title_captions(opening_plan, spec['captions'])
+    if number_opening:
+        caps = cp.captions(number_caption_shots(opening_plan, edit['shots']), lang,
+                           gap_s=plan.get('caption_gap_s', 0.25), anchors=plan.get('caption_anchors') or [])
+    if replay.active(opening_plan):
+        caps = cp.captions(replay.split_shots(opening_plan, edit['shots']), plan.get('lang', 'en'),
+                           gap_s=plan.get('caption_gap_s'), anchors=plan.get('caption_anchors') or [])
     cap_cache = {}
 
     def cap_img(txt, max_width=800):
@@ -285,6 +338,9 @@ def run(plan, stills=None):
         return cap_cache[key]
 
     def cap_line(t):
+        if (opening_plan.get('id') == 'proof-pop' and opening_plan.get('state') == 'ready'
+                and opening_plan['cue_s'] <= t < opening_plan['end_s']):
+            return H * .81
         return next((y for a, b, y in spec['cap_lines'] if a <= t < b), layout.CAP_Y)
 
     def paint_caption(frame, t, scene):
@@ -404,7 +460,7 @@ def run(plan, stills=None):
                 it['cache'][n] = it['make'](n)
             layer = it['cache'][n]
         drift = 1.0 + 0.045 * (t - a) / max(0.2, b - a)  # the scene drifts in slowly: a still frame reads as a freeze
-        p = (t - a) * fps / it['entry']
+        p = (t - a) * fps / it['entry'] if it['entry'] else 1
         pop = (0.94 + 0.06 * layout.ease_back(p)) if p < 1.0 else 1.0
         if it.get('covers'):                           # a full-frame photo drifts with it
             return _zoomed(layer, drift * pop).convert('RGBA')
@@ -426,15 +482,56 @@ def run(plan, stills=None):
         stdin=subprocess.PIPE)
     from .opening import OpeningRenderer, SourceFrames
     source_frames = SourceFrames(os.path.join(work, 'base.mp4'), (W,H), fps)
-    opener = OpeningRenderer(plan.get('studio_opening'), (W,H), source_frames,
-                             lambda t: _mask(work, round(t*fps)), plan.get('studio_pictures') or {},
-                             plan.get('accent') or draw.accent()[0])
+    def opening_mask(t):
+        mask = _mask(work, round(t * fps))
+        zoom, center = push_at(t)
+        return _push(mask, zoom, center) if mask is not None and zoom > 1.0005 else mask
+
+    def opening_frame(t):
+        frame = source_frames(t)
+        if frame is not None and opening_plan.get('id') == 'freeze-stamp':
+            zoom, center = push_at(t)
+            if zoom > 1.0005:
+                frame = _push(frame, zoom, center)
+        return frame
+
+    opener = OpeningRenderer(opening_plan, (W, H), opening_frame, opening_mask,
+                             plan.get('studio_pictures') or {}, plan.get('accent') or draw.accent()[0])
     white = Image.new('RGBA', (W, H), (255, 255, 255, 255))
+    opener.plan["frame_s"] = 1 / fps
+    remapped = replay.active(opener.plan)
+    lead_frames = skip_frames = 0
+    if remapped:
+        # Write only the prefix from the replay reader. Decode the remaining
+        # shots once in their original order, including the entire first step.
+        lead_frames = round(replay.prefix_end(opener.plan) * fps)
+        skip_frames = round(replay.body_start(opener.plan) * fps)
+        for index in range(lead_frames):
+            if want is not None and index not in want:
+                continue
+            ts = index / fps
+            intro = opener.draw(white, ts)
+            if opener.reason:
+                source_frames.close()
+                dec.stdout.close()
+                dec.wait()
+                if enc:
+                    enc.stdin.close()
+                    enc.wait()
+                raise ValueError(opener.reason)
+            spoken_at = replay.source_time(opener.plan, ts)
+            if spoken_at is not None:
+                paint_caption(intro, spoken_at, None)
+            if want is not None:
+                intro.convert('RGB').save(os.path.join(work, 'stills', f't{ts:06.2f}.png'))
+            else:
+                enc.stdin.write(intro.convert('RGB').tobytes())
     for fi in range(nf):
         buf = dec.stdout.read(W * H * 3)
         if len(buf) < W * H * 3:
             break
-        if want is not None and fi not in want:
+        output_index = fi + lead_frames - skip_frames
+        if fi < skip_frames or (want is not None and output_index not in want):
             continue
         t = fi / fps + 1e-4
         base = Image.frombytes('RGB', (W, H), buf)
@@ -475,7 +572,7 @@ def run(plan, stills=None):
             k = int(round((t - ft) * fps))
             if 0 <= k < 3:
                 frame = Image.blend(frame, white, (0.85, 0.45, 0.15)[k])
-        if opener.id and t < opener.plan.get('end_s',0):
+        if not remapped and opener.id and t < opener.plan.get('end_s',0):
             # Apply to the actual take so an unrelated auto-generated cutaway cannot hide the opening.
             prior = opener.frames
             # Fit the fully composed picture under the question so that later format
@@ -492,14 +589,12 @@ def run(plan, stills=None):
                 for it in active_labels:
                     for img, cx, cy, e0, en in parts(it, t):
                         place(frame, img, cx, cy, t, e0, en)
-                if not active_labels and opener.id not in {'hands-sound-first', 'word-by-word', 'proof-pop'}:
-                    caption_at = replay.source_time(opener.plan, t) if opener.id == 'mistake-replay' else t
-                    if caption_at is not None:
-                        paint_caption(frame, caption_at, scene)
+                if not active_labels and opener.id not in {'hands-sound-first', 'word-by-word'}:
+                    paint_caption(frame, t, scene)
                 if question:
                     frame = opener.draw(frame, t)
         if want is not None:
-            frame.convert('RGB').save(os.path.join(work, 'stills', f't{fi / fps:06.2f}.png'))
+            frame.convert('RGB').save(os.path.join(work, 'stills', f't{output_index / fps:06.2f}.png'))
             continue
         enc.stdin.write(frame.convert('RGB').tobytes())
         if fi % 200 == 0:
@@ -513,12 +608,18 @@ def run(plan, stills=None):
     events = {'sfx': spec['sfx'], 'flashes': spec['flashes'], 'moments': sorted({it['t0'] for it in items}),
               'ticks': sorted({x for it in items for x in it.get('ticks', [])}),
               'captions': [(round(c['t0'], 2), round(c['t1'], 2), c['text']) for c in caps], 'sky': decisions, 'look': look,
-              'accent': look['accents'], 'whips': spec['whips']}
+              'accent': look['accents'], 'whips': spec['whips'], 'voices': spec.get('voices', [])}
     if opener.id:
         events['studio_opening'] = opener.receipt()
         if opener.receipt()['state'] == 'applied':
-            if opener.id == 'mistake-replay':
-                events['captions'] = replay.captions(opener.plan, edit['duration'], events['captions'])
+            if remapped:
+                events['duration'] = replay.output_duration(opener.plan)
+                events['captions'] = replay.captions(opener.plan, events['duration'], events['captions'])
+                events['voices'] = replay.events(opener.plan, events['voices'])
+                events['sfx'] = replay.cues(opener.plan) + replay.events(opener.plan, events['sfx'])
+                for name in ('moments', 'flashes', 'ticks', 'whips'):
+                    entries = [(t,) for t in events[name]]
+                    events[name] = [t for t, in replay.events(opener.plan, entries)]
             if opener.id == 'hands-sound-first':
                 events['sfx'] = [s for s in events['sfx'] if s[0] >= 1.25]
             if opener.id == 'big-number':

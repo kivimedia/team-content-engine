@@ -218,6 +218,8 @@ KNOWN_BATCH = {
     "evidence_moments": "the evidence pass over a week of calls and commits",
     "editorial_selection": "the weekly sharded selection (a spoken idea's scoped run shares it)",
     "news_appraisal": "the daily run's appraisals, up to ten a day per workspace",
+    "editorial_filmed_check": "the selection's one check against filmed videos, before it saves",
+    "trend_suggestion": "background ideas for undecided trends, before anyone requests a script",
 }
 
 

@@ -28,7 +28,9 @@ from tce.api.routers import (
     experiments,
     feedback,
     health,
+    hook_studies,
     hooks,
+    hootsuite,
     studio_research,
     studio_preview,
     llm_jobs,
@@ -167,6 +169,9 @@ async def lifespan(app: FastAPI):
     import asyncio
 
     media_recovery = asyncio.create_task(production.recover_media_on_startup())
+    from tce.hooks import studio_resume
+    import datetime as dt
+    studio_recovery = asyncio.create_task(studio_resume.recover(async_session, dt.datetime.now(dt.UTC)))
     schedule_poller = None
 
     # Auto-start the scheduler so recurring workflows (daily_content,
@@ -198,6 +203,15 @@ async def lifespan(app: FastAPI):
         from tce.utils import memory_probe
 
         memory_poller = asyncio.create_task(memory_probe.poll())
+
+    # T-29568: the owner's trend ideas are kept ready before he asks, the way topics are:
+    # every trend he has not decided on gets one idea from what he said on calls, written
+    # on the subscription in the batch lane, refreshed weekly. Off in tests.
+    trend_poller = None
+    if os.environ.get("TCE_DISABLE_SCHEDULER") != "1":
+        from tce.hooks import trend_suggest
+
+        trend_poller = asyncio.create_task(trend_suggest.poll(async_session))
 
     # T-24600: the server's own writer on the team's subscription pool, so one
     # login at its limit never stops TCE. Off in tests and with TCE_POOL_WORKER=0.
@@ -231,8 +245,11 @@ async def lifespan(app: FastAPI):
     except Exception:
         pass
     media_recovery.cancel()
+    studio_recovery.cancel()
     if memory_poller:
         memory_poller.cancel()
+    if trend_poller:
+        trend_poller.cancel()
     if notify_poller:
         notify_poller.cancel()
     if schedule_poller:
@@ -353,7 +370,12 @@ def create_app() -> FastAPI:
     # 9-Nov (T-19730): the book app, the owner's only.
     app.include_router(book.router, prefix=prefix)
     # 26-Nov (T-25210): the hook library, the owner's only.
+    app.include_router(hook_studies.router, prefix=prefix)
     app.include_router(hooks.router, prefix=prefix)
+    # 8-Dec (T-28067): Connect Hootsuite, for workspaces in TCE_HOOTSUITE_WORKSPACES only.
+    # Its sign-in callback is a page at the host root (/hootsuite/callback).
+    app.include_router(hootsuite.router, prefix=prefix)
+    app.include_router(hootsuite.pages)
     app.include_router(studio_research.router, prefix=prefix)
     app.include_router(studio_preview.router, prefix=prefix)
     # The editorial workspace: Today, topics, the week, changes and the library.

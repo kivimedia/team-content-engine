@@ -26,13 +26,13 @@
       window.TCE_EARLY_QUEUE.response.catch(function () {});
     })();
   </script>
-  <link rel="stylesheet" href="recording.css">
+  <link rel="stylesheet" href="recording.css?v=20261216-finish-hide">
 </head>
 <body>
   <header class="topbar">
     <button id="homeButton" class="icon-button" type="button" aria-label="Back to Today">⌂</button>
     <div class="identity">
-      <strong id="studioName">Walking studio</strong>
+      <strong id="studioName">Record</strong>
       <span id="syncState">Loading your scripts</span>
     </div>
     <div class="topbar-actions">
@@ -59,7 +59,8 @@
       <section id="finishStatus" class="finish-status" hidden aria-labelledby="finishStatusTitle">
         <div class="finish-status-head">
           <p id="finishLabel" class="kicker">The take you just sent</p>
-          <button id="finishStatusClose" class="finish-status-close" type="button" aria-label="Hide this">&#215;</button>
+          <!-- 16-Dec (T-29665): a bare X read as cancel the take. It only hides this card. -->
+          <button id="finishStatusClose" class="finish-status-close" type="button" aria-label="Hide this card. Your take stays saved.">Hide</button>
         </div>
         <h2 id="finishStatusTitle"></h2>
         <p id="finishStatusNow" class="finish-now" aria-live="polite"></p>
@@ -96,11 +97,34 @@
     <section id="hookView" class="hook-view" hidden aria-labelledby="hookViewTitle">
       <div class="hook-view-head">
         <p class="kicker">Step 1 of 2</p>
-        <h1 id="hookViewTitle">Choose how it opens</h1>
+        <h1 id="hookViewTitle">Your opening</h1>
         <p id="hookViewIdea" class="hook-view-idea"></p>
-        <p class="hook-view-hint">How it opens. The whole script, points and lines, is written to follow from the opening you pick.</p>
+        <p class="hook-view-hint">The whole script follows the opening you choose.</p>
+        <div id="openingPreview" hidden>
+          <div class="opening-preview-line">
+            <strong id="openingPreviewName"></strong>
+            <button type="button" id="openingPreviewPlay" class="visual-hook-how">Play preview</button>
+          </div>
+          <video id="openingPreviewClip" muted playsinline preload="none" hidden></video>
+          <span id="openingPreviewStatus" role="status"></span>
+        </div>
         <!-- Filled when the version he chose cannot be recorded (28-Sep review). -->
         <div id="hookViewFlags" class="hook-flags" role="alert" hidden></div>
+        <!-- T-28433: the visual hook TCE recommends for this video, before he records. -->
+        <details id="visualSettings" hidden>
+          <summary>Change the visual</summary>
+          <div id="hookViewVisual" class="hook-view-visual" hidden>
+            <span id="hookViewVisualLabel" class="visual-hook-label">Visual hook, recommended</span>
+            <strong id="hookViewVisualName"></strong>
+            <p id="hookViewVisualWhy"></p>
+            <div class="hook-view-visual-actions">
+              <button id="hookViewVisualUse" type="button" class="visual-hook-how">Use this hook</button>
+              <button id="hookViewVisualMore" type="button" class="visual-hook-how">See it and others</button>
+              <button id="hookViewVisualNone" type="button" class="visual-hook-how">No visual hook</button>
+            </div>
+          </div>
+        </details>
+        <p id="hookViewVisualState" class="visual-hook-number-state" role="status"></p>
       </div>
       <div id="hookViewOptions" class="hook-options"></div>
       <div class="hook-view-actions">
@@ -140,6 +164,49 @@
       </div>
     </section>
 
+    <!-- T-28433 (10-Dec call): a video with no visual hook gets one recommended before he records,
+         unless a format opens it or he said no visual hook on it. -->
+    <section id="hookOfferSheet" class="visual-hook-sheet" hidden role="dialog" aria-modal="true" aria-labelledby="hookOfferTitle">
+      <div class="visual-hook-sheet-inner">
+        <span class="visual-hook-label">Recommended visual hook</span>
+        <h2 id="hookOfferTitle"></h2>
+        <video id="hookOfferClip" class="visual-hook-clip" muted loop playsinline preload="metadata"></video>
+        <p id="hookOfferWhat" class="visual-hook-what"></p>
+        <p id="hookOfferWhy" class="visual-hook-what hook-offer-why"></p>
+        <button id="hookOfferUse" type="button" class="visual-hook-ready">Use this hook</button>
+        <p id="hookOfferState" class="visual-hook-number-state" role="status"></p>
+        <div id="hookOfferOthers" class="visual-hook-swap" hidden>
+          <strong class="visual-hook-label">Or one of these</strong>
+          <div id="hookOfferList" class="visual-hook-swap-list"></div>
+        </div>
+        <div class="format-step-nav">
+          <button id="hookOfferNone" type="button" class="visual-hook-how">No visual hook on this video</button>
+          <button id="hookOfferLater" type="button" class="visual-hook-how">Decide later</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- T-28929 (13-Dec): "No hook assigned" on the list opens this picker, never the recording. -->
+    <section id="hookPickSheet" class="visual-hook-sheet" hidden role="dialog" aria-modal="true" aria-labelledby="hookPickTitle">
+      <div class="visual-hook-sheet-inner">
+        <div class="hook-pick-head">
+          <span class="visual-hook-label">Pick a visual hook</span>
+          <button id="hookPickClose" type="button" class="visual-hook-how">Close</button>
+        </div>
+        <h2 id="hookPickTitle"></h2>
+        <p id="hookPickState" class="visual-hook-number-state" role="status"></p>
+        <div id="hookPickRecommended" class="visual-hook-swap" hidden>
+          <strong class="visual-hook-label">Recommended for this video</strong>
+          <video id="hookPickClip" class="visual-hook-clip" muted loop playsinline preload="metadata"></video>
+          <div id="hookPickTop" class="visual-hook-swap-list"></div>
+        </div>
+        <div id="hookPickLibrary" class="visual-hook-swap" hidden>
+          <strong class="visual-hook-label">Hook library</strong>
+          <div id="hookPickList" class="visual-hook-swap-list"></div>
+        </div>
+      </div>
+    </section>
+
     <section id="formatSheet" class="visual-hook-sheet format-sheet" hidden role="dialog" aria-modal="true" aria-labelledby="formatSheetTitle">
       <div class="visual-hook-sheet-inner">
         <span class="visual-hook-label" id="formatSheetKicker"></span>
@@ -153,6 +220,29 @@
           <button id="formatStepBack" type="button" class="visual-hook-how">Back</button>
           <button id="formatStepNext" type="button" class="visual-hook-ready">Next step</button>
         </div>
+      </div>
+    </section>
+
+    <section id="rehearseSheet" class="visual-hook-sheet rehearse-sheet" hidden role="dialog" aria-modal="true" aria-labelledby="rehearseTitle">
+      <div class="visual-hook-sheet-inner">
+        <div class="rehearse-head">
+          <span class="visual-hook-label" id="rehearseKicker"></span>
+          <button id="rehearseClose" type="button" class="visual-hook-how">Close</button>
+        </div>
+        <h2 id="rehearseTitle"></h2>
+        <progress id="rehearseProgress" value="1" max="1" aria-label="Rehearsal progress"></progress>
+        <span id="rehearseMode" class="rehearse-mode"></span>
+        <div id="rehearseCue" class="rehearse-cue" dir="auto" aria-live="polite"></div>
+        <p id="rehearseNote" class="rehearse-note"></p>
+        <div id="rehearseCoachBox" class="rehearse-coach" hidden>
+          <strong class="visual-hook-label">On camera</strong>
+          <ul id="rehearseCoach" class="visual-hook-coach"></ul>
+        </div>
+        <div class="format-step-nav">
+          <button id="rehearseBack" type="button" class="visual-hook-how">Back</button>
+          <button id="rehearseNext" type="button" class="visual-hook-ready">Next cue</button>
+        </div>
+        <p class="rehearse-small">Say only the words in quotation marks. Nothing is recorded or saved.</p>
       </div>
     </section>
 
@@ -197,8 +287,8 @@
         <nav id="beatRail" class="beat-rail" aria-label="Jump to a point"></nav>
         <div class="reader-main">
           <div class="tabs" role="tablist" aria-label="Reader mode">
-            <button id="pointsTab" class="tab is-active" type="button" role="tab" aria-selected="true">Points</button>
-            <button id="scriptTab" class="tab" type="button" role="tab" aria-selected="false">Full script</button>
+            <button id="pointsTab" class="tab" type="button" role="tab" aria-selected="false">Points</button>
+            <button id="scriptTab" class="tab is-active" type="button" role="tab" aria-selected="true">Full script</button>
             <!-- At the right end of this bar, not on the rail: in a split-screen
                  half the rail is too short for five buttons and pushed A+ under
                  the header. Swap words and video; words over the video. -->
@@ -337,6 +427,6 @@
 </script>
   <script src="take-reward.js" defer></script>
   <script src="recording-resume.js" defer></script>
-  <script src="recording.js" defer></script>
+  <script src="recording.js?v=film17" defer></script>
 </body>
 </html>

@@ -59,13 +59,16 @@ def _place(videos: list[dict[str, Any]], taken: set[str]) -> tuple[str | None, s
 
 
 async def pick(
-    ws: uuid.UUID, week: str, format_id: str, lineup: dict[str, Any], candidate_id: str | None = None
+    ws: uuid.UUID, week: str, format_id: str, lineup: dict[str, Any], candidate_id: str | None = None, request_id: str | None = None
 ) -> dict[str, Any]:
     """Put a format on one video of this week. TCE chooses the video unless he names one."""
     _get(format_id)
     videos = library.week_videos(lineup)
     async with library._LOCK:
         data = library.read_store(ws)
+        previous = next((p for p in _picks(data,week) if p.get("format_id")==format_id), {})
+        if library.intent(data, request_id, ["format", week, format_id, candidate_id], previous.get("request_id")==request_id):
+            return {**previous, "replayed":True}
         picks = [p for p in _picks(data, week) if p.get("format_id") != format_id]
         if candidate_id is not None:
             if candidate_id not in {v["candidate_id"] for v in videos}:
@@ -76,6 +79,10 @@ async def pick(
             chosen, why = _place(videos, taken)
             by = "tce"
         entry = {"format_id": format_id, "candidate_id": chosen, "why": why, "chosen_by": by, "at": library._now()}
+        if request_id:
+            entry["request_id"] = request_id
+            if chosen:
+                entry["script"] = {"state":"writing","at":library._now(),"detail":"Preparing the selected script."}
         picks.append(entry)
         _put(data, week, picks)
         library.write_store(ws, data)
@@ -95,7 +102,7 @@ def current(ws: uuid.UUID, week: str, format_id: str) -> dict[str, Any] | None:
 
 
 async def set_script(
-    ws: uuid.UUID, week: str, format_id: str, candidate_id: str, script: dict[str, Any]
+    ws: uuid.UUID, week: str, format_id: str, candidate_id: str, script: dict[str, Any], *, expected_request=None
 ) -> bool:
     """Write the script on the pick that is still on that video: a pick moved
     meanwhile is not overwritten by a stale writer."""
@@ -104,6 +111,8 @@ async def set_script(
         picks = _picks(data, week)
         for entry in picks:
             if entry.get("format_id") == format_id and entry.get("candidate_id") == candidate_id:
+                if expected_request and expected_request != entry.get("request_id"):
+                    return False
                 entry["script"] = {**script, "at": library._now()}
                 _put(data, week, picks)
                 library.write_store(ws, data)
@@ -112,17 +121,61 @@ async def set_script(
 
 
 def clean_lines(fmt: Format, lines: Any) -> dict[str, str]:
-    """His own edit of the script: one line per step, trimmed, no long dashes."""
+    """His own edit of the script: one line per step, trimmed, no long dashes.
+
+    T-29310: a later round of good, better, best is optional, but a round is said
+    whole or not at all, so the edit never shows a GOOD with no BEST after it."""
     if not isinstance(lines, dict):
         raise library.HookError("bad_script", "The script did not come through. Try again.", status=400)
     out: dict[str, str] = {}
     for step in fmt.steps:
         text = " ".join(str(lines.get(step.id) or "").replace("—", "-").replace("–", "-").split())
         if not text:
+            if step.optional:
+                continue
             raise library.HookError("empty_line", f"The line for {step.label} is empty.", status=400)
         if len(text) > LINE_MAX:
             raise library.HookError("long_line", f"The line for {step.label} is too long to say in one breath.", status=400)
         out[step.id] = text
+    for number, steps in fmt.rounds.items():
+        beats = [s for s in steps if s.word]
+        said = [s for s in beats if s.id in out]
+        if said and len(said) != len(beats):
+            gap = next(s for s in beats if s.id not in out)
+            raise library.HookError(
+                "partial_round", f"Round {number} needs all three lines. The line for {gap.label} is empty.", status=400,
+            )
+        if not said:
+            for s in steps:
+                out.pop(s.id, None)
+    return {s.id: out[s.id] for s in fmt.steps if s.id in out}
+
+
+def spoken_steps(fmt: Format, lines: dict[str, Any] | None) -> list[Any]:
+    """The steps this script says, in order: every required step and each round it has."""
+    lines = lines if isinstance(lines, dict) else {}
+    return [s for s in fmt.steps if not s.optional or str(lines.get(s.id) or "").strip()]
+
+
+def clean_post(fmt: Format, post: Any) -> dict[str, dict[str, str]]:
+    """What only the edit adds for each line (T-29310): the interviewer's question
+    before it ("asks") and the icon for the option it names ("icon"). Never spoken."""
+    if not isinstance(post, dict):
+        return {}
+    out: dict[str, dict[str, str]] = {}
+    for step in fmt.steps:
+        row = post.get(step.id)
+        if not isinstance(row, dict):
+            continue
+        kept = {}
+        asks = " ".join(str(row.get("asks") or "").replace("—", "-").replace("–", "-").split())[:LINE_MAX]
+        if asks and step.asks:
+            kept["asks"] = asks
+        icon = " ".join(str(row.get("icon") or "").split())[:40]
+        if icon and step.word:
+            kept["icon"] = icon
+        if kept:
+            out[step.id] = kept
     return out
 
 
@@ -138,7 +191,8 @@ async def approve(
     script = entry.get("script") or {}
     if script.get("state") not in ("ready", "approved"):
         raise library.HookError("no_script", "There is no script to accept yet.", status=409)
-    changed = any(cleaned[k] != (script.get("lines") or {}).get(k) for k in cleaned)
+    old = script.get("lines") or {}
+    changed = set(cleaned) != set(old) or any(cleaned[k] != old.get(k) for k in cleaned)
     await set_script(ws, week, format_id, entry["candidate_id"], {
         **script, "state": "approved", "lines": cleaned,
         "detail": "You accepted this script" + (" with your changes." if changed else "."),
@@ -151,24 +205,31 @@ def _script_view(fmt: Format, script: dict[str, Any] | None) -> dict[str, Any] |
         return None
     lines = script.get("lines") if isinstance(script.get("lines"), dict) else {}
     names = script.get("names") if isinstance(script.get("names"), dict) else {}
+    post = clean_post(fmt, script.get("post"))
     return {
         "state": script.get("state") or "",
         "detail": script.get("detail") or "",
         "at": script.get("at"),
+        # T-29310: "text" is what he says; "asks" and "icon" are added in the edit only.
         "lines": [
-            {"step": s.id, "label": s.label, "text": lines.get(s.id, ""), "name": names.get(s.id, "")}
-            for s in fmt.steps
+            {"step": s.id, "label": s.label, "text": lines.get(s.id, ""), "name": names.get(s.id, ""),
+             "asks": (post.get(s.id) or {}).get("asks", ""), "icon": (post.get(s.id) or {}).get("icon", "")}
+            for s in spoken_steps(fmt, lines)
         ] if lines else [],
     }
 
 
-def _steps(fmt: Format, prefix: str) -> list[dict[str, Any]]:
+def _steps(fmt: Format, prefix: str, only: list[Any] | None = None) -> list[dict[str, Any]]:
+    """The steps as cards. With no `only`, a repeating format shows its first round:
+    the later rounds are the same steps for the next quality (T-29310)."""
+    chosen = only if only is not None else [s for s in fmt.steps if s.round <= 1]
     return [
         {
             "id": s.id, "label": s.label, "does": s.does, "coach": list(s.coach), "screen": s.screen,
             "word": s.word, "drawing_url": f"{prefix}hooks/formats/{fmt.id}/drawing/{s.id}.svg",
+            "round": s.round,
         }
-        for s in fmt.steps
+        for s in chosen
     ]
 
 
@@ -215,9 +276,13 @@ async def page(ws: uuid.UUID, week: str, videos: list[dict[str, Any]]) -> list[d
             "why": fmt.why,
             "song": fmt.song,
             "edit": fmt.edit,
+            "post": fmt.post,
+            "repeat": fmt.repeat,
+            "rounds": len(fmt.rounds),
             "steps": _steps(fmt, ""),
             "examples": (seen.get("videos") or [])[:6],
             "real": _real(fmt),
+            "request_id": (wants.get(fmt.id) or {}).get("request_id"),
             "decision": (wants.get(fmt.id) or {}).get("choice") if isinstance(wants.get(fmt.id), dict) else None,
             "decided_at": (wants.get(fmt.id) or {}).get("at") if isinstance(wants.get(fmt.id), dict) else None,
             "pick": None if entry is None else {
@@ -226,6 +291,7 @@ async def page(ws: uuid.UUID, week: str, videos: list[dict[str, Any]]) -> list[d
                 "why": entry.get("why", ""),
                 "chosen_by": entry.get("chosen_by", "tce"),
                 "script": _script_view(fmt, entry.get("script")),
+                "request_id": entry.get("request_id"),
             },
         })
     return out
@@ -253,18 +319,31 @@ def for_video(ws: uuid.UUID, week: str, candidate_id: str, packet_id: Any = None
         script = entry.get("script") or {}
         written = script.get("state") in ("ready", "approved") and isinstance(script.get("lines"), dict)
         if packet_id and origin and snapshot is None:
-            inherited = dict(zip((step.id for step in fmt.steps), phrases or [])) if len(phrases or []) == len(fmt.steps) else {}
-            script = {"state": "ready" if inherited else "none", "lines": inherited}
+            inherited = inherit(fmt, (origin.get("script") or {}).get("lines"), phrases)
+            script = {"state": "ready" if inherited else "none", "lines": inherited,
+                      "post": (origin.get("script") or {}).get("post")}
             written = bool(inherited)
-        steps = _steps(fmt, "")
+        steps = _steps(fmt, "", spoken_steps(fmt, script["lines"]) if written else None)
         for step in steps:
             step["say"] = (script["lines"].get(step["id"]) or "") if written else ""
         out.append({
-            "id": fmt.id, "name": fmt.name, "what": fmt.what, "edit": fmt.edit, "steps": steps,
+            "id": fmt.id, "name": fmt.name, "what": fmt.what, "edit": fmt.edit, "post": fmt.post, "steps": steps,
             "script_state": script.get("state") or "none",
             "script_detail": script.get("detail") or "",
         })
     return out
+
+
+def inherit(fmt: Format, origin_lines: Any, phrases: list[str] | None) -> dict[str, str]:
+    """A later packet's lines, step by step, when it still has one line per step the
+    first script said (a rewrite keeps the shape). {} when the shape changed."""
+    phrases = [str(p) for p in phrases or []]
+    steps = spoken_steps(fmt, origin_lines) if isinstance(origin_lines, dict) and origin_lines else list(fmt.required)
+    if len(phrases) != len(steps):
+        steps = list(fmt.steps)
+    if len(phrases) != len(steps):
+        return {}
+    return {s.id: line for s, line in zip(steps, phrases)}
 
 
 def format_on(ws: uuid.UUID, candidate_id: Any, packet_id: Any = None) -> tuple[Format, dict[str, Any]] | None:
@@ -306,7 +385,7 @@ def names_for_week(ws: uuid.UUID, week: str) -> dict[str, list[str]]:
 CHOICES = ("want", "pass")
 
 
-async def decide(ws: uuid.UUID, format_id: str, choice: str | None) -> dict[str, Any] | None:
+async def decide(ws: uuid.UUID, format_id: str, choice: str | None, request_id: str | None = None) -> dict[str, Any] | None:
     """His yes ("want": it goes on his big ideas list) or no ("pass") on a trend.
     None takes the decision back. Returns what is kept now."""
     _get(format_id)
@@ -315,13 +394,21 @@ async def decide(ws: uuid.UUID, format_id: str, choice: str | None) -> dict[str,
     async with library._LOCK:
         data = library.read_store(ws)
         wants = data.get("format_wants") if isinstance(data.get("format_wants"), dict) else {}
+        same = (wants.get(format_id) or {}).get("request_id")==request_id if choice else format_id not in wants
+        if library.intent(data, request_id, ["decide", format_id, choice], same):
+            return wants.get(format_id)
         if choice and (wants.get(format_id) or {}).get("choice") == choice:
+            if request_id:
+                wants[format_id]["request_id"] = request_id
+                library.write_store(ws, data)
             return wants[format_id]
         if choice is None:
             wants.pop(format_id, None)
             kept = None
         else:
             kept = {"choice": choice, "at": library._now()}
+            if request_id:
+                kept["request_id"] = request_id
             wants[format_id] = kept
         data["format_wants"] = wants
         library.write_store(ws, data)

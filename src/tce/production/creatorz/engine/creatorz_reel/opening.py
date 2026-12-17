@@ -8,7 +8,7 @@ import textwrap
 
 from . import replay
 
-from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps, ImageStat
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps, ImageStat, ImageFilter
 
 MASKED = {"word-behind", "background-jump", "outline-behind-title"}
 FONT = Path(__file__).resolve().parent.parent / "fonts" / "Montserrat.ttf"
@@ -132,7 +132,8 @@ def overlay_encoded(path, size, recipe, pictures, accent=None, fps=30, replay_so
 
     path = Path(path)
     duration = float(recipe.get("duration", 0))
-    length = min(duration, float(recipe.get("end_s", 0)))
+    remapped = replay.active(recipe)
+    length = replay.prefix_end(recipe) if remapped else min(duration, float(recipe.get("end_s", 0)))
     if recipe["state"] != "ready" or length <= 0:
         return {
             "id": recipe["id"],
@@ -207,7 +208,9 @@ def overlay_encoded(path, size, recipe, pictures, accent=None, fps=30, replay_so
             for i in range(n):
                 frame = dec.stdout.read(length_bytes)
                 if len(frame) != length_bytes:
-                    break
+                    if not remapped:
+                        break
+                    frame = bytes(length_bytes)
                 now["frame"] = Image.frombytes("RGB", size, frame)
                 result = opener.draw(now["frame"], i / fps)
                 enc.stdin.write(result.convert("RGB").tobytes())
@@ -222,7 +225,7 @@ def overlay_encoded(path, size, recipe, pictures, accent=None, fps=30, replay_so
         receipt = opener.receipt()
         if receipt["state"] != "applied":
             return receipt
-        tail = n / fps
+        tail = replay.body_start(recipe) if remapped else n / fps
         if duration - tail > 0.04:
             graph = f"[1:v]trim=start={tail:.6f},setpts=PTS-STARTPTS,setsar=1[v1];[0:v]setsar=1[v0];[v0][v1]concat=n=2:v=1:a=0[v]"
             video = [
@@ -242,8 +245,8 @@ def overlay_encoded(path, size, recipe, pictures, accent=None, fps=30, replay_so
         else:
             video = ["-map", "0:v", "-c:v", "copy"]
         audio = ["-map", "1:a?", "-c:a", "copy"]
-        if recipe["id"] == "mistake-replay" and replay_source_audio:
-            audio_graph = replay.audio_filter(recipe, duration, [(0, duration)], "[1:a:0]")
+        if remapped and replay_source_audio:
+            audio_graph = replay.audio_filter(recipe, replay.output_duration(recipe), [(0, duration)], "[1:a:0]")
             if "-filter_complex" in video:
                 video[1] += ";" + audio_graph
             else:
@@ -270,6 +273,136 @@ def overlay_encoded(path, size, recipe, pictures, accent=None, fps=30, replay_so
         return receipt
 
 
+def _ease(value):
+    value = min(1.0, max(0.0, value))
+    return value * value * (3 - 2 * value)
+
+
+def title_captions(plan, cues):
+    """Keep the spoken opening legible, including across a short last edit."""
+    if plan.get("state") == "ready" and plan.get("id") == "window-grow" and cues:
+        # The alignment may end at the last transcribed pick while the next
+        # short pick contains the audible tail of the word.
+        duration = plan.get("duration", 0)
+        if 0 < duration - cues[-1]["t1"] <= 0.8:
+            return [*cues[:-1], dict(cues[-1], t1=duration)]
+    if plan.get("id") != "outline-behind-title" or plan.get("state") != "ready":
+        return cues
+    words = plan.get("words") or []
+    title = plan.get("title", "").split()[:2]
+
+    def clean(token):
+        return "".join(c for c in token.casefold() if c.isalnum())
+
+    prefix = [clean(w) for w in title]
+    if not all(prefix) or not prefix or [clean(w["text"]) for w in words[:len(title)]] != prefix:
+        return cues
+    result = []
+    offset = 0
+    for caption in cues:
+        tokens = caption["text"].split()
+        if offset == len(title) or caption["t0"] > words[offset]["e"]:
+            result.append(caption)
+            continue
+        count = min(len(tokens), len(title) - offset)
+        if [clean(w) for w in tokens[:count]] != prefix[offset:offset + count]:
+            return cues
+        offset += count
+        if len(tokens) > count:
+            start = words[offset]["s"] if offset < len(words) else words[offset - 1]["e"]
+            if start < caption["t1"]:
+                result.append(dict(caption, text=" ".join(tokens[count:]), t0=max(caption["t0"], start)))
+    return result
+
+
+def number_caption_shots(plan, shots):
+    """Re-group speech either side of the amount without joining unrelated phrases."""
+    times = set(plan.get("number_word_times", []))
+    if not times:
+        return shots
+    kept = []
+    for shot in shots:
+        words = shot["owords"]
+        marked = [i for i, w in enumerate(words) if w["s"] in times]
+        if not marked:
+            kept.append(shot)
+            continue
+        first, last = marked[0], marked[-1]
+        if first:
+            kept.append(dict(shot, owords=words[:first], out_out=words[first]["s"]))
+        if last + 1 < len(words):
+            kept.append(dict(shot, owords=words[last + 1:], out_in=words[last + 1]["s"]))
+    return kept
+
+
+def _word_groups(words, width):
+    """Measure once, wrap at word boundaries and keep the baseline fixed."""
+    hebrew = any("\u0590" <= c <= "\u05ff" for word in words for c in word["text"])
+    size = round(width * 0.079)
+    font = _font(size, hebrew)
+    longest = max((font.getlength(v["text"]) for v in words), default=0)
+    if longest > width * 0.80:
+        font = _font(int(size * width * 0.80 / longest), hebrew)
+    groups = []
+    group = []
+    for word in words:
+        if len(group) >= 4 or font.getlength(" ".join([*group, word["text"]])) > width * 0.80:
+            group = []
+        group.append(word["text"])
+        groups.append(" ".join(group))
+    return font, groups
+
+
+def _same_view(a, b):
+    # Ignore normal tiny codec differences but protect small, meaningful changes
+    # such as an amount on a receipt or a detail right against the edge.
+    small = (96, 160)
+    diff = ImageChops.difference(a.convert("RGB").resize(small), b.convert("RGB").resize(small))
+    stats = ImageStat.Stat(diff)
+    return max(stats.mean) < 3.0 and max(extent[1] for extent in stats.extrema) < 28
+
+
+def _has_ab_divider(image):
+    """Look for a narrow, uniform full-height separator, not a bright background."""
+    w, h = image.size
+    mid = w // 2
+    reach = max(1, round(w * .008))
+    gap = max(4, round(w * .03))
+    strip = image.crop((mid - gap, 0, mid + gap + 1, h)).convert("L")
+
+    def column(x):
+        return ImageStat.Stat(strip.crop((x, 0, x + 1, h)))
+
+    sides = [column(x).mean[0] for x in (0, gap * 2)]
+    for x in range(gap - reach, gap + reach + 1):
+        values = column(x)
+        light = values.mean[0]
+        if (light >= 205 or light <= 25) and values.stddev[0] < 24 and all(
+            abs(light - side) >= 38 for side in sides
+        ):
+            return True
+    return False
+
+
+def _live_ab_badges(frame, winner, accent):
+    w, h = frame.size
+    pen = ImageDraw.Draw(frame)
+    y = h * .112
+    for label, x in (("A", w * .25), ("B", w * .75)):
+        chosen = label == winner
+        r = w * (.105 if chosen else .073)
+        pen.rounded_rectangle((x - r, y - w * .061, x + r, y + w * .061),
+                              radius=max(2, round(w * .031)),
+                              fill="white" if chosen else "#142436",
+                              outline=accent if chosen else "#142436", width=max(1, round(w * .006)))
+        _text(frame, label, (x - w * .036 if chosen else x, y),
+              w * .082, "#142436" if chosen else "white", stroke=0)
+        if chosen:
+            pen.line([(x + w * .012, y), (x + w * .032, y + w * .02),
+                      (x + w * .073, y - w * .025)], fill="#087250",
+                     width=max(2, round(w * .012)), joint="curve")
+
+
 class OpeningRenderer:
     def __init__(self, recipe, size, get_frame, get_mask, pictures, accent=None):
         self.plan = dict(recipe or {})
@@ -285,6 +418,12 @@ class OpeningRenderer:
         self.image = None
         self.refs = {}
         self.word_y = None
+        self.background = self.last_matte = None
+        self.last_matte_t = -1
+        self.views_checked = False
+        self.live_ab = None
+        if self.id == "word-by-word":
+            self.word_font, self.word_groups = _word_groups(self.plan["words"], self.w)
         self.word_headroom = False
         if self.id and self.plan.get("picture"):
             source = self.pictures.get(self.plan["picture"])
@@ -312,7 +451,11 @@ class OpeningRenderer:
         except (OSError, ValueError, RuntimeError):
             got = None
         if got is None:
-            self.reason = "A marked source moment is unavailable in this cut. Mark it again."
+            self.reason = (
+                "Choose a visible result or record just the finished result."
+                if self.id == "payoff-rewind" else
+                "A marked source moment is unavailable in this cut. Mark it again."
+            )
             return None
         img = ImageOps.fit(got.convert("RGBA"), self.size, method=RESAMPLE)
         if fixed:
@@ -384,6 +527,137 @@ class OpeningRenderer:
         canvas.alpha_composite(picture, ((w - picture.width) // 2, split))
         return canvas
 
+    def _blue_screen(self, frame, matte):
+        """Recover holes and half-covered hairs near a matte on a uniform blue wall."""
+        small = (80, max(1, round(80 * self.h / self.w)))
+        mask = matte.resize(small)
+        outside = mask.point(lambda v: 255 if v < 24 else 0)
+        rgb = frame.resize(small, Image.Resampling.NEAREST).convert("RGB")
+        if outside.histogram()[255] < small[0] * small[1] * 0.05:
+            return None
+        wall = tuple(ImageStat.Stat(rgb, outside).median)
+        red, green, blue = wall
+        if blue - red < 80 or blue - green < 32:
+            return None
+        delta = ImageChops.difference(rgb, Image.new("RGB", small, wall))
+        r, g, b = delta.split()
+        distance = ImageChops.lighter(ImageChops.lighter(r, g), b)
+        hist = distance.histogram(outside)
+        if sum(hist[:36]) < 0.90 * sum(hist):
+            return None
+
+        # Limit the key to the edge region. An interior blue shirt detail stays
+        # opaque, even if it has exactly the same hue as the wall.
+        rim = ImageOps.invert(mask).filter(ImageFilter.MaxFilter(19)).resize(self.size)
+        r, g, b, a = frame.split()
+        key = ImageChops.darker(
+            ImageChops.subtract(b, r).point(lambda d: 255 * (d - 5) / (blue - red - 5)),
+            ImageChops.subtract(b, g).point(lambda d: 380 * d / (blue - green)),
+        )
+        # The camera already mixed the strands with the wall. Remove that
+        # contribution before adding the new plate, avoiding a second matte.
+        mix = Image.composite(self.background, Image.new("RGBA", self.size, wall), key)
+        channels = [ImageChops.add(c, m, offset=-v) for c, m, v in zip((r, g, b), mix.split(), wall)]
+        corrected = Image.merge("RGBA", [*channels, a])
+        clear = key.point(lambda d: (d - 207) * 8)
+        return Image.composite(self.background, corrected, clear), rim
+
+    def _background(self, frame, mask, t, cue):
+        # Smooth only small fluctuations in the matte. A moving fingertip must
+        # use the current frame, never a blended image from the previous pose.
+        if self.background is None:
+            self.background = ImageOps.fit(self.image, self.size, method=RESAMPLE)
+        matte = mask.filter(ImageFilter.GaussianBlur(max(0.55, self.w / 850)))
+        if self.last_matte is not None and 0 < t - self.last_matte_t < 0.12:
+            stable = ImageChops.difference(matte, self.last_matte).point(lambda v: max(0, 80 - 2 * v))
+            matte = Image.composite(self.last_matte, matte, stable)
+        self.last_matte, self.last_matte_t = matte, t
+        alpha = _ease(min(t - cue, self.plan["end_s"] - t) / 0.16)
+        keyed = self._blue_screen(frame, matte)
+        if keyed is not None:
+            corrected, rim = keyed
+            return Image.composite(corrected, frame, rim.point(lambda v: round(v * alpha)))
+        opacity = ImageOps.invert(matte).point(lambda v: round(v * alpha))
+        return Image.composite(self.background, frame, opacity)
+
+    def _framing_backdrop(self, frame):
+        """Extend the take's colors into the margins without duplicating its subject."""
+        # Work on a thumbnail so blurring the background stays cheap on camera originals.
+        sample = frame.convert("RGBA").resize((18, 32), Image.Resampling.BILINEAR)
+        blur = sample.filter(ImageFilter.GaussianBlur(3))
+        tint = Image.blend(blur, Image.new("RGBA", sample.size, "#0c1220"), 0.58)
+        return tint.resize(self.size, Image.Resampling.BILINEAR)
+
+    def _proof_pop(self, frame, t, cue):
+        """Fit both complete sources and leave a clear caption band below them."""
+        w, h = self.size
+        if not hasattr(self, "_proof_panel"):
+            # Many attached phone screenshots have a transparent border. Only trim
+            # invisible pixels. Letters or other evidence can sit on any visible edge.
+            box = self.image.getchannel("A").getbbox()
+            if not box:
+                self.reason = "The selected proof is blank. Choose a visible picture."
+                return frame
+            image = self.image.crop(box)
+            upright = image.height > image.width
+            if upright:
+                # A tall phone is more legible offset below the presenter than
+                # squeezed into a shallow strip beneath a cropped talking head.
+                bounds = (round(w * 0.61), round(h * 0.51))
+                proof = ImageOps.contain(image, bounds, method=RESAMPLE)
+                inset_w = min(round(w * 0.48), round(w * 0.948) - proof.width)
+                inset_h = round(h * 0.51)
+                inset_x = round(w * 0.982) - inset_w
+                inset_y = round(h * 0.145)
+                proof_x = (inset_x - proof.width) // 2
+                proof_y = round(h * 0.5) - proof.height // 2
+            else:
+                # A wide result belongs underneath the lifted camera at full width.
+                bounds = (round(w * 0.94), round(h * 0.30))
+                proof = ImageOps.contain(image, bounds, method=RESAMPLE)
+                proof_x, proof_y = (w - proof.width) // 2, round(h * 0.75) - proof.height
+                inset_y = round(h * 0.045)
+                inset_h = proof_y - inset_y - round(h * 0.012)
+                inset_w = max(1, round(w * inset_h / h))
+                inset_x = (w - inset_w) // 2
+            self._proof_panel = proof, proof_x, proof_y, inset_x, inset_y, inset_w, inset_h
+        proof, x, y, left, top, width, height = self._proof_panel
+        progress = _ease(min(1.0, (t - cue) / 0.15, (self.plan["end_s"] - t) / 0.15))
+        canvas = self._framing_backdrop(frame)
+        pop = 0.86 + 0.14 * progress
+        image = proof if progress >= 1 else proof.resize(
+            (max(1, round(proof.width * pop)), max(1, round(proof.height * pop))), RESAMPLE
+        )
+        canvas.alpha_composite(image, (x + (proof.width - image.width) // 2,
+                                       y + (proof.height - image.height) // 2))
+        # Keep the presenter's forehead, hands and phone throughout the lift.
+        box = (max(1, round(w + (width - w) * progress)), max(1, round(h + (height - h) * progress)))
+        inset = ImageOps.contain(frame, box, method=RESAMPLE)
+        canvas.paste(inset, (round(left * progress), round(top * progress)))
+        return canvas
+
+    def _clock(self, frame, t):
+        w, h = self.size
+        start, end = self.plan["challenge_start_s"], self.plan["challenge_end_s"]
+        remaining = max(0.0, end - t)
+        # An action ending on the last sample has no frame at t == duration.
+        # In that case the last frame owns zero. Never lengthen the performance.
+        frame_s = self.plan.get("frame_s", 1/30)
+        final_sample = end >= self.plan["duration"] - frame_s - 0.003 and end - t <= frame_s + 0.003
+        if final_sample:
+            remaining = 0.0
+        ratio = max(0, min(1, 1 - remaining / (end - start)))
+        pen = ImageDraw.Draw(frame)
+        pen.rounded_rectangle((w * 0.055, h * 0.026, w * 0.91, h * 0.132),
+                              radius=round(w * 0.027), fill="#142436")
+        _text(frame, self.plan["target"], (w * 0.39, h * 0.068), w * 0.055, max_width=0.59, stroke=0)
+        label = f"{math.ceil(remaining)} s"
+        _text(frame, label, (w * 0.79, h * 0.068), w * 0.083, self.accent, max_width=0.18, stroke=0)
+        x0, x1 = w * 0.089, w * 0.876
+        pen.rectangle((x0, h * 0.105, x1, h * 0.116), fill="#526478")
+        if ratio:
+            pen.rectangle((x0, h * 0.105, x0 + ratio * (x1 - x0), h * 0.116), fill=self.accent)
+
     def draw(self, base, t):
         frame = base.convert("RGBA")
         p, hid = self.plan, self.id
@@ -396,6 +670,8 @@ class OpeningRenderer:
         active = max((i for i, v in enumerate(words) if v["s"] <= t), default=-1)
         drawn = True
         if hid in MASKED:
+            if hid == "background-jump" and t < cue:
+                return frame
             mask = self.mask_at(t) if self.mask_at else None
             if mask is None:
                 self.reason = "The editor could not isolate the person. Use a clearer foreground or choose another opening."
@@ -407,10 +683,7 @@ class OpeningRenderer:
                 self.reason = "The person could not be separated from the background. Choose a take with a visible subject."
                 return frame
             if hid == "background-jump":
-                if t < cue:
-                    return frame
-                back = ImageOps.fit(self.image, self.size, method=RESAMPLE)
-                frame = Image.composite(frame, back, mask)
+                frame = self._background(frame, mask, t, cue)
             else:
                 words_title = (p.get("title") or word).split()
                 title = (
@@ -418,7 +691,9 @@ class OpeningRenderer:
                     if hid == "outline-behind-title"
                     else word.upper()
                 )
-                y = h * 0.46
+                # Keep the outlined title on the hairline. A tight shot has
+                # no safe strip between the speaker's chin and captions.
+                y = h * 0.076
                 if hid == "word-behind":
                     if not self.word_headroom:
                         preferred = max(h * 0.17, min(h * 0.36, bounds[1] + h * 0.046))
@@ -440,6 +715,7 @@ class OpeningRenderer:
                 _text(back, title, (w * 0.5, y), w * 0.175, self.accent, stroke=3)
                 front = Image.composite(frame, back, mask)
                 if hid == "outline-behind-title":
+                    # Keep the outline legible against both bare skin and dark clothing.
                     layer = Image.new("RGBA", self.size)
                     pen = ImageDraw.Draw(layer)
                     f = _font(w * 0.175, any("\u0590" <= c <= "\u05ff" for c in title))
@@ -449,20 +725,16 @@ class OpeningRenderer:
                             w * 0.175 * w * 0.89 / width,
                             any("\u0590" <= c <= "\u05ff" for c in title),
                         )
-                    stroke = max(1, round(w * 0.0045))
+                    stroke = max(1, round(w * 0.0055))
                     for width, color in ((stroke + max(1, round(w * 0.004)), "#401a31"),
-                                         (stroke, "#ffc1dc")):
+                                         (stroke, "#fff2f9")):
                         pen.text(
                             (w * 0.50, y), title, font=f, anchor="mm", fill=(0, 0, 0, 0),
                             stroke_width=width, stroke_fill=color,
                         )
                     front.alpha_composite(layer)
-                    if active >= 0:
-                        self._card(front, words[active]["text"], 0.70)
                 frame = front
         elif hid == "whip-in":
-            from PIL import ImageFilter, ImageChops
-
             delta = t - cue
             if abs(delta) > 0.18:
                 return frame
@@ -474,48 +746,50 @@ class OpeningRenderer:
         elif hid == "big-number":
             if t < cue:
                 return frame
-            overlay = Image.new("RGBA", self.size, (15, 26, 41, 225))
-            frame = Image.alpha_composite(frame, overlay)
-            _text(frame, p["number"], (w * 0.5, h * 0.46), w * 0.28, self.accent, stroke=2)
+            ImageDraw.Draw(frame).rounded_rectangle(
+                (w * 0.065, h * 0.607, w * 0.91, h * 0.697), radius=round(w * 0.024), fill="#112135"
+            )
+            _text(frame, p.get("number_label") or p["number"], (w * 0.4875, h * 0.647), w * 0.115, self.accent,
+                  max_width=0.77, stroke=1)
         elif hid == "proof-pop":
             if t < cue:
                 return frame
-            ratio = min(1, (t - cue) * 8)
-            lifted = Image.new("RGBA", self.size, "#141a26")
-            upper = ImageOps.fit(
-                frame, (w, round(h * 0.54)), method=RESAMPLE, centering=(0.5, 0.31)
-            )
-            lifted.paste(upper, (0, 0))
-            pw, ph = max(1, round(w * (0.78 + 0.12 * ratio))), max(1, round(h * 0.37))
-            pic = ImageOps.contain(self.image, (pw, ph), method=RESAMPLE)
-            lifted.alpha_composite(
-                pic, ((w - pic.width) // 2, round(h * 0.56) + (ph - pic.height) // 2)
-            )
-            frame = lifted
+            frame = self._proof_pop(frame, t, cue)
         elif hid == "punch-in":
             delta = t - cue
-            if not -0.08 <= delta <= 0.67:
+            if not 0 <= delta <= 0.67:
                 return frame
-            zoom = 1 + 0.22 * min(1, max(0, (delta + 0.08) * 12), max(0, (0.67 - delta) * 8))
+            zoom = 1 + 0.22 * _ease(min(delta / 0.10, (0.67 - delta) / 0.16))
             cw, ch = round(w / zoom), round(h / zoom)
             x, y = (w - cw) // 2, round((h - ch) * 0.35)
             frame = frame.crop((x, y, x + cw, y + ch)).resize(self.size, RESAMPLE)
         elif hid == "word-by-word":
             if active < 0:
                 return frame
-            self._card(
-                frame, " ".join(v["text"] for v in words[max(0, active - 3) : active + 1]), 0.20
-            )
-        elif hid == "freeze-stamp":
-            if not cue <= t < cue + 0.70:
+            if t > words[active]["e"] + 0.35:
                 return frame
-            held = self._reference(cue, fixed=True)
+            pen = ImageDraw.Draw(frame)
+            pen.rounded_rectangle((w * 0.055, h * 0.686, w * 0.916, h * 0.772),
+                                  radius=round(w * 0.023), fill="#192132")
+            pen.text((w * 0.485, h * 0.728), self.word_groups[active],
+                     font=self.word_font, anchor="mm", fill="white")
+        elif hid == "freeze-stamp":
+            delta = t - cue
+            length = min(0.9, p["end_s"] - cue)
+            if not 0 <= delta < length:
+                return frame
+            # A short real freeze with a smooth video catch-up. The voice and
+            # remaining timeline run continuously, including the next syllable.
+            hold = 0.24
+            progress = max(0, (delta - hold) / (length - hold))
+            pos = cue + max(0, delta - hold) + hold * _ease(progress)
+            held = self._reference(pos, fixed=delta <= hold)
             if held is None:
                 return frame
             frame = held.copy()
-            self._card(frame, word.upper(), 0.28, "#a63544")
+            self._card(frame, word.upper(), 0.16, "#a63544")
         elif hid == "bw-to-color":
-            if t < max(0.2, cue):
+            if t < cue:
                 frame = ImageOps.grayscale(frame).convert("RGBA")
             else:
                 return frame
@@ -533,16 +807,42 @@ class OpeningRenderer:
             out = Image.new("RGBA", self.size, "black")
             out.paste(inset, ((w - rw) // 2, min(h - rh, round(h * 0.57 - rh / 2))), alpha)
             for i, line in enumerate(_wrap(p.get("title", ""), 17)[:2]):
-                _text(out, line, (w / 2, h * (0.10 + i * 0.07)), w * 0.087, self.accent)
+                if h * (0.15 + i * 0.07) < (h - rh) / 2:
+                    _text(out, line, (w / 2, h * (0.10 + i * 0.07)), w * 0.087, self.accent)
             frame = out
         elif hid in {"split-screen", "blind-ab"}:
             ka, kb = ("before_s", "after_s") if hid == "split-screen" else ("a_s", "b_s")
             a, b = self._reference(p[ka], fixed=True), self._reference(p[kb], fixed=True)
             if a is None or b is None:
                 return frame
-            comparing = t < min(1.75, p["end_s"] * 0.63)
+            if hid == "split-screen" and not self.views_checked:
+                self.views_checked = True
+                if _same_view(a, b):
+                    self.reason = "Both views show the same frame. Pick a different After or record just that view."
+                    return frame
+            display = p["end_s"]
+            if hid == "split-screen" and words:
+                # If the camera has a quiet lead, fit the two stills into that
+                # lead. A frozen After must not mouth the live introduction.
+                voice_at = words[0]["s"]
+                if 1.35 <= voice_at < display:
+                    display = voice_at
+                    if t >= display:
+                        return frame
+            comparing = t < min(1.75, display * 0.63)
             if hid == "blind-ab":
                 winner = p.get("winner", "B")
+                if self.live_ab is None:
+                    self.live_ab = _has_ab_divider(a) and _has_ab_divider(b)
+                if self.live_ab:
+                    # These are already two synchronized views. Draw directly
+                    # on this frame so the speaking side stays on its own clock.
+                    reveal = p.get("ab_reveal_s", min(1.75, display * .63))
+                    _live_ab_badges(frame, winner if t >= reveal else None, self.accent)
+                    self.frames += 1
+                    return frame
+                if t >= 3.0:
+                    return frame
                 panels = [(a, "A"), (b, "B")] if comparing else [(a if winner == "A" else b, winner)]
                 # A baked caption or the actual evidence may sit against either
                 # edge. Fit each full source frame and put its label outside it.
@@ -557,45 +857,40 @@ class OpeningRenderer:
                     _text(frame, label, (x + width / 2, top + header / 2), w * 0.085, self.accent)
                     frame.paste(panel, (x + (width - panel.width) // 2, top + header))
             elif comparing:
-                img = Image.new("RGBA", self.size)
-                for i, (view, label) in enumerate(
-                    (
-                        (a, "Before"),
-                        (b, "After"),
-                    )
-                ):
-                    box = (w // 2 if i == 0 else w - w // 2, h)
-                    img.paste(ImageOps.fit(view, box, method=RESAMPLE), (i * (w // 2), 0))
-                    _text(
-                        img,
-                        label,
-                        (w * (0.25 + i * 0.50), h * 0.23),
-                        w * 0.11,
-                        self.accent,
-                        max_width=0.43,
-                    )
-                frame = img
+                gap = max(2, round(w * 0.012))
+                width = max(1, (w - 3 * gap) // 2)
+                # Center both stills with their labels as one unit during a
+                # quiet lead. Leave space below if speech starts on the board.
+                quiet = not words or words[0]["s"] >= min(1.75, display * 0.63)
+                canvas_h = h if quiet else round(h * 0.79)
+                header = round(h * 0.09)
+                frame = self._framing_backdrop(a)
+                for i, (view, label) in enumerate(((a, "Before"), (b, "After"))):
+                    panel = ImageOps.contain(view, (width, round(h * 0.5)), method=RESAMPLE)
+                    x = gap + i * (width + gap)
+                    y = (canvas_h - panel.height + header) // 2
+                    _text(frame, label, (x + width / 2, y - header / 2), w * 0.077,
+                          self.accent, max_width=0.42, stroke=0)
+                    frame.paste(panel, (x + (width - panel.width) // 2, y))
             else:
                 frame = b.copy()
-                self._card(frame, "After", 0.23)
         elif hid == "comment-answer":
             frame = self._question_above_shot(frame)
         elif hid == "payoff-rewind":
-            if t > 1.32:
-                return frame
-            pos = t if t < 0.84 else max(0, 0.84 - (t - 0.84) * 1.75)
-            frame = self._reference(p["result_s"] + pos)
+            pos = replay.result_time(p, t)
+            frame = self._reference(pos, fixed=pos >= p["duration"] - 0.04)
             if frame is None:
                 return base.convert("RGBA")
-            self._card(frame, "Result" if t < 0.84 else "Rewind", 0.21)
+            frame = frame.copy()
+            self._card(frame, "Result" if t < replay.RESULT_END else "Rewind", 0.086)
         elif hid == "mistake-replay":
             pos = replay.source_time(p, t)
-            frame = self._reference(p["mistake_s"] + 0.60 if pos is None else pos)
+            freeze = p["mistake_s"] + max(0, replay.mistake_end(p) - 0.04)
+            frame = self._reference(freeze if pos is None else pos, fixed=pos is None)
             if frame is None:
                 return base.convert("RGBA")
-            self._card(
-                frame, "Correction" if t >= replay.REPLAY_END else ("Replay" if t >= replay.MISTAKE_END else "Mistake"), 0.20
-            )
+            frame = frame.copy()
+            self._card(frame, "Mistake" if t < replay.hold_end(p) else "Replay", 0.16)
         elif hid == "hands-sound-first":
             if t > min(1.25, p["end_s"]):
                 return frame
@@ -605,8 +900,9 @@ class OpeningRenderer:
                 method=RESAMPLE,
             )
         elif hid == "beat-the-clock":
-            left = max(0, math.ceil(p["challenge_end_s"] - t))
-            self._card(frame, f"{left} s", 0.18)
+            if t < p["challenge_start_s"]:
+                return frame
+            self._clock(frame, t)
         else:
             drawn = False
         if drawn:
