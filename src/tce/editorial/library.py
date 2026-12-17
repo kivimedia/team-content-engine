@@ -621,8 +621,13 @@ async def settle_due_schedules(
     return changed
 
 
-def _publishing_json(pubs: dict[str, VideoPublication]) -> list[dict[str, Any]]:
-    """The four posts, in a fixed order; empty until they are written."""
+def _publishing_json(
+    pubs: dict[str, VideoPublication], stats_read: dict[str, dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    """The four posts, in a fixed order; empty until they are written. A posted one carries
+    the numbers its platform gave when they were last read (15-Dec QC)."""
+    from tce.production import post_stats
+
     if not pubs:
         return []
     out = []
@@ -640,6 +645,7 @@ def _publishing_json(pubs: dict[str, VideoPublication]) -> list[dict[str, Any]]:
                 "detail": pub.detail,
                 "scheduled_for": pub.scheduled_for.isoformat() if pub.scheduled_for else None,
                 "posted_at": pub.posted_at.isoformat() if pub.posted_at else None,
+                "stats": post_stats.for_card(stats_read or {}, pub.id) if pub.status == "posted" else None,
             }
         )
     return out
@@ -966,8 +972,15 @@ async def list_library(
 
     instagram_results = opening_readback.for_library(ws)
     pubs_by_upload: dict[uuid.UUID, dict[str, VideoPublication]] = {}
-    for pub in pubs.scalars().all():
+    all_pubs = list(pubs.scalars().all())
+    for pub in all_pubs:
         pubs_by_upload.setdefault(pub.upload_id, {})[pub.platform] = pub
+    # 15-Dec QC (Ziv): each platform's own numbers on a published card. Read in the
+    # background; the card shows what was read last (production.post_stats).
+    from tce.production import post_stats
+
+    stats_read = post_stats.cached(ws)
+    post_stats.start_refresh(ws, all_pubs)
 
     # Count a posted video once across platforms. Manual receipts historically identify
     # the topic, so choose one current take for that topic, never all of its recordings.
@@ -1107,7 +1120,7 @@ async def list_library(
                 # 30-Sep: the render he would be watching; the player puts it on the address.
                 "render_ref": upload.render_ref if upload.edited_path else None,
                 "speed": _speed(upload),
-                "publishing": _publishing_json(pubs_by_upload.get(upload.id, {})),
+                "publishing": _publishing_json(pubs_by_upload.get(upload.id, {}), stats_read),
                 "instagram_result": instagram_results.get(str(upload.id)),
                 # 9-Nov: where a tap on Write the posts stands, so the card says it
                 # after he leaves and comes back (writing, waiting, or why it failed).

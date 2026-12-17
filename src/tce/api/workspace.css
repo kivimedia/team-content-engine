@@ -71,8 +71,8 @@ textarea:focus-visible, select:focus-visible, [tabindex]:focus-visible {
 }
 .topbar-actions { display: flex; gap: 8px; }
 .settings-link, .talk-link { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
-.settings-link { border-radius: 23px; padding: 0 14px 0 12px; gap: 6px; }
-.settings-word { font-size: .92rem; font-weight: 700; }
+/* 15-Dec (QC, Ziv): the gear alone, round like the microphone beside it. */
+.settings-link span { font-size: 1.3rem; line-height: 1; }
 .stepper { display: flex; align-items: center; gap: 14px; margin: 14px 0 6px; }
 .stepper .count { min-width: 64px; text-align: center; font-size: 2.4rem; font-weight: 900; color: var(--ink); }
 .stepper .btn { min-width: 56px; min-height: 56px; font-size: 1.6rem; font-weight: 900; }
@@ -95,11 +95,27 @@ main { width: min(100%, 860px); margin: 0 auto; }
 .page { padding: 16px 16px 20px; }
 .page-head { margin: 0 0 12px; }
 .studio-film video { display: block; margin: .5rem 0; max-width: 100%; width: auto; max-height: 320px; background: var(--ink); }
-.studio-picker {
-  display: block; width: fit-content; max-width: 100%; min-height: 44px;
-  padding: 6px 10px; margin: 3px 0; color: var(--ink); background: var(--white);
-  border: 1px solid var(--line); border-radius: 10px; font-weight: 600;
+/* 15-Dec (QC): Hooks and Trends are four tabs, one activity each. They scroll sideways on a
+   narrow phone instead of wrapping onto two rows; the selected tab is the filled one. */
+.studio-tabs {
+  display: flex; gap: 6px; margin: 4px 0 16px; padding-bottom: 4px;
+  overflow-x: auto; scrollbar-width: none; border-bottom: 2px solid var(--line);
 }
+.studio-tabs::-webkit-scrollbar { display: none; }
+.studio-tab {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px;
+  min-height: 44px; padding: 0 14px; border: 2px solid var(--line); border-radius: 999px;
+  background: var(--white); color: var(--ink); font: inherit; font-weight: 800; font-size: .9rem;
+  white-space: nowrap; cursor: pointer;
+}
+.studio-tab[aria-selected="true"] { background: var(--ink); border-color: var(--ink); color: var(--white); }
+.studio-tab:focus-visible { outline: 3px solid var(--lake); outline-offset: 2px; }
+.tab-count {
+  min-width: 1.6em; padding: 1px 7px; border-radius: 999px; text-align: center;
+  background: var(--paper); color: var(--ink); font-size: .78rem; font-weight: 800;
+}
+.studio-tab[aria-selected="true"] .tab-count { background: var(--white); }
+.studio-pane[hidden] { display: none; }
 [data-hook-card], [data-trend-card] { scroll-margin-top: calc(76px + env(safe-area-inset-top)); }
 [data-hook-card]:focus-visible, [data-trend-card]:focus-visible { outline: 2px solid currentColor; }
 
@@ -1063,3 +1079,17 @@ input,textarea,select { font-size:max(16px,1rem); }
   .format-grid small:last-child { text-align: end; }
   .format-panel .btn-row > button { flex: 1 0 auto; max-width: 100%; }
 }
+
+/* 15-Dec (QC): a published video shows its stats; Editing and Publishing are folded away. */
+.pub-stats { margin: 12px 0 8px; padding: 10px 12px; border: 2px solid var(--moss); border-radius: 12px; background: var(--white); }
+.pub-stats h4 { margin: 0 0 6px; }
+.pub-stats-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.pub-stats-list li { line-height: 1.4; }
+.stage-fold { margin: 8px 0 0; border-top: 1px solid var(--line); padding-top: 6px; }
+.stage-fold > summary { min-height: 44px; display: flex; align-items: center; font-weight: 800; color: var(--ink); cursor: pointer; }
+
+/* 15-Dec QC: a video's cover, with its topic hook, in a style that varies. */
+.cover-row { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
+.cover-img { width: 180px; height: auto; aspect-ratio: 9 / 16; border-radius: 12px; object-fit: cover; background: #0d0f0c; }
+.cover-side { flex: 1 1 180px; min-width: 0; }
+.cover-side p { margin: 0 0 6px; }

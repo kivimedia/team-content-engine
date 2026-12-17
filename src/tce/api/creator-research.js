@@ -442,6 +442,8 @@
         index=copy[b.dataset.scriptInstead]?.[2]||0;paint();
         say(ready,'Spoken alternative. This version needs no extra footage.');
       }
+      // 15-Dec (QC): the ready list is on its own tab; the alternative opens it.
+      if(window.tceShowStudioTab)window.tceShowStudioTab('ready');
       ready.scrollIntoView({block:'start'});
     });
     const trialPicker=document.createElement('div');

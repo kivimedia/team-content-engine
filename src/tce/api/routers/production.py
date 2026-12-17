@@ -7077,6 +7077,92 @@ async def publish_route(
     return {"status": "posting", "platforms": body.platforms}
 
 
+class CoverRequest(BaseModel):
+    style: str | None = None  # a named style; empty draws the next one
+
+
+async def _cover_inputs(db: AsyncSession, ws: uuid.UUID, upload_id: uuid.UUID):
+    """The edit, the topic it is about, his color and the workspace language."""
+    from tce.hooks import library as hook_library
+
+    row = await _upload(db, ws, upload_id)
+    edited = Path(row.edited_path) if row.edited_path else None
+    if edited is None or not edited.exists():
+        raise HTTPException(status_code=409, detail="A cover is made from the edit. Make the edit first.")
+    title = ""
+    if row.candidate_id:
+        topic = await db.get(TopicCandidate, row.candidate_id)
+        title = topic.title if topic is not None and topic.workspace_id == ws else ""
+    title = title or (row.original_filename or "").rsplit(".", 1)[0]
+    return edited, title, hook_library.style(ws).get("accent"), workspace_language(ws)
+
+
+def _cover_json(ws: uuid.UUID, upload_id: uuid.UUID, made: dict[str, Any], title: str) -> dict[str, Any]:
+    from tce.production import covers
+
+    stamp = (made.get("made_at") or "").replace(":", "").replace("-", "")
+    return {
+        "style": made.get("style"), "name": made.get("name"), "made_at": made.get("made_at"),
+        "styles": made.get("styles") or [{"key": k, "name": covers.STYLE_NAMES[k]} for k in covers.styles_for(title)],
+        "url": f"production/uploads/{upload_id}/cover.jpg?v={stamp}",
+    }
+
+
+@router.get("/uploads/{upload_id}/cover")
+async def get_cover(
+    upload_id: uuid.UUID,
+    ws: uuid.UUID = Depends(require_private_workspace),
+    db: AsyncSession = Depends(get_db),
+):
+    """15-Dec QC (Ziv): every video's cover shows its topic hook. The first read draws it,
+    in a style the workspace's last covers did not use (production.covers)."""
+    from tce.production import covers
+
+    edited, title, accent, lang = await _cover_inputs(db, ws, upload_id)
+    made = covers.current(ws, upload_id)
+    if made is None:
+        made = await asyncio.to_thread(covers.make, ws, upload_id, title, edited, accent=accent, lang=lang)
+    return _cover_json(ws, upload_id, made, title)
+
+
+@router.post("/uploads/{upload_id}/cover")
+async def remake_cover(
+    upload_id: uuid.UUID,
+    body: CoverRequest,
+    ws: uuid.UUID = Depends(require_private_workspace),
+    db: AsyncSession = Depends(get_db),
+):
+    """Another style for this video's cover (17-Dec: "they need to vary"), or a named one."""
+    from tce.production import covers
+
+    edited, title, accent, lang = await _cover_inputs(db, ws, upload_id)
+    try:
+        made = await asyncio.to_thread(covers.make, ws, upload_id, title, edited, accent=accent, lang=lang,
+                                       again=not body.style, style=body.style)
+    except covers.CoverError as error:
+        raise HTTPException(status_code=error.status, detail=error.message) from None
+    return _cover_json(ws, upload_id, made, title)
+
+
+@router.get("/uploads/{upload_id}/cover.jpg")
+async def cover_file(
+    upload_id: uuid.UUID,
+    download: bool = False,
+    ws: uuid.UUID = Depends(require_private_workspace),
+    db: AsyncSession = Depends(get_db),
+):
+    from tce.production import covers
+
+    await _upload(db, ws, upload_id)
+    path = covers.path_for(ws, upload_id)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="This video has no cover yet")
+    headers = {"Cache-Control": "private, max-age=3600"}
+    if download:
+        headers["Content-Disposition"] = f'attachment; filename="cover-{upload_id}.jpg"'
+    return FileResponse(path, media_type="image/jpeg", headers=headers)
+
+
 @router.get("/social-media/{upload_id}/{token}.mp4", include_in_schema=False)
 async def social_media_file(upload_id: uuid.UUID, token: str):
     """The upload copy, for LinkedIn's fetcher on this box. No workspace key: the token
