@@ -1,4 +1,4 @@
-"""A creator can find every opening and trend from the top of either studio."""
+"""A creator finds every opening and trend from the tabs at the top of either studio."""
 
 import os
 from pathlib import Path
@@ -11,15 +11,15 @@ from tests.unit.test_hook_waiting import _in_process_page
 
 
 @pytest.mark.parametrize(
-    ("path", "label", "field", "prefix", "card_attribute", "count"),
+    ("path", "tab_key", "field", "prefix", "card_attribute", "count"),
     [
-        ("hooks", "hook recipes", "hooks", "recipe", "data-hook-card", 18),
-        ("trends", "trend formats", "formats", "format", "data-trend-card", 12),
+        ("hooks", "openings", "hooks", "recipe", "data-hook-card", 18),
+        ("trends", "classic", "formats", "format", "data-trend-card", 12),
     ],
 )
-def test_catalog_picker_and_direct_link_reach_the_last_card(
+def test_catalog_tabs_and_direct_link_reach_the_last_card(
     path,
-    label,
+    tab_key,
     field,
     prefix,
     card_attribute,
@@ -51,22 +51,34 @@ def test_catalog_picker_and_direct_link_reach_the_last_card(
             page.on("pageerror", lambda error: errors.append(str(error)))
             url = f"http://tce.test/{path}"
             page.goto(url, wait_until="domcontentloaded")
-            page.locator(f"[{card_attribute}]").first.wait_for()
-            picker = page.get_by_role("combobox", name=f"Browse all {count} {label}")
-            assert picker.count() == 1
-            assert picker.bounding_box()["y"] < page.viewport_size["height"]
+            page.locator("[data-studio-tab]").first.wait_for()
+            # 15-Dec (QC, Ziv): four tabs, no combo box; the count is on the tab, so a page
+            # never says 12 beside 28.
+            assert page.locator("select.studio-picker, [data-studio-picker]").count() == 0
+            tab = page.locator(f'[data-studio-tab="{tab_key}"]')
+            assert tab.locator("[data-tab-count]").text_content() == str(count)
+            assert page.get_by_role("tab").count() >= 3
+            assert tab.bounding_box()["y"] < page.viewport_size["height"]
             if proof_dir := os.environ.get("TCE_PROOF_DIR"):
                 proof = Path(proof_dir)
                 proof.mkdir(parents=True, exist_ok=True)
-                page.locator(".page-head").screenshot(path=str(proof / f"{path}-picker-390.png"))
-            assert picker.locator("option").all_text_contents()[1:] == [
-                name for _, name in expected
-            ]
-            assert picker.locator("option").evaluate_all(
-                "(opts) => opts.slice(1).map(o => o.value)"
-            ) == [item_id for item_id, _ in expected]
-            assert page.locator(f"[{card_attribute}]").count() == count
-            picker.select_option(expected_id)
+                page.screenshot(path=str(proof / f"{path}-tabs-390.png"))
+            tab.click()
+            assert tab.get_attribute("aria-selected") == "true"
+            pane = page.locator(f'[data-studio-pane="{tab_key}"]')
+            assert pane.is_visible()
+            assert pane.locator(f"[{card_attribute}]").count() == count
+            assert [
+                (el_id, name)
+                for el_id, name in zip(
+                    pane.locator(f"[{card_attribute}]").evaluate_all("cards => cards.map(c => c.id)"),
+                    [n for _, n in expected],
+                )
+            ] == expected
+            # Another tab hides this one; only one pane shows at a time.
+            page.locator(f'[data-studio-tab]:not([data-studio-tab="{tab_key}"])').first.click()
+            assert not pane.is_visible()
+            assert page.locator("[data-studio-pane]:visible").count() == 1
 
             def assert_target():
                 page.wait_for_function(
@@ -78,38 +90,24 @@ def test_catalog_picker_and_direct_link_reach_the_last_card(
                 }""",
                     arg=expected_id,
                 )
-                assert page.url == f"{url}#{expected_id}"
-                assert picker.input_value() == expected_id
+                assert page.locator(f'[data-studio-tab="{tab_key}"]').get_attribute("aria-selected") == "true"
 
-            assert_target()
-            # A fresh navigation exercises first paint with a permalink, independently of selection.
+            # A link to the last card opens its tab and brings the card into view.
             page.goto("about:blank")
             page.goto(f"{url}#{expected_id}", wait_until="domcontentloaded")
             assert_target()
-            # Verify the same permalink on a Hebrew pilot workspace, including the accessible label.
+            # The same link on a Hebrew pilot workspace, with the tab names in Hebrew.
             monkeypatch.setattr(dashboard, "_scoped_workspace", lambda request: WS)
             monkeypatch.setattr(dashboard, "_page_language", lambda request: "he")
             monkeypatch.setattr(private_access, "studio_pilot", lambda workspace: True)
             page.reload(wait_until="domcontentloaded")
-            if path == "hooks":
-                hebrew_prompt = "כל 18 מתכוני הפתיחה"
-                last_name = "מרוץ נגד השעון"
-            else:
-                hebrew_prompt = "כל 12 הפורמטים לטרנדים"
-                last_name = "ספר לכל אות"
-            localized = page.get_by_role("combobox", name=hebrew_prompt)
-            localized.wait_for()
-            assert page.locator('html[lang="he"][dir="rtl"]').count() == 1
-            assert localized.locator("option").first.text_content() == hebrew_prompt
-            option_labels = localized.locator("option").all_text_contents()[1:]
-            assert option_labels[-1] == last_name
-            if path == "trends":
-                assert expected_id == "format-book-alphabet"
-                assert "עורכים השוואה עיוורת בין שתי אפשרויות" in option_labels
-            assert all(any("א" <= char <= "ת" for char in name) for name in option_labels)
-            assert localized.input_value() == expected_id
+            page.locator('html[lang="he"][dir="rtl"]').wait_for(state="attached")
+            assert_target()
+            hebrew_tab = "פתיחות" if path == "hooks" else "פורמטים קלאסיים"
+            assert hebrew_tab in page.locator(f'[data-studio-tab="{tab_key}"]').inner_text()
+            assert page.locator(f"#{expected_id}").inner_text().strip()
             if proof_dir:
-                page.locator(".page-head").screenshot(path=str(proof / f"{path}-he-picker-390.png"))
+                page.screenshot(path=str(proof / f"{path}-he-tabs-390.png"))
             assert not errors
         finally:
             browser.close()

@@ -42,7 +42,7 @@ def browser():
 
 
 @pytest.mark.parametrize("width", [360, 390, 1280])
-def test_the_gear_says_settings_and_fits_the_top_bar(browser, width):
+def test_the_gear_is_named_settings_and_fits_the_top_bar(browser, width):
     context = browser.new_context(viewport={"width": width, "height": 800}, device_scale_factor=2)
     context.route("**/*", lambda route: route.abort())
     page = context.new_page()
@@ -57,12 +57,14 @@ def test_the_gear_says_settings_and_fits_the_top_bar(browser, width):
         const a = document.querySelector('.settings-link'), r = a.getBoundingClientRect();
         const id = document.querySelector('.topbar .identity').getBoundingClientRect();
         const bar = document.querySelector('.topbar').getBoundingClientRect();
-        return {text: a.innerText.trim(), left: r.left, right: r.right, top: r.top, bottom: r.bottom,
+        return {text: a.innerText.trim(), label: a.getAttribute('aria-label'), title: a.title, left: r.left, right: r.right, top: r.top, bottom: r.bottom,
                 idRight: id.right, barTop: bar.top, barBottom: bar.bottom,
                 sideways: document.documentElement.scrollWidth > window.innerWidth};
     }""")
     context.close()
-    assert "Settings" in got["text"]
+    # 15-Dec (QC, Ziv): the gear alone, no word; still named Settings for the screen reader
+    # and on hover.
+    assert got["text"] == "\u2699" and got["label"] == "Settings" and got["title"] == "Settings", got
     assert got["right"] <= width and got["left"] >= got["idRight"], got  # whole, beside the title
     assert got["top"] >= got["barTop"] and got["bottom"] <= got["barBottom"], got
     assert not got["sideways"], got

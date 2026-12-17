@@ -264,6 +264,8 @@ def test_trends_page_real_example_then_a_yes_goes_on_big_ideas(studio, tmp_path,
             errors: list[str] = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(f"{studio['base']}/trends")
+            # 15-Dec (QC): Storytelling, Ready to record, Classic formats and Research are tabs.
+            page.locator('[data-studio-tab="classic"]').click()
             page.wait_for_selector("[data-trend-card]")
             # the first card's stills; the cards further down load theirs when scrolled to (lazy)
             page.wait_for_function("[...document.querySelectorAll('[data-trend-card] .trend-play')[0].querySelectorAll('img')]"
@@ -276,9 +278,11 @@ def test_trends_page_real_example_then_a_yes_goes_on_big_ideas(studio, tmp_path,
                 assert c["decide"] == ["I want this one", "Not for me"] and c["inside"], c
             assert every["lastClear"], every  # T-26416: the last button sits fully above the bottom menu
             page.evaluate("window.scrollTo(0, 0)")
+            page.locator('[data-studio-tab="ready"]').click()
             primary = page.locator('[data-business="record"]')
             primary.wait_for()
             assert primary.evaluate("b => b.getBoundingClientRect().bottom <= innerHeight")
+            page.locator('[data-studio-tab="classic"]').click()
             page.locator("[data-trend-card]").first.evaluate(
                 "card => card.scrollIntoView({block:'start',behavior:'instant'})"
             )
@@ -289,10 +293,9 @@ def test_trends_page_real_example_then_a_yes_goes_on_big_ideas(studio, tmp_path,
             assert m["original"] == real.url and m["originalNewTab"] == "_blank" and real.channel in m["by"], m
             assert m["decideButtons"] == ["I want this one", "Not for me"] and m["textareas"] == 0, m
             assert m["ideas"] == [] and not m["wanted"] and m["yesOnFirstScreen"], m
-            research_toggle = page.get_by_role("button", name="Research trends")
-            research_toggle.click()
+            page.locator('[data-studio-tab="research"]').click()
             page.get_by_role("button", name="Find recent YouTube videos").wait_for()
-            research_toggle.click()
+            page.locator('[data-studio-tab="classic"]').click()
             assert not m["overflowX"] and m["cardInside"] and not m["overlaps"], m
             assert m["smallest"] >= 15 and m["lowestButton"] >= 44, m
             labels = [n[1:] for n in m["nav"]]  # each label starts with its one-character icon

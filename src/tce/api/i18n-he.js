@@ -121,6 +121,16 @@
     "Loading the hook library": "טוען את ספריית הפתיחים",
     "Putting it on this video": "מוסיף לסרטון הזה",
     "Ready to record": "מוכן להקלטה",
+    // 15-Dec (QC): the four tabs on Hooks and Trends, and a published video's folds.
+    "Research": "מחקר",
+    "Not ready yet": "עוד לא מוכן",
+    "Storytelling": "סיפור",
+    "Classic formats": "פורמטים קלאסיים",
+    "Stats": "נתונים",
+    "Editing": "עריכה",
+    "Publishing": "פרסום",
+    "Posted outside TCE, so there are no numbers to read here yet.": "פורסם מחוץ ל-TCE, ולכן עוד אין כאן נתונים.",
+    "Posted. Its numbers are not read yet.": "פורסם. הנתונים שלו עוד לא נקראו.",
     // 1-Dec (QC call): the number from the script, his to change, and the hook swap menu.
     "Your number": "המספר שלך",
     "Use this number": "להשתמש במספר הזה",

@@ -138,6 +138,16 @@
     "Loading the hook library": "Chargement de la bibliothèque d'accroches",
     "Putting it on this video": "Ajout à cette vidéo",
     "Ready to record": "Prêt à filmer",
+    // 15-Dec (QC): the four tabs on Hooks and Trends, and a published video's folds.
+    "Research": "Recherche",
+    "Not ready yet": "Pas encore prêt",
+    "Storytelling": "Récits",
+    "Classic formats": "Formats classiques",
+    "Stats": "Statistiques",
+    "Editing": "Montage",
+    "Publishing": "Publication",
+    "Posted outside TCE, so there are no numbers to read here yet.": "Publiée hors de TCE : pas encore de chiffres à lire ici.",
+    "Posted. Its numbers are not read yet.": "Publiée. Ses chiffres ne sont pas encore lus.",
     // 1-Dec (QC call): the number from the script, hers to change, and the hook swap menu.
     "Your number": "Votre chiffre",
     "Use this number": "Utiliser ce chiffre",
