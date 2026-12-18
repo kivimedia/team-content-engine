@@ -69,6 +69,21 @@ def test_only_one_camera_punch_during_the_selected_opening():
     assert shots[0]["push"] == shots[1]["push"] == 0
 
 
+def test_one_punch_leaves_the_zooms_after_the_opening_on_shots_as_the_engine_hands_them():
+    # T-29966: cut.run frames the shots BEFORE timeline() stamps out_in, so a rule that
+    # read out_in saw 0 for every shot and flattened the zoom and push of the whole film.
+    from tce.production.creatorz.engine.creatorz_reel import cut
+
+    shots = [{"src_in": 0.0, "src_out": 2.0}, {"src_in": 5.0, "src_out": 7.5}, {"src_in": 20.0, "src_out": 23.0}]
+    assert not any("out_in" in s for s in shots)
+    cut.frame_shots(shots, [None] * 3, [1.0, 1.18, 1.35], 30,
+                    {"studio_opening": {"id": "punch-in", "state": "ready", "end_s": 3.0}}, 120)
+    # The second shot starts at 2.0 s, inside the opening; the third at 4.5 s, after it.
+    assert [s["scale"] for s in shots] == [1.0, 1.0, 1.35]
+    assert shots[0]["push"] == shots[1]["push"] == 0
+    assert shots[2]["push"] > 0
+
+
 def test_window_grow_keeps_the_last_word_of_a_split_delivery():
     p = make("window-grow", "Then everything.")
     last = {"t0": 2.47, "t1": 2.83, "text": "everything."}

@@ -305,12 +305,17 @@ def frame_shots(shots, faces, scales, fps, plan, target_luma):
     if opening.get('id') == 'blind-ab' and opening.get('state') == 'ready':
         scales = [1.0] * len(shots)
         plan = dict(plan, push=False)
+    # Where each shot starts in the finished video. run() frames the shots before timeline()
+    # stamps out_in, so it is counted here the same way (T-29966: reading out_in saw 0 for
+    # every shot and took the zoom and push off the whole film, not just the opening).
+    out_in = 0.0
     for s, f, sc in zip(shots, faces, scales):
+        start, out_in = out_in, out_in + s['src_out'] - s['src_in']
         solid = solid_face(f)                  # a weak glimpse places the text only (14-Dec, T-29120)
         # The hook owns the zoom until its last frame. A punchline pick
         # inside it would otherwise add a second, unrelated close-up.
         one_punch = (opening.get("id") == "punch-in" and opening.get("state") == "ready"
-                     and s.get("out_in", 0) < opening.get("end_s", 3.0))
+                     and start < opening.get("end_s", 3.0))
         if one_punch:
             sc = 1.0
         s['scale'] = sc
