@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from tce.api.private_access import require_private_access, require_private_workspace
+from tce.api.private_access import _authenticate, require_private_workspace
 from tce.api.routers.editorial import get_editorial_sessionmaker
 from tce.db.workspace_filter import owner_workspace_ids
 from tce.hooks import story_catalog, story_sessions as sessions
@@ -22,15 +22,33 @@ _HEADERS = {
 }
 
 
+def story_test(ws: uuid.UUID) -> bool:
+    """18-Dec (T-29878): an internal team test workspace may record, into its OWN store, so
+    team tests never land on the owner's shelf. The studio pilot list alone never opens it."""
+    listed = {e.strip().lower() for e in settings.story_test_workspaces.split(",") if e.strip()}
+    return str(ws).lower() in listed
+
+
 def owner(response: Response, ws: uuid.UUID = Depends(require_private_workspace)):
-    if ws not in owner_workspace_ids() or str(ws) != str(settings.editor_default_workspace_id):
+    is_owner = ws in owner_workspace_ids() and str(ws) == str(settings.editor_default_workspace_id)
+    if not is_owner and not story_test(ws):
         raise HTTPException(403, "Story recording is available to the owner only.")
     response.headers.update(_HEADERS)
     return ws
 
 
 Owner = Annotated[uuid.UUID, Depends(owner)]
-router = APIRouter(prefix="/business/storytelling", dependencies=[Depends(require_private_access)])
+async def _access(
+    authorization: str | None = Header(None),
+    x_tce_editor_key: str | None = Header(None),
+) -> None:
+    """require_private_access, except a scoped login whose OWN workspace is a story test one."""
+    principal, scoped_ws = _authenticate(authorization, x_tce_editor_key)
+    if principal == "scoped" and not story_test(scoped_ws):
+        raise HTTPException(status_code=403, detail="Not available for this login")
+
+
+router = APIRouter(prefix="/business/storytelling", dependencies=[Depends(_access)])
 
 
 class Selection(BaseModel):

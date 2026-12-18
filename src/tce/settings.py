@@ -174,6 +174,10 @@ class Settings(BaseSettings):
     # The seeded, fictional demo creator pilots the studios before clients opt in.
     trend_pilots: str = "{}"  # Public queries for explicitly enabled studio pilots only.
     studio_pilot_workspaces: str = "6e9faea3-412b-4839-90e7-77b67f654808"
+    # Internal team test workspaces that may use the owner's story recorder, each in its own
+    # store (comma list; a scoped login also needs its workspace on studio_pilot_workspaces to
+    # pass the fence). Empty = owner only, as before. Never a client workspace.
+    story_test_workspaces: str = ""
     # A client's own login (comma list of <editor key>:<workspace uuid>). The proxy
     # injects that key for that client's Basic Auth user; the key is bound to its
     # one workspace and fenced off every other route (api/private_access.py).

@@ -86,6 +86,23 @@ def test_owner_only_even_with_pilot(client):
     assert [s["target"] for s in rows[2]["steps"] if s["target"]] == ["Good", "Better", "Best"]
 
 
+def test_story_test_workspace_records_apart_from_the_owner(client, monkeypatch, tmp_path):
+    """18-Dec (T-29878): a listed internal test workspace records in its own store."""
+    scoped = {"X-TCE-Editor-Key": SCOPED}
+    assert client.get(ROOT, headers=scoped).status_code == 403  # pilot list alone: still closed
+    monkeypatch.setattr(settings, "story_test_workspaces", f" {str(OTHER).upper()} ")
+    shelf = client.get(ROOT, headers=scoped)
+    assert shelf.status_code == 200 and len(shelf.json()["formats"]) == 28
+    made = client.post(ROOT + "/sessions", json={"format_id": "two-role-sale"}, headers=scoped)
+    assert made.status_code == 200
+    sid = made.json()["id"]
+    assert client.get(f"{ROOT}/sessions/{sid}", headers=scoped).status_code == 200
+    assert client.get(f"{ROOT}/sessions/{sid}").status_code == 404  # not on the owner's shelf
+    assert list(tmp_path.glob(f"{OTHER}/storytelling/*")) and not list(tmp_path.glob(f"{WS}/storytelling/*"))
+    stranger = {"Authorization": "Bearer " + KEY, "X-Workspace-Id": str(uuid.uuid4())}
+    assert client.get(ROOT, headers=stranger).status_code == 403
+
+
 def test_invalid_and_edited_scripts(client):
     post = ROOT + "/sessions"
     assert client.post(post, json={"format_id": "unknown"}).status_code == 404
