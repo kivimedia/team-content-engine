@@ -2682,7 +2682,7 @@
           html += '<p class="hook-script" data-hook-script="' + esc(pick.script.state || "") + '">'
                + '<strong>Script: </strong>' + esc(pick.script.detail) + "</p>";
         }
-        html += '<a class="btn" href="make?hook=' + encodeURIComponent(id) + (cid ? '&amp;candidate=' + encodeURIComponent(cid) : '') + '">Open my video</a>';
+        html += '<a class="btn" href="make?hook=' + encodeURIComponent(id) + (cid ? '&amp;candidate=' + encodeURIComponent(cid) : '') + '">Try on my clip</a>';
         if (data.videos.length && (!cid || data.videos.some(function (v) { return v.candidate_id === cid; }))) {
           html += '<label class="hook-move"><span>Move to another video</span><select data-hook-move="' + id + '" data-from="' + esc(cid) + '">';
           if (!cid) html += '<option selected disabled value="">Choose a video</option>';
