@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from tce.api.private_access import _authenticate, require_private_workspace
+from tce.api.private_access import _authenticate, require_private_workspace, story_test
 from tce.api.routers.editorial import get_editorial_sessionmaker
 from tce.db.workspace_filter import owner_workspace_ids
 from tce.hooks import story_catalog, story_sessions as sessions
@@ -20,13 +20,6 @@ _HEADERS = {
     "Cache-Control": "private, no-store",
     "Vary": "Authorization, X-TCE-Editor-Key, X-Workspace-Id",
 }
-
-
-def story_test(ws: uuid.UUID) -> bool:
-    """18-Dec (T-29878): an internal team test workspace may record, into its OWN store, so
-    team tests never land on the owner's shelf. The studio pilot list alone never opens it."""
-    listed = {e.strip().lower() for e in settings.story_test_workspaces.split(",") if e.strip()}
-    return str(ws).lower() in listed
 
 
 def owner(response: Response, ws: uuid.UUID = Depends(require_private_workspace)):

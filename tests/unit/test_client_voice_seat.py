@@ -82,6 +82,22 @@ def test_the_owner_pages_are_unchanged(pages):
     assert "tce-scoped" not in html and "TCE_VOICE_SEAT" not in html
 
 
+def test_a_story_test_workspace_page_says_so_and_no_other_does(pages, monkeypatch):
+    """18-Dec (T-29878): the Storytelling tab draws only for a listed internal test workspace."""
+    monkeypatch.setattr(settings, "story_test_workspaces", str(MATAN))
+    listed = pages.get("/today", headers={"X-TCE-Editor-Key": MATAN_KEY}).text
+    assert "window.TCE_STORY_TEST = true" in listed and "window.TCE_SCOPED = true" in listed
+    other = pages.get("/today", headers={"X-TCE-Editor-Key": CONNIE_KEY}).text
+    assert "TCE_STORY_TEST" not in other
+    owner = pages.get("/today", headers={"X-TCE-Editor-Key": OWNER_KEY}).text
+    assert "TCE_STORY_TEST" not in owner and "tce-scoped" not in owner
+    shelf = (API_DIR / "story-shelf.js").read_text()
+    assert "if (window.TCE_SCOPED && !window.TCE_STORY_TEST) return;" in shelf
+    assert "(!window.TCE_SCOPED || window.TCE_STORY_TEST) && !!window.TCEStoryShelf" in (
+        API_DIR / "workspace.js"
+    ).read_text()
+
+
 def test_a_bad_seat_entry_is_ignored(monkeypatch):
     from tce.api import dashboard
 

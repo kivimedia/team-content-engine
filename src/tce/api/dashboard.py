@@ -107,6 +107,15 @@ def voice_seat(ws) -> str:
 
 
 def _scoped_head(ws) -> str:
+    from tce.api.private_access import story_test
+
+    head = _scoped_seat_head(ws)
+    if story_test(ws):  # 18-Dec (T-29878): an internal test workspace draws the Storytelling tab
+        head = head.replace("</head>", "<script>window.TCE_STORY_TEST = true;</script></head>")
+    return head
+
+
+def _scoped_seat_head(ws) -> str:
     seat = voice_seat(ws)
     if not seat:
         return SCOPED_HEAD

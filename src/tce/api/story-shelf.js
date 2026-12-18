@@ -8,7 +8,7 @@
   const stopTracks = stream => stream?.getTracks().forEach(t => t.stop());
 
   window.TCEStoryShelf = async function (root, {api, esc, prefix,scope}) {
-    if (window.TCE_SCOPED) return;
+    if (window.TCE_SCOPED && !window.TCE_STORY_TEST) return;
     let formats, sessions, canAdapt, archive;
     const pick = selector => root.querySelector(selector);
     const button = (key, label, style = "") =>

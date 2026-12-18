@@ -196,6 +196,15 @@ def studio_pilot(workspace_id: uuid.UUID | None) -> bool:
     return str(workspace_id) in {entry.strip().lower() for entry in settings.studio_pilot_workspaces.split(",")}
 
 
+def story_test(workspace_id: uuid.UUID | None) -> bool:
+    """18-Dec (T-29878): an internal team test workspace may use the owner's story recorder,
+    in its OWN store, so team tests never land on the owner's shelf. Never a client."""
+    if workspace_id is None:
+        return False
+    listed = {e.strip().lower() for e in settings.story_test_workspaces.split(",") if e.strip()}
+    return str(workspace_id).lower() in listed
+
+
 def hootsuite_workspace(workspace_id: uuid.UUID | None) -> bool:
     """8-Dec (T-28067): a client login whose workspace has Hootsuite switched on."""
     if workspace_id is None:

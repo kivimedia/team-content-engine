@@ -2199,7 +2199,7 @@
     state.hooks = data;
     var list = data.formats || [];
     var ideas = data.big_ideas || [];
-    var stories = !window.TCE_SCOPED && !!window.TCEStoryShelf;
+    var stories = (!window.TCE_SCOPED || window.TCE_STORY_TEST) && !!window.TCEStoryShelf;
     var business = !!window.tceBusinessTrends;
     // data-business-root is the page: the ready list and its results sit on different tabs.
     var html = '<div class="page"' + (business ? ' data-business-root' : '') + '>';
